@@ -13,15 +13,22 @@
 //	--token       API token (prefer --token-env in shells; stdin tokens are
 //	              also accepted via GIT_PLATFORM_TOKEN when the flag is unset)
 //	--token-env   name of the environment variable holding the token
-//	--read-only   mount only read tools (recommended for untrusted agents)
+//	--read-only   mount only read tools (recommended for untrusted agents).
+//	              A non-loopback --http listener defaults to read-only;
+//	              pass --read-only=false to expose write tools remotely.
 //	--toolsets    comma-separated subset (run with --help for the live
 //	              list; names come straight from the toolset registry)
 //	--http        serve streamable HTTP on this address instead of stdio.
 //	              ":port" binds 127.0.0.1; a non-loopback host additionally
-//	              requires --http-token or the server refuses to start.
-//	              The MCP endpoint lives at /mcp.
+//	              requires an HTTP bearer token or the server refuses to
+//	              start. The MCP endpoint lives at /mcp.
 //	--http-token  require "Authorization: Bearer <token>" on the HTTP
-//	              endpoint (required for non-loopback binds)
+//	              endpoint (required for non-loopback binds). Prefer
+//	              --http-token-env: a flag value is visible in the process
+//	              argv.
+//	--http-token-env
+//	              environment variable holding that bearer token (default
+//	              MCP_HTTP_TOKEN; used when --http-token is unset)
 //
 // The default transport is MCP over stdio, so a typical client config is:
 //
@@ -73,17 +80,24 @@ func main() {
 
 func run() error {
 	var (
-		platform  = flag.String("platform", os.Getenv("GIT_PLATFORM"), "github|gitlab|gitea|forgejo|gitee|gitcode|tencentcode")
-		baseURL   = flag.String("base-url", os.Getenv("GIT_PLATFORM_URL"), "instance base URL (empty = public host)")
-		token     = flag.String("token", "", "API token (prefer --token-env)")
-		tokenEnv  = flag.String("token-env", "GIT_PLATFORM_TOKEN", "environment variable holding the API token")
-		skipTLS   = flag.Bool("skip-tls", false, "skip TLS verification for self-hosted instances (not recommended)")
-		readOnly  = flag.Bool("read-only", false, "mount read tools only")
-		toolsets  = flag.String("toolsets", "", "comma-separated subset of "+strings.Join(mcpserver.ToolsetNames(), ",")+" (empty = all)")
-		httpAddr  = flag.String("http", "", "serve streamable HTTP on this address instead of stdio: \":port\" binds loopback only; non-loopback requires --http-token")
-		httpToken = flag.String("http-token", "", "require Authorization: Bearer <token> on the HTTP endpoint")
+		platform     = flag.String("platform", os.Getenv("GIT_PLATFORM"), "github|gitlab|gitea|forgejo|gitee|gitcode|tencentcode")
+		baseURL      = flag.String("base-url", os.Getenv("GIT_PLATFORM_URL"), "instance base URL (empty = public host)")
+		token        = flag.String("token", "", "API token (prefer --token-env)")
+		tokenEnv     = flag.String("token-env", "GIT_PLATFORM_TOKEN", "environment variable holding the API token")
+		skipTLS      = flag.Bool("skip-tls", false, "skip TLS verification for self-hosted instances (not recommended)")
+		readOnly     = flag.Bool("read-only", false, "mount read tools only")
+		toolsets     = flag.String("toolsets", "", "comma-separated subset of "+strings.Join(mcpserver.ToolsetNames(), ",")+" (empty = all)")
+		httpAddr     = flag.String("http", "", "serve streamable HTTP on this address instead of stdio: \":port\" binds loopback only; non-loopback requires an HTTP bearer token and defaults to read-only")
+		httpToken    = flag.String("http-token", "", "require Authorization: Bearer <token> on the HTTP endpoint (visible in argv; prefer --http-token-env)")
+		httpTokenEnv = flag.String("http-token-env", "MCP_HTTP_TOKEN", "environment variable holding the HTTP bearer token (used when --http-token is unset)")
 	)
 	flag.Parse()
+
+	// Track explicitly-set flags: --read-only's default depends on the
+	// listener (remote HTTP defaults to read-only), while an explicit
+	// --read-only=false must win.
+	explicit := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
 	if *platform == "" {
 		return fmt.Errorf("--platform (or GIT_PLATFORM) is required: github, gitlab, gitea, forgejo, gitee, gitcode, tencentcode")
@@ -94,6 +108,14 @@ func run() error {
 	}
 	if tok == "" {
 		return fmt.Errorf("no token: pass --token or set %s", *tokenEnv)
+	}
+
+	// The HTTP listener policy (bearer token source, bind/auth checks and the
+	// remote read-only default) lives in resolveHTTPMode so run() stays flat.
+	listen, listenHost, httpBearer, err := resolveHTTPMode(
+		*httpAddr, *httpToken, *httpTokenEnv, readOnly, explicit["read-only"])
+	if err != nil {
+		return err
 	}
 
 	cfg := provider.Config{
@@ -121,16 +143,12 @@ func run() error {
 		return oekiterrors.Wrap(err, "build mcp server")
 	}
 
-	if *httpAddr != "" {
-		listen, host, err := resolveListenAddr(*httpAddr, *httpToken != "")
-		if err != nil {
-			return err
-		}
-		if *skipTLS && !isLoopbackHost(host) {
+	if listen != "" {
+		if *skipTLS && !isLoopbackHost(listenHost) {
 			logger.Warn("skip-tls with non-loopback HTTP listener: token and git traffic travel in plaintext on the network",
 				"addr", listen)
 		}
-		return serveHTTP(listen, *httpToken, srv)
+		return serveHTTP(listen, httpBearer, srv)
 	}
 
 	ctx := context.Background()
@@ -140,11 +158,42 @@ func run() error {
 	return nil
 }
 
+// resolveHTTPMode applies the HTTP listener policy in one place: it resolves
+// the bearer token without requiring it in argv, validates a non-loopback
+// bind against that token, and forces read-only on a remote listener unless
+// --read-only was set explicitly. addr == "" means stdio: no listener, no
+// read-only forcing, but the bearer value is still returned for logging.
+func resolveHTTPMode(addr, tokenFlag, tokenEnv string, readOnly *bool, explicit bool) (listen, host, bearer string, err error) {
+	bearer = resolveHTTPBearer(tokenFlag, tokenEnv)
+	if addr == "" {
+		return "", "", bearer, nil
+	}
+	// The flag value is visible in the process argv; surface the exposure
+	// when both sources are present (the operator probably meant to use the
+	// environment only).
+	if tokenFlag != "" && tokenEnv != "" && os.Getenv(tokenEnv) != "" {
+		logger.Warn("--http-token places the bearer token in the process argv; prefer --http-token-env or a secret injected as an environment variable")
+	}
+	listen, host, err = resolveListenAddr(addr, bearer != "")
+	if err != nil {
+		return "", "", "", err
+	}
+	// A remote listener is reachable by untrusted agents, so it mounts read
+	// tools only unless the operator explicitly opts into writes with
+	// --read-only=false.
+	if forceReadOnly(explicit, !isLoopbackHost(host)) {
+		*readOnly = true
+		logger.Warn("non-loopback HTTP listener defaults to read-only; pass --read-only=false to expose write tools",
+			"addr", listen)
+	}
+	return listen, host, bearer, nil
+}
+
 // resolveListenAddr normalizes the --http listen address and enforces the
 // auth policy: a bare ":port" binds loopback only; an explicit non-loopback
-// host (wildcard, public IP, or hostname) refuses to start without
-// --http-token, so an anonymous remote client can never reach the git
-// credentials this process holds.
+// host (wildcard, public IP, or hostname) refuses to start without an HTTP
+// bearer token (from --http-token or --http-token-env), so an anonymous
+// remote client can never reach the git credentials this process holds.
 func resolveListenAddr(addr string, hasToken bool) (listen, host string, err error) {
 	h, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -157,9 +206,29 @@ func resolveListenAddr(addr string, hasToken bool) (listen, host string, err err
 		h = "127.0.0.1"
 	}
 	if !isLoopbackHost(h) && !hasToken {
-		return "", "", fmt.Errorf("--http address %q is not loopback: refusing to start without --http-token (anonymous remote clients would share this process's git credentials)", addr)
+		return "", "", fmt.Errorf("--http address %q is not loopback: refusing to start without an HTTP bearer token (--http-token or --http-token-env); anonymous remote clients would share this process's git credentials", addr)
 	}
 	return net.JoinHostPort(h, port), h, nil
+}
+
+// resolveHTTPBearer returns the bearer token for the HTTP endpoint: the
+// explicit flag wins, otherwise the environment variable named by envName.
+// The environment path exists so the token need not appear in argv.
+func resolveHTTPBearer(flagValue, envName string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if envName == "" {
+		return ""
+	}
+	return os.Getenv(envName)
+}
+
+// forceReadOnly reports whether the remote-listener default applies: a
+// non-loopback HTTP listener mounts only read tools unless the operator set
+// --read-only explicitly (either --read-only or --read-only=false).
+func forceReadOnly(explicit, remoteHTTP bool) bool {
+	return remoteHTTP && !explicit
 }
 
 // isLoopbackHost reports whether host is a loopback literal (IP or

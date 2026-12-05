@@ -55,7 +55,9 @@
 //   - Config.ConditionalRequests enables ETag-based conditional GETs: the
 //     transport replays cached 304 answers, which on GitHub do not count
 //     against the rate-limit budget — a large win for polling workloads
-//     like runtime.WaitForCommitStatus.
+//     like runtime.WaitForCommitStatus. Config.ETagKeyScope adds a
+//     request-derived tenant/principal dimension to that cache for
+//     shared-token multi-tenant deployments (transport.WithKeyScope).
 //
 // # Cross-platform consistency
 //

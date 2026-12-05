@@ -48,11 +48,21 @@ func (h *Hooks) AddResponse(hook ResponseHook) {
 
 // ExecuteRequest runs every registered request hook in order. The first
 // non-nil error short-circuits. A nil *Hooks is a no-op.
+//
+// The context handed to each hook is re-read from req before every call, so a
+// hook that replaces the request's context (req = req.WithContext(next), or
+// rebuilds the request in place) propagates the new values to later hooks
+// and to the response hooks. Hooks that only want to add a header can keep
+// using the ctx argument; replacing the request context requires writing the
+// new request back into *req.
 func (h *Hooks) ExecuteRequest(ctx context.Context, req *http.Request) error {
 	if h == nil {
 		return nil
 	}
 	for _, hook := range h.Request {
+		if req != nil {
+			ctx = req.Context()
+		}
 		if err := hook(ctx, req); err != nil {
 			return err
 		}

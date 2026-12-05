@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"net/http"
+
 	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
@@ -27,6 +29,17 @@ type Config struct {
 	// sustainable polling rates for wait-for-CI style workloads. Off by
 	// default; see transport.ETagCache for the exact semantics.
 	ConditionalRequests bool
+
+	// ETagKeyScope, when ConditionalRequests is enabled, injects an extra
+	// request-derived value (typically a tenant or principal id) into the
+	// conditional-request cache key. It is the provider-level pass-through
+	// for transport.WithKeyScope (#172): shared-token multi-tenant
+	// deployments need it because the Authorization header alone cannot
+	// partition tenants. nil keeps the historical key composition; an empty
+	// returned string also falls back to it. Responses are additionally
+	// matched against their Vary-listed request headers, so a scope is only
+	// needed for request-derived dimensions the server does not declare.
+	ETagKeyScope func(*http.Request) string
 
 	// TokenStyle overrides the default authentication header style.
 	// Supported values: "private" (PRIVATE-TOKEN, default for GitLab),

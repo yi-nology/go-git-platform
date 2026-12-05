@@ -54,3 +54,81 @@ func TestIsLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveHTTPBearer pins the token-source precedence: the flag wins when
+// set, otherwise the named environment variable supplies the token — the
+// path that keeps the secret out of argv.
+func TestResolveHTTPBearer(t *testing.T) {
+	t.Setenv("MCP_TEST_BEARER", "env-token")
+
+	if got := resolveHTTPBearer("flag-token", "MCP_TEST_BEARER"); got != "flag-token" {
+		t.Errorf("flag must win: got %q", got)
+	}
+	if got := resolveHTTPBearer("", "MCP_TEST_BEARER"); got != "env-token" {
+		t.Errorf("env fallback: got %q, want env-token", got)
+	}
+	if got := resolveHTTPBearer("", ""); got != "" {
+		t.Errorf("empty env name must yield empty token: got %q", got)
+	}
+}
+
+// TestForceReadOnly pins the remote-listener safety default: read-only is
+// forced only for non-loopback listeners and only when the operator did not
+// set --read-only explicitly.
+func TestForceReadOnly(t *testing.T) {
+	cases := []struct {
+		name       string
+		explicit   bool
+		remoteHTTP bool
+		want       bool
+	}{
+		{"stdio default keeps writes", false, false, false},
+		{"loopback http keeps writes", false, false, false},
+		{"remote http defaults to read-only", false, true, true},
+		{"explicit --read-only on remote", true, true, false},
+		{"explicit --read-only=false on remote", true, true, false},
+	}
+	for _, tc := range cases {
+		if got := forceReadOnly(tc.explicit, tc.remoteHTTP); got != tc.want {
+			t.Errorf("%s: forceReadOnly(%v, %v) = %v, want %v", tc.name, tc.explicit, tc.remoteHTTP, got, tc.want)
+		}
+	}
+}
+
+// TestResolveHTTPMode covers the combined policy: token source precedence,
+// loopback vs remote bind, and the remote read-only default.
+func TestResolveHTTPMode(t *testing.T) {
+	t.Setenv("MCP_TEST_BEARER", "env-token")
+
+	// stdio: no listener, no read-only forcing, env bearer still resolved.
+	ro := false
+	listen, host, bearer, err := resolveHTTPMode("", "", "MCP_TEST_BEARER", &ro, false)
+	if err != nil || listen != "" || host != "" || bearer != "env-token" || ro {
+		t.Fatalf("stdio: listen=%q host=%q bearer=%q ro=%v err=%v", listen, host, bearer, ro, err)
+	}
+
+	// loopback: no bearer required, writes stay allowed.
+	ro = false
+	listen, host, bearer, err = resolveHTTPMode(":8080", "", "MCP_TEST_BEARER", &ro, false)
+	if err != nil || listen != "127.0.0.1:8080" || host != "127.0.0.1" || bearer != "env-token" || ro {
+		t.Fatalf("loopback: listen=%q host=%q bearer=%q ro=%v err=%v", listen, host, bearer, ro, err)
+	}
+
+	// remote without an explicit --read-only: forced read-only.
+	ro = false
+	if _, _, _, err := resolveHTTPMode("0.0.0.0:8080", "flag-token", "MCP_TEST_BEARER", &ro, false); err != nil || !ro {
+		t.Fatalf("remote default: ro=%v err=%v, want forced read-only", ro, err)
+	}
+
+	// remote with explicit --read-only=false: the operator wins.
+	ro = false
+	_, _, bearer, err = resolveHTTPMode("0.0.0.0:8080", "flag-token", "MCP_TEST_BEARER", &ro, true)
+	if err != nil || ro || bearer != "flag-token" {
+		t.Fatalf("explicit read-write: bearer=%q ro=%v err=%v", bearer, ro, err)
+	}
+
+	// remote with no token from either source: refused.
+	if _, _, _, err := resolveHTTPMode("0.0.0.0:8080", "", "", &ro, false); err == nil {
+		t.Fatal("remote bind without any bearer token must be refused")
+	}
+}

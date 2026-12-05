@@ -115,7 +115,7 @@ jobs:
             exit 1
           }
 
-      - name: Enforce four-domain coverage floors (webhook/transport/gitbackend/pageiter >= 80%)
+      - name: Enforce four-domain coverage floors (webhook/transport/gitbackend/pageiter >= 80%, statement-weighted)
         if: matrix.os == 'ubuntu-latest'
         run: bash scripts/cover-domain.sh coverage.out
 
@@ -162,6 +162,19 @@ jobs:
       - name: Test
         working-directory: mcp
         run: go test -race -count=1 ./...
+
+      # The root vuln job scans the root module only (GOWORK=off). The mcp
+      # module has its own go.mod and dependency graph (MCP SDK, ...), so it
+      # needs its own scan. GOWORK=off here resolves the released SDK version
+      # pinned in mcp/go.mod — the graph a published binary actually ships.
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+
+      - name: Run govulncheck
+        working-directory: mcp
+        env:
+          GOWORK: 'off'
+        run: govulncheck ./...
 
   # 独立分发验证：go install pkg@ref 必须真实可用（评审 P1）。@ref 从
   # proxy 拉取，GOWORK=off 确保 @version 语法不被 workspace 拦截。

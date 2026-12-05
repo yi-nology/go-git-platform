@@ -1,12 +1,17 @@
 package backendutil
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
+	"github.com/yi-nology/go-git-platform/transport"
 )
 
 // TestMapRetryConfig_PlusOneConversion guards the off-by-one mapping between
@@ -61,6 +66,116 @@ func TestNormalizeBaseURL(t *testing.T) {
 func TestConvertHooks_Nil(t *testing.T) {
 	if got := ConvertHooks(nil); got != nil {
 		t.Errorf("expected nil for nil hooks, got %+v", got)
+	}
+}
+
+// TestConvertHooks_RequestContextPropagates pins the provider-level
+// RequestHook contract: the context returned by a request hook must reach
+// later request hooks, the response hooks, and the actual HTTP request.
+// A prior implementation discarded the return value ("_ = hook(ctx, req)"),
+// so tenant/trace values injected via context.WithValue were silently lost.
+func TestConvertHooks_RequestContextPropagates(t *testing.T) {
+	type ctxKey struct{}
+	const want = "tenant-42"
+
+	var secondSaw, secondReqCtx, responseSaw any
+
+	hooks := &provider.Hooks{}
+	hooks.AddRequestHook(func(ctx context.Context, req *http.Request) context.Context {
+		return context.WithValue(ctx, ctxKey{}, want)
+	})
+	hooks.AddRequestHook(func(ctx context.Context, req *http.Request) context.Context {
+		secondSaw = ctx.Value(ctxKey{})
+		secondReqCtx = req.Context().Value(ctxKey{})
+		return nil // nil means "keep the current context"
+	})
+	hooks.AddResponseHook(func(ctx context.Context, req *http.Request, resp *http.Response, d time.Duration, err error) {
+		responseSaw = ctx.Value(ctxKey{})
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	cfg := provider.Config{Platform: model.PlatformGitHub, BaseURL: srv.URL, Token: "test", Hooks: hooks}
+	client := NewTransportClient(cfg, srv.URL, "")
+	if _, err := client.Do(context.Background(), &transport.Request{Method: http.MethodGet, Path: "/ctx"}); err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+
+	if secondSaw != want {
+		t.Errorf("second request hook context value = %v, want %q (hook return value was discarded)", secondSaw, want)
+	}
+	if secondReqCtx != want {
+		t.Errorf("second request hook req.Context() value = %v, want %q (rebound context not visible on the request)", secondReqCtx, want)
+	}
+	if responseSaw != want {
+		t.Errorf("response hook context value = %v, want %q (context did not reach the response phase)", responseSaw, want)
+	}
+}
+
+// TestConditionalCache_KeyScopeReachesProviderConfig is the provider-level
+// counterpart of transport#172: ETagKeyScope must survive the
+// provider.Config → ConditionalCache → transport.WithKeyScope path. Without
+// the wiring the second tenant (same URL, shared token, no Vary header)
+// would replay the first tenant's cached body.
+func TestConditionalCache_KeyScopeReachesProviderConfig(t *testing.T) {
+	var total, conditional atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		total.Add(1)
+		tenant := r.Header.Get("X-Tenant")
+		w.Header().Set("ETag", `"shared-etag"`)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("If-None-Match") == `"shared-etag"` {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write([]byte(`{"tenant":"` + tenant + `"}`))
+	}))
+	defer srv.Close()
+
+	cfg := provider.Config{
+		Platform:            model.PlatformGitHub,
+		BaseURL:             srv.URL,
+		Token:               "shared-token",
+		ConditionalRequests: true,
+		ETagKeyScope:        func(r *http.Request) string { return r.Header.Get("X-Tenant") },
+	}
+	client := NewTransportClient(cfg, srv.URL, "")
+
+	get := func(tenant string) string {
+		resp, err := client.Do(context.Background(), &transport.Request{
+			Method:  http.MethodGet,
+			Path:    "/data",
+			Headers: http.Header{"X-Tenant": []string{tenant}},
+		})
+		if err != nil {
+			t.Fatalf("GET tenant %s: %v", tenant, err)
+		}
+		return string(resp.Body)
+	}
+
+	if body := get("a"); body != `{"tenant":"a"}` {
+		t.Fatalf("tenant a first = %q", body)
+	}
+	if body := get("a"); body != `{"tenant":"a"}` {
+		t.Fatalf("tenant a second = %q", body)
+	}
+	// Same URL + same token + no Vary header: only ETagKeyScope separates
+	// the tenants here.
+	if body := get("b"); body != `{"tenant":"b"}` {
+		t.Fatalf("tenant b replayed tenant a's cached body: %q", body)
+	}
+	if body := get("b"); body != `{"tenant":"b"}` {
+		t.Fatalf("tenant b second = %q", body)
+	}
+	if got := total.Load(); got != 4 {
+		t.Fatalf("server saw %d requests, want 4", got)
+	}
+	if got := conditional.Load(); got != 2 {
+		t.Fatalf("server saw %d conditional requests, want 2 (one per tenant)", got)
 	}
 }
 

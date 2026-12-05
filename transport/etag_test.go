@@ -582,3 +582,110 @@ func TestETagTenantScopePreventsCrossTenantReplay(t *testing.T) {
 		t.Fatalf("server saw %d conditional requests, want 2 (one per tenant)", got)
 	}
 }
+
+// ===== Vary 匹配（评审：未知 Vary 不得跨变体重放） =====
+
+// TestETagVarySnapshotPreventsVariantReplay pins the Vary guard: the entry
+// is stored under the request's values for Vary-listed headers, and a
+// request with different values must not carry the stored validator. The
+// server deliberately reuses one ETag across variants (the worst case): a
+// wrong conditional would get a 304 and replay the other variant's body.
+func TestETagVarySnapshotPreventsVariantReplay(t *testing.T) {
+	var total, conditional atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		total.Add(1)
+		variant := r.Header.Get("X-Variant")
+		w.Header().Set("ETag", `"same-etag"`)
+		w.Header().Set("Vary", "X-Variant")
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("If-None-Match") == `"same-etag"` {
+			conditional.Add(1)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, `{"variant":"`+variant+`"}`)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, None{}, WithTransport(srv.Client().Transport))
+	c.etag = NewETagCache(8)
+
+	get := func(variant string) string {
+		req := &Request{Method: "GET", Path: "/data", Headers: http.Header{"X-Variant": []string{variant}}}
+		resp, err := c.Do(t.Context(), req)
+		if err != nil {
+			t.Fatalf("GET variant %s: %v", variant, err)
+		}
+		return string(resp.Body)
+	}
+
+	if body := get("a"); body != `{"variant":"a"}` {
+		t.Fatalf("variant a first body = %q", body)
+	}
+	// Same variant again: the snapshot matches, so a conditional 304 replay
+	// must still work (Vary does not disable caching).
+	resp, err := c.Do(t.Context(), &Request{Method: "GET", Path: "/data", Headers: http.Header{"X-Variant": []string{"a"}}})
+	if err != nil {
+		t.Fatalf("variant a second GET: %v", err)
+	}
+	if string(resp.Body) != `{"variant":"a"}` || resp.Header.Get(cacheHitHeader) != "hit" {
+		t.Fatalf("variant a second read must hit cache: body=%q hit=%q", resp.Body, resp.Header.Get(cacheHitHeader))
+	}
+	// Different variant: must go to the wire, never carry the stored
+	// validator (which would 304 and replay variant a's body).
+	if body := get("b"); body != `{"variant":"b"}` {
+		t.Fatalf("variant b must not replay variant a's body: got %q", body)
+	}
+	if got := total.Load(); got != 3 {
+		t.Fatalf("server saw %d requests, want 3", got)
+	}
+	if got := conditional.Load(); got != 1 {
+		t.Fatalf("server saw %d conditional requests, want 1 (same-variant only)", got)
+	}
+}
+
+// TestETagVaryCoveredFieldsDoNotDisableCaching pins the GitHub shape
+// (`Vary: Accept, Accept-Encoding, X-Requested-With`): fields the key already
+// represents (and the decoded-body-irrelevant Accept-Encoding) must not
+// disable conditional requests.
+func TestETagVaryCoveredFieldsDoNotDisableCaching(t *testing.T) {
+	srv, _, conditional := newETagServer(`{"v":9}`, map[string]string{
+		"Vary": "Accept, Accept-Encoding, X-Requested-With",
+	})
+	defer srv.Close()
+
+	c := NewClient(srv.URL, None{})
+	c.etag = NewETagCache(0)
+
+	for i := 1; i <= 2; i++ {
+		if _, err := c.Do(t.Context(), &Request{Method: "GET", Path: "/data"}); err != nil {
+			t.Fatalf("GET %d: %v", i, err)
+		}
+	}
+	if got := conditional.Load(); got != 1 {
+		t.Fatalf("server saw %d conditional requests, want 1 (GitHub-like Vary must keep caching)", got)
+	}
+}
+
+// TestETagWildcardVaryNotCached pins `Vary: *`: no reuse is provable, so the
+// response must not enter the cache and no later request may carry a
+// validator.
+func TestETagWildcardVaryNotCached(t *testing.T) {
+	srv, _, conditional := newETagServer(`{"v":10}`, map[string]string{"Vary": "*"})
+	defer srv.Close()
+
+	c := NewClient(srv.URL, None{})
+	c.etag = NewETagCache(0)
+
+	for i := 1; i <= 2; i++ {
+		if _, err := c.Do(t.Context(), &Request{Method: "GET", Path: "/data"}); err != nil {
+			t.Fatalf("GET %d: %v", i, err)
+		}
+	}
+	if got := c.etag.Len(); got != 0 {
+		t.Fatalf("Vary:* response entered the cache (%d entries)", got)
+	}
+	if got := conditional.Load(); got != 0 {
+		t.Fatalf("server saw %d conditional requests, want 0", got)
+	}
+}

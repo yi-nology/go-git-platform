@@ -200,6 +200,8 @@ type Config struct {
 
 	ConditionalRequests	bool
 
+	ETagKeyScope	func(*http.Request) string
+
 	TokenStyle	string
 
 	Logger	Logger

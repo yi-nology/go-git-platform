@@ -189,8 +189,8 @@ func (m *Manager) Stop() {
 //   - Token/SkipTLS/TokenStyle/ConditionalRequests:值语义,直接进键
 //     (Token 经 hasher);provider.RetryConfig 同为值语义策略,按内容指纹进键,
 //     等值配置共享缓存是正确行为。
-//   - TokenSource/Hooks/Logger:指针语义(旋转凭据源、请求钩子、日志
-//     注入按身份生效)——指针形态取指针身份;可比较的值形态(如
+//   - TokenSource/Hooks/Logger/ETagKeyScope:指针语义(旋转凭据源、请求钩子、日志
+//     注入、缓存键作用域按身份生效)——指针形态取指针身份;可比较的值形态(如
 //     StaticTokenSource)取内容的 hasher 摘要(不落原文);不可比较的
 //     值形态无法判等,按调用次序发独立键(方向安全:宁可不命中,
 //     不可错命中)。
@@ -211,6 +211,7 @@ func (m *Manager) buildKey(cfg provider.Config) string {
 		identityPart(cfg.TokenSource, m.hasher),
 		identityPart(cfg.Hooks, m.hasher),
 		identityPart(cfg.Logger, m.hasher),
+		identityPart(cfg.ETagKeyScope, m.hasher),
 	} {
 		if part != "" {
 			key += ":" + part

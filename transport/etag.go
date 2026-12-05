@@ -48,8 +48,12 @@ const cacheHitHeader = "X-Go-Git-Platform-Cache"
 //     (#172) — Authorization alone cannot separate tenants there.
 //   - Responses carrying Cache-Control: no-store are never cached.
 //   - Entries are bounded by count (LRU) and by body size.
-//   - Vary is not honored beyond Accept; platforms served by this SDK do
-//     not vary their API payloads on other request headers.
+//   - Vary is honored: each entry snapshots the request's values for the
+//     Vary-listed headers the key does not already cover, and the validator
+//     is only replayed when the current request matches that snapshot. A
+//     `Vary: *` response is never cached. This protects negotiated variants
+//     (GitHub sends Vary: ..., X-Requested-With) without disabling
+//     conditional requests on servers that use Vary.
 //
 // An ETagCache is safe for concurrent use.
 //
@@ -90,6 +94,93 @@ type etagEntry struct {
 	etag   string
 	header http.Header
 	body   []byte
+	// vary snapshots the request header values named by the response's
+	// Vary header (minus the ones the cache key already represents).
+	// A conditional replay is allowed only when the current request
+	// matches every snapshot — a 304 confirms the validator for the
+	// current variant, but the cached bytes must belong to that same
+	// variant too.
+	vary []varyField
+}
+
+// varyField is one Vary-named request header and the values this entry was
+// stored under.
+type varyField struct {
+	name   string
+	values []string
+}
+
+// varyCoveredByKey lists the request headers whose variation the cache key
+// already represents (or which cannot change the stored representation):
+// Accept/Authorization/PRIVATE-TOKEN are part of etagKey, and
+// Accept-Encoding is irrelevant because bodies are stored decoded (identity)
+// and requests carrying an explicit Accept-Encoding are not cached at all.
+var varyCoveredByKey = map[string]bool{
+	"accept":          true,
+	"authorization":   true,
+	"private-token":   true,
+	"accept-encoding": true,
+}
+
+// varySnapshot captures the request values for every Vary-listed header not
+// covered by the cache key. ok is false for `Vary: *`, which forbids any
+// cached reuse.
+func varySnapshot(req *http.Request, h http.Header) (fields []varyField, ok bool) {
+	seen := make(map[string]bool)
+	for _, line := range h.Values("Vary") {
+		for _, raw := range strings.Split(line, ",") {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			if name == "*" {
+				return nil, false
+			}
+			key := strings.ToLower(name)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if varyCoveredByKey[key] {
+				continue
+			}
+			fields = append(fields, varyField{
+				name:   http.CanonicalHeaderKey(name),
+				values: append([]string(nil), req.Header.Values(name)...),
+			})
+		}
+	}
+	return fields, true
+}
+
+// hasWildcardVary reports whether the response forbids cached reuse with
+// `Vary: *`.
+func hasWildcardVary(h http.Header) bool {
+	for _, line := range h.Values("Vary") {
+		for _, f := range strings.Split(line, ",") {
+			if strings.TrimSpace(f) == "*" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// varyMatches reports whether req carries the same Vary-listed header values
+// the entry was stored under.
+func (e etagEntry) varyMatches(req *http.Request) bool {
+	for _, v := range e.vary {
+		cur := req.Header.Values(v.name)
+		if len(cur) != len(v.values) {
+			return false
+		}
+		for i, got := range cur {
+			if got != v.values[i] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // NewETagCache builds a cache holding at most maxEntries responses with
@@ -156,7 +247,7 @@ func (c *ETagCache) applyConditional(req *http.Request) {
 	if c == nil || req.Method != http.MethodGet || req.Header.Get("If-None-Match") != "" {
 		return
 	}
-	if e, err := c.entries.Get(context.Background(), c.etagKey(req)); err == nil && e != nil {
+	if e, err := c.entries.Get(context.Background(), c.etagKey(req)); err == nil && e != nil && e.varyMatches(req) {
 		req.Header.Set("If-None-Match", e.etag)
 	}
 }
@@ -177,6 +268,7 @@ func (c *ETagCache) cacheable(req *http.Request, resp *http.Response) bool {
 		resp.Header.Get("ETag") != "" &&
 		req.Header.Get("Accept-Encoding") == "" &&
 		resp.Header.Get("Content-Encoding") == "" &&
+		!hasWildcardVary(resp.Header) &&
 		!hasNoStoreDirective(resp.Header)
 }
 
@@ -201,6 +293,10 @@ func (c *ETagCache) store(req *http.Request, resp *http.Response, body []byte) {
 	if !c.cacheable(req, resp) || int64(len(body)) > c.maxBodySize {
 		return
 	}
+	vary, ok := varySnapshot(req, resp.Header)
+	if !ok {
+		return
+	}
 	h := resp.Header.Clone()
 	h.Del("Content-Encoding")
 	h.Del("Content-Length")
@@ -208,6 +304,7 @@ func (c *ETagCache) store(req *http.Request, resp *http.Response, body []byte) {
 		etag:   resp.Header.Get("ETag"),
 		header: h,
 		body:   append([]byte(nil), body...),
+		vary:   vary,
 	}
 	_ = c.entries.Set(context.Background(), c.etagKey(req), &entry)
 }

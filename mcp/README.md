@@ -63,22 +63,29 @@ GIT_PLATFORM_TOKEN=xxx ./go-git-platform-mcp \
 Flags:`--platform`(必填)`--base-url` `--token` / `--token-env`
 `--skip-tls` `--read-only` `--toolsets core,status,releases`(逗号分隔子集)
 `--http :8080`(改为 streamable HTTP,端点在 `/mcp`)
-`--http-token <bearer>`(HTTP 模式的 Bearer 门禁,绑定非 localhost 时务必设置)。
+`--http-token <bearer>` / `--http-token-env MCP_HTTP_TOKEN`(HTTP 模式的
+Bearer 门禁;非 loopback 绑定必须提供,且优先用环境变量——flag 值会
+出现在进程 argv 里)。
 
 HTTP 远程部署(对齐 GitHub 官方 MCP 的 remote server 形态):
 
 ```bash
+# 令牌经环境变量/Secret 注入,不出现在进程命令行:
+export MCP_HTTP_TOKEN="$(cat /run/secrets/mcp_bearer)"
 ./go-git-platform-mcp --platform github --token-env GITHUB_TOKEN \
-  --http :8080 --http-token "$MCP_BEARER" --read-only
+  --http :8080 --http-token-env MCP_HTTP_TOKEN
 # MCP endpoint: http://host:8080/mcp (监听为明文 HTTP,公网请前置 TLS 反代)
+# 写工具默认关闭;需要时显式追加 --read-only=false
 ```
 
 ### HTTP 模式安全默认
 
 `--http ":port"` 只绑定 `127.0.0.1`;绑到 `0.0.0.0` 或任何非 loopback
-地址必须同时给 `--http-token`,否则进程拒绝启动。对外部署时请在前面再
-套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签内网实例调
-试时使用。
+地址必须提供 HTTP Bearer 令牌(`--http-token` 或 `--http-token-env`),
+否则进程拒绝启动;并且非 loopback 监听**默认只读**——要暴露写工具必须
+显式传 `--read-only=false`(stdio 与 loopback 的默认行为不变)。对外部署
+时请在前面再套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签
+内网实例调试时使用。
 
 ## 测试
 

@@ -24,7 +24,13 @@ import (
 // ConvertHooks adapts provider.Hooks into transport.Hooks. The request-hook
 // signatures differ across the two packages (provider.RequestHook returns a
 // context; transport.RequestHook returns an error), so each request hook is
-// wrapped to discard the returned context. Identical across all backends.
+// wrapped: the returned context is bound to the in-flight request
+// (*req = *req.WithContext(next)), which is how the provider-level contract
+// ("return the context to use for the request") survives the signature
+// mismatch. transport.Hooks.ExecuteRequest re-reads req.Context() for every
+// hook, so the new values reach later hooks and the response hooks; the
+// actual RoundTrip also uses the rebound request. Identical across all
+// backends.
 func ConvertHooks(h *provider.Hooks) *transport.Hooks {
 	if h == nil {
 		return nil
@@ -37,10 +43,12 @@ func ConvertHooks(h *provider.Hooks) *transport.Hooks {
 		rhCopy := rh
 		out.AddRequest(func(ctx context.Context, req *http.Request) error {
 			// provider.RequestHook 返回 context 而非 error——钩子没有错误
-			// 通道，天然 advisory（失败无从表达）；返回的 ctx 在 transport.
-			// RequestHook 签名中无处安放（只回 error），故丢弃。恒返 nil：
-			// 请求不因钩子中断。
-			_ = rhCopy(ctx, req)
+			// 通道，天然 advisory（失败无从表达）。返回 nil 表示"不改
+			// context"（沿用入参），非 nil 则作为后续请求上下文。
+			if next := rhCopy(ctx, req); next != nil {
+				*req = *req.WithContext(next)
+			}
+			// 恒返 nil：RequestHook 没有错误通道，请求不因钩子中断。
 			return nil
 		})
 	}

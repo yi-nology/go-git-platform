@@ -4,7 +4,60 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.3.0] - 2026-12-06
+
+### Added
+
+- **`provider.Config.ETagKeyScope`：租户/主体维度贯通到 Provider 配置
+  （评审 2026-12-06 P1，issue #172 收尾）**——此前租户隔离能力只在
+  `transport.WithKeyScope` 存在，标准适配器经 `backendutil.ConditionalCache`
+  创建默认缓存时无法配置。新字段由 `ConditionalCache` 传入
+  `transport.WithKeyScope`；`runtime.Manager` 的 provider 缓存键按函数指针
+  身份计入（与 #66 同口径），仅差 scope 的两个 Config 不会错命中。
+  `nil`/返回空串保持历史键形态不变。v1 API 面为加字段（非 breaking），
+  金样已重生成。
+- **MCP `--http-token-env`（默认 `MCP_HTTP_TOKEN`）**——`--http-token`
+  为空时从环境变量取 HTTP Bearer 令牌，Secret 不必出现在进程 argv；
+  README 示例改为环境变量/Secret 注入。
+
+### Fixed
+
+- **`provider.RequestHook` 返回的 context 不再被丢弃（评审 P1）**——
+  适配层历史实现是 `_ = hook(ctx, req)`，与公开契约「返回的 context 用于
+  请求」相悖。`backendutil.ConvertHooks` 现在把返回值回绑到在途请求
+  （`*req = *req.WithContext(next)`），`transport.Hooks.ExecuteRequest`
+  每个钩子前重读 `req.Context()`，响应钩子改用 `req.Context()`：Trace/
+  Tenant 等 context 值从 Provider 钩子传播到实际发送的请求与响应阶段。
+  端到端钉子覆盖双请求钩子 + 响应钩子 + 真实 HTTP 往返。
+- **ETag 缓存按响应 `Vary` 匹配条目（评审 P1）**——条目存储时快照 Vary
+  列出的请求头值（缓存键已覆盖的 Accept/Authorization/PRIVATE-TOKEN、
+  以及与解码体无关的 Accept-Encoding 除外），仅当当前请求与快照一致时
+  才发送 `If-None-Match`；`Vary: *` 一律不缓存。此前只把 Accept 纳入键，
+  其余 Vary 维度被忽略，声明了其他 Vary 的服务端可能被回放另一变体的
+  304 体。GitHub 的 `Vary: Accept, Accept-Encoding, X-Requested-With`
+  形态不会因此禁用条件请求（钉子钉住「同变体仍命中、异变体走网络」）。
+
+### Changed
+
+- **非 loopback MCP HTTP 监听默认只读（评审 P1）**——未显式设置
+  `--read-only` 时，远程监听强制丢弃写工具并打 Warn 日志；显式
+  `--read-only=false` 才能暴露写工具。stdio 与 loopback 监听默认不变。
+- **四域覆盖率门禁改为语句加权（评审 P1）**——`scripts/cover-domain.sh`
+  直接解析 `coverage.out` 的块语句数与命中次数（
+  `sum(covered numStmt)/sum(numStmt)`），取代逐函数百分比简单平均。
+  80% 门槛在真实口径下复核达标：webhook 97.0%、transport 85.7%、
+  gitbackend 80.5%、pageiter 96.7%。
+- **E2E 触发路径补齐（评审 P1）**——`provider/**`、`model/**`、
+  `gitbackend/**`、`auth/**`、`filter/**`、`go.mod`、`go.sum` 的变更
+  现在都会触发 e2e 工作流。
+- **CI 增加 mcp 模块独立 govulncheck（评审 P1）**——根模块扫描
+  （GOWORK=off）不覆盖 `mcp/go.mod` 的独立依赖图；mcp job 内新增同版本
+  锁定的 govulncheck（GOWORK=off，按发布时实际解析的依赖图扫描）。
+
+### Docs
+
+- `docs/v1.0-readiness.md` 顶部状态更新：v1.0.0 已于 2026-11-17 发布，
+  文档转为历史决策归档（原「暂不发布 1.0」为当时决策记录）。
 
 ## [v1.2.0] - 2026-11-19
 

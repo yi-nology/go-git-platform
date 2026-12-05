@@ -775,7 +775,9 @@ func (rt *clientRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 			duration += healAdded
 		}
 	}
-	rt.client.Hooks().ExecuteResponse(ctx, req, resp, duration, err)
+	// req.Context() (not the ctx captured before the request hooks) so
+	// response hooks observe values injected by request hooks via WithContext.
+	rt.client.Hooks().ExecuteResponse(req.Context(), req, resp, duration, err)
 	if err != nil {
 		rt.client.log().Error("transport roundtrip failed",
 			"method", req.Method,

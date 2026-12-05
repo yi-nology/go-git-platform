@@ -27,10 +27,13 @@ func Auth(cfg provider.Config, style string) transport.AuthStrategy {
 
 // ConditionalCache returns the ETag cache shared by a backend's transport
 // client and round tripper when cfg.ConditionalRequests is enabled, nil
-// otherwise. Assign straight to transport.Client.ETag.
+// otherwise. cfg.ETagKeyScope is passed through to
+// transport.WithKeyScope, so a plain provider.Config can partition the cache
+// for shared-token multi-tenant deployments (#172). Assign straight to
+// transport.Client.ETag.
 func ConditionalCache(cfg provider.Config) *transport.ETagCache {
 	if !cfg.ConditionalRequests {
 		return nil
 	}
-	return transport.NewETagCache(0)
+	return transport.NewETagCache(0, transport.WithKeyScope(cfg.ETagKeyScope))
 }

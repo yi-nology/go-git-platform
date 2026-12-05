@@ -19,19 +19,33 @@ on:
     branches: [main]
     paths:
       - 'adapter/**'
+      - 'provider/**'
+      - 'model/**'
       - 'transport/**'
       - 'contracttest/**'
       - 'runtime/**'
+      - 'gitbackend/**'
+      - 'auth/**'
+      - 'filter/**'
       - 'e2e/**'
+      - 'go.mod'
+      - 'go.sum'
       - 'Makefile'
       - '.github/workflows/e2e.yml'
   pull_request:
     paths:
       - 'adapter/**'
+      - 'provider/**'
+      - 'model/**'
       - 'transport/**'
       - 'contracttest/**'
       - 'runtime/**'
+      - 'gitbackend/**'
+      - 'auth/**'
+      - 'filter/**'
       - 'e2e/**'
+      - 'go.mod'
+      - 'go.sum'
       - 'Makefile'
       - '.github/workflows/e2e.yml'
 
