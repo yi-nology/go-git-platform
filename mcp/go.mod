@@ -7,7 +7,7 @@ require (
 	github.com/oekit/concurrency v0.43.0
 	github.com/oekit/logx v0.14.0
 	github.com/oekit/pkg v0.67.0
-	github.com/yi-nology/go-git-platform v1.4.0
+	github.com/yi-nology/go-git-platform v1.4.1
 )
 
 require (
