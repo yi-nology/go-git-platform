@@ -77,8 +77,8 @@ github.com/modelcontextprotocol/go-sdk v1.9.0 h1:XVjBrIMg82x7ff2bqwSPgRThLp4TC1l
 github.com/modelcontextprotocol/go-sdk v1.9.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18 h1:hMf3u2RMBoIjRCxJiFXMA1N4pB9joRA6fSiQ5WXqfao=
 github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18/go.mod h1:GvqteloYLLcJ0N3W6n+qNQXV/voE1Vuo3x7o/5H8EqM=
-github.com/oekit/concurrency v0.43.2 h1:I5ESULRY/hF2DjCouf05UZJl/kluZMg+27kuweDKfOM=
-github.com/oekit/concurrency v0.43.2/go.mod h1:ydQfWRJd8rKSF62/uhM0lj2XktU53oXnNCEpwtfF/Ww=
+github.com/oekit/concurrency v0.44.0 h1:4BrXr6L5YpQa+PNhyJL98OlEK5hgrMYLd/oXFHjPYSY=
+github.com/oekit/concurrency v0.44.0/go.mod h1:C8Z8uIsZGS1uUaxe/ks7pnJtqdt+L9o3OtZofaaWXC8=
 github.com/oekit/logx v0.15.0 h1:JHlx2nsGFKoot5Lf54SEMnQ3jKbVBNSY6aGJwu99n64=
 github.com/oekit/logx v0.15.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/pkg v0.71.0 h1:XvfN7pd2bb0T3De7DSkPbIm3RF6MirxE6sIaKuk15hk=

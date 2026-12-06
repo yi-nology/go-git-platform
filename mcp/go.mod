@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
-	github.com/oekit/concurrency v0.43.2
+	github.com/oekit/concurrency v0.44.0
 	github.com/oekit/logx v0.15.0
 	github.com/oekit/pkg v0.71.0
 	github.com/yi-nology/go-git-platform v1.6.2

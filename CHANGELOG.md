@@ -6,10 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.6.3] - 2026-12-07
+
 ### Changed
 
-- **`mcp/go.mod` require 抬到 `v1.6.2`**——MCP 模块独立版本收尾为
-  `mcp/v1.6.2`（含 v1.6.2 的 25 条深挖修复）。
+- **oekit/concurrency v0.43.2 → v0.44.0**（双模块）：增量仅新增
+  `ratelimit.KeyedLimiterOf.AllowWithRateWithRetryAfter`（按 key 动态速率 +
+  容量护栏 + Retry-After 的单锁组合入口）——本仓无 client 侧限流消费点，
+  零收编；其余为 API 生命周期清单元数据线。
+- **go-git v5.19.3 → v5.19.4**：安全/构建补丁线（x/net v0.60/v0.62、
+  x/crypto v0.59、sha1cd v0.8，移除 goproxy 传递依赖）——gitbackend 纯 Go
+  后端被动受益；go.sum 同步收敛。mcp 模块的 go-git 版本随 SDK require
+  抬升继承。
 
 ## [v1.6.2] - 2026-12-07
 
@@ -73,6 +81,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 测试：新增 gitbackend/mcp/auth/transport/runtime 各修复的回归钉子
   （符号链接父目录、冲突、原子/推送语义、SSH agent、stale 并发、零值 helper、
   分页归一、三态清空、永久错误、负统计、nil URL 等）。
+- **`mcp/go.mod` require 抬到 `v1.6.2`**——MCP 模块独立版本收尾为
+  `mcp/v1.6.2`（含 v1.6.2 的 25 条深挖修复）。
 
 ## [v1.6.1] - 2026-12-07
 

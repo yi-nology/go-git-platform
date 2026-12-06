@@ -451,6 +451,16 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   生效、v0.56.0 装饰器能力转发补齐、logx v0.12.1 SlogHandler/Delegating
   修复经 NewLogxLogger 桥。**规则一 Newf/Wrapf 裁定延续**：本仓维持
   stdlib `fmt.Errorf`（上轮结论，无变化）。
+- **concurrency v0.44.0 / go-git v5.19.4 增量（2026-12-07，随依赖刷新；
+  本条即结论存档）**。concurrency v0.43.2→v0.44.0 仅新增
+  `ratelimit.KeyedLimiterOf.AllowWithRateWithRetryAfter`（按 key 动态速率 +
+  容量护栏 + Retry-After 的单锁组合入口，concurrency#443）——**本仓无
+  client 侧限流消费点，零收编**（与既有「无 client 侧限流器」定性一致，
+  勿再评估）；go-git v5.19.3→v5.19.4 为安全/构建补丁线（x/net
+  v0.60/v0.62、x/crypto v0.59、sha1cd v0.8、移除 goproxy 传递依赖），
+  gitbackend 纯 Go 后端被动受益。双模块同步升级，mcp 的 go-git 版本随
+  SDK require 抬升继承（v1.6.3 起）。验证 make check/check-mcp/双
+  govulncheck 全绿。
 
 ## 规则二：公共契约红线
 
