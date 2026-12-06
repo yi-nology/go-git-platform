@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.5.0] - 2026-12-06
+
+### Added
+
+- **分支保护契约补齐 Gitea/Forgejo 真实保护面（2026-12-06）**——统一契约新增
+  `RuleName`（通配规则 `release/*`）、`EnablePush` + 直推白名单
+  （`EnablePushWhitelist`/`PushWhitelistUsernames`/`PushWhitelistTeams`/
+  `PushWhitelistDeployKeys`）、`RequireSignedCommits`、
+  `ProtectedFilePatterns`、`CreatedAt`/`UpdatedAt`（审计面）。
+  既有 `Contexts` 从「家族层 ignore」改为真实映射到 `status_check_contexts`，
+  `EnforceAdmins` 映射到 gitea 的 `block_admin_merge_override`（forgejo
+  SDK 无该字段，登记 `DivergenceIgnore`；`RequireCodeOwnerReviews` 两平台
+  都没有 CODEOWNERS，保持 ignore）。写侧 `contexts` 非空蕴含
+  `enable_status_check=true`；update 的名单字段 nil=不动、显式空切片=清空
+  （`cloneStrings` 保持空非 nil 语义，避免「清空」被序列化成 null 后静默失效）。
+  其他平台（github/gitlab/gitee/tencentcode）按字段登记 ignore 并重生成
+  `docs/divergence-ledger.md`；`docs/api-surface-v1.txt` 同步重生成。
+  行为钉在 `adapter/gitea/branch_protection_wire_test.go` 的
+  `TestGitea_BranchProtectionExtendedWire`。
+
 ## [v1.4.0] - 2026-12-06
 
 ### Added

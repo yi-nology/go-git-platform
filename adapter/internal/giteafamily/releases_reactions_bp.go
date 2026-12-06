@@ -391,15 +391,40 @@ type FamilyBranchProtection struct {
 	// DivergenceIgnore). It deliberately has no AllowDeletions counterpart:
 	// the family wire has no deletions face at all (issue #130).
 	ForcePushes bool
+	// 2026-12-06 扩展批次: 以下字段两家族 SDK 都有真实 wire 面(Gitea 与
+	// Forgejo 的 branch_protection 模型), 直通映射; EnforceAdmins 只有
+	// gitea SDK 有 block_admin_merge_override, forgejo 置 nil(登记 ignore).
+	RuleName                string
+	EnablePush              bool
+	EnablePushWhitelist     bool
+	PushWhitelistUsernames  []string
+	PushWhitelistTeams      []string
+	PushWhitelistDeployKeys bool
+	StatusCheckContexts     []string
+	RequireSignedCommits    bool
+	ProtectedFilePatterns   string
+	EnforceAdmins           *bool
+	Created                 time.Time
+	Updated                 time.Time
 }
 
 // FamilyCreateBranchProtectionOption mirrors the family's protection create
 // body.
 type FamilyCreateBranchProtectionOption struct {
-	BranchName        string
-	RequiredApprovals int64
-	EnableStatusCheck bool
-	ForcePushes       bool
+	BranchName              string
+	RuleName                string
+	RequiredApprovals       int64
+	EnableStatusCheck       bool
+	StatusCheckContexts     []string
+	ForcePushes             bool
+	EnablePush              bool
+	EnablePushWhitelist     bool
+	PushWhitelistUsernames  []string
+	PushWhitelistTeams      []string
+	PushWhitelistDeployKeys bool
+	RequireSignedCommits    bool
+	ProtectedFilePatterns   string
+	EnforceAdmins           *bool
 }
 
 // FamilyEditBranchProtectionOption mirrors the family's protection edit body
@@ -408,6 +433,16 @@ type FamilyEditBranchProtectionOption struct {
 	RequiredApprovals *int64
 	EnableStatusCheck *bool
 	ForcePushes       *bool
+	// 名单 nil = 不动(平台把 JSON null 视为不变); 显式空切片 = 清空。
+	StatusCheckContexts     []string
+	EnablePush              *bool
+	EnablePushWhitelist     *bool
+	PushWhitelistUsernames  []string
+	PushWhitelistTeams      []string
+	PushWhitelistDeployKeys *bool
+	RequireSignedCommits    *bool
+	ProtectedFilePatterns   *string
+	EnforceAdmins           *bool
 }
 
 // BranchProtectionPort is the branch-protection endpoint of the family SDK
@@ -455,11 +490,24 @@ func GetBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, 
 // AllowDeletions 反号写进 BlockOnRejectedReviews（评审驳回阻塞合并），
 // Create(AllowDeletions=false) 会静默打开一个调用意图之外的保护特性。
 func CreateBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, owner, repo string, opts provider.CreateBranchProtectionOptions) (*model.BranchProtection, error) {
+	// Contexts 非空蕴含启用 required status checks（与统一契约一致）：
+	// 平台在 EnableStatusCheck=false 时忽略 contexts，必须一并置位。
+	enableChecks := opts.RequiredStatusChecks || len(opts.Contexts) > 0
 	bp, err := c.CreateBranchProtection(ctx, owner, repo, FamilyCreateBranchProtectionOption{
-		BranchName:        opts.BranchName,
-		RequiredApprovals: int64(opts.RequiredApprovingReviews),
-		EnableStatusCheck: opts.RequiredStatusChecks,
-		ForcePushes:       opts.AllowForcePushes,
+		BranchName:              opts.BranchName,
+		RuleName:                opts.RuleName,
+		RequiredApprovals:       int64(opts.RequiredApprovingReviews),
+		EnableStatusCheck:       enableChecks,
+		StatusCheckContexts:     cloneStrings(opts.Contexts),
+		ForcePushes:             opts.AllowForcePushes,
+		EnablePush:              opts.EnablePush,
+		EnablePushWhitelist:     opts.EnablePushWhitelist,
+		PushWhitelistUsernames:  cloneStrings(opts.PushWhitelistUsernames),
+		PushWhitelistTeams:      cloneStrings(opts.PushWhitelistTeams),
+		PushWhitelistDeployKeys: opts.PushWhitelistDeployKeys,
+		RequireSignedCommits:    opts.RequireSignedCommits,
+		ProtectedFilePatterns:   opts.ProtectedFilePatterns,
+		EnforceAdmins:           opts.EnforceAdmins,
 	})
 	if err != nil {
 		return nil, provider.Wrap(f.Platform, "CreateBranchProtection", err)
@@ -484,6 +532,23 @@ func UpdateBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 	if opts.AllowForcePushes != nil {
 		edit.ForcePushes = opts.AllowForcePushes
 	}
+	// contexts 非空同样蕴含启用 checks（与 Create 一致）；空切片 = 清空
+	// 但保持 checks 启用（统一契约语义），nil = 不动。
+	if opts.Contexts != nil {
+		edit.StatusCheckContexts = cloneStrings(*opts.Contexts)
+		if len(edit.StatusCheckContexts) > 0 {
+			on := true
+			edit.EnableStatusCheck = &on
+		}
+	}
+	edit.EnablePush = opts.EnablePush
+	edit.EnablePushWhitelist = opts.EnablePushWhitelist
+	edit.PushWhitelistUsernames = opts.PushWhitelistUsernames
+	edit.PushWhitelistTeams = opts.PushWhitelistTeams
+	edit.PushWhitelistDeployKeys = opts.PushWhitelistDeployKeys
+	edit.RequireSignedCommits = opts.RequireSignedCommits
+	edit.ProtectedFilePatterns = opts.ProtectedFilePatterns
+	edit.EnforceAdmins = opts.EnforceAdmins
 	bp, err := c.EditBranchProtection(ctx, owner, repo, branch, edit)
 	if err != nil {
 		return nil, provider.Wrap(f.Platform, "UpdateBranchProtection", err)
@@ -507,8 +572,33 @@ func DeleteBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 func convertBranchProtection(bp *FamilyBranchProtection) *model.BranchProtection {
 	return &model.BranchProtection{
 		BranchName:               bp.BranchName,
+		RuleName:                 bp.RuleName,
 		RequiredApprovingReviews: int(bp.RequiredApprovals),
 		RequiredStatusChecks:     bp.EnableStatusCheck,
 		AllowForcePushes:         bp.ForcePushes,
+		EnablePush:               bp.EnablePush,
+		EnablePushWhitelist:      bp.EnablePushWhitelist,
+		PushWhitelistUsernames:   cloneStrings(bp.PushWhitelistUsernames),
+		PushWhitelistTeams:       cloneStrings(bp.PushWhitelistTeams),
+		PushWhitelistDeployKeys:  bp.PushWhitelistDeployKeys,
+		Contexts:                 cloneStrings(bp.StatusCheckContexts),
+		RequireSignedCommits:     bp.RequireSignedCommits,
+		ProtectedFilePatterns:    bp.ProtectedFilePatterns,
+		EnforceAdmins:            bp.EnforceAdmins,
+		CreatedAt:                bp.Created,
+		UpdatedAt:                bp.Updated,
 	}
+}
+
+// cloneStrings 复制切片（nil 保持 nil，空切片保持非 nil），避免把端口层
+// 的缓冲区泄露给调用方。
+func cloneStrings(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	// make+copy 而非 append(nil,...): 空但非 nil 的输入必须保持非 nil,
+	// 否则 update 的「显式清空」会被序列化成 null(=不动), 语义静默丢失。
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }

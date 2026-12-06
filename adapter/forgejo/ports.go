@@ -34,6 +34,20 @@ var forgejoDivergences = append(giteafamily.Divergences("Forgejo"),
 		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowForcePushes", Kind: provider.DivergenceIgnore,
 		Reason: "See CreateBranchProtection (issue #130).",
 	},
+	// 2026-12-06 扩展批次：mvdkleijn v3 没有 block_admin_merge_override，
+	// EnforceAdmins 写侧丢弃、读侧恒 nil（绝不拿语义无关开关当替身）。
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.EnforceAdmins", Kind: provider.DivergenceIgnore,
+		Reason: "The forgejo SDK's branch-protection model (mvdkleijn v3) has no block_admin_merge_override field, so EnforceAdmins is dropped; reads report nil.",
+	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.EnforceAdmins", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection (block_admin_merge_override absent from mvdkleijn v3).",
+	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "GetBranchProtection", Field: "EnforceAdmins", Kind: provider.DivergenceIgnore,
+		Reason: "The forgejo protection payload has no admin-override face; reads leave EnforceAdmins nil.",
+	},
 	provider.Divergence{
 		Capability: "ChangeRequestManager", Method: "CreateCR", Field: "opts.Draft", Kind: provider.DivergenceMapping,
 		Reason: "forgejo-sdk v3 CreatePullRequestOption 无 draft 参数——Draft=true 返回 provider.ErrDraftNotSupported（绝不静默产出非 draft PR）；Draft=false 现行为不变（issue #160，行为钉在 contracttest Create_DraftWire）。",
@@ -1303,10 +1317,22 @@ func (s sdkPorts) CreateBranchProtection(ctx context.Context, owner, repo string
 	// v3）中无对应字段——写侧丢弃，读侧恒 false，登记 DivergenceIgnore
 	// （issue #130：绝不拿 enable_push/block_on_rejected_reviews 等语义无关
 	// 开关当替身）。
+	// 2026-12-06 扩展批次：mvdkleijn v3 有直推/白名单/上下文/签名/文件模式
+	// 的真实字段，直通；EnforceAdmins 无对应面（无 block_admin_merge_override），
+	// 写侧丢弃并在台账登记 ignore。
 	bp, resp, err := s.c.CreateBranchProtection(owner, repo, forgejo.CreateBranchProtectionOption{
-		BranchName:        opt.BranchName,
-		RequiredApprovals: opt.RequiredApprovals,
-		EnableStatusCheck: opt.EnableStatusCheck,
+		BranchName:              opt.BranchName,
+		RuleName:                opt.RuleName,
+		RequiredApprovals:       opt.RequiredApprovals,
+		EnableStatusCheck:       opt.EnableStatusCheck,
+		StatusCheckContexts:     opt.StatusCheckContexts,
+		EnablePush:              opt.EnablePush,
+		EnablePushWhitelist:     opt.EnablePushWhitelist,
+		PushWhitelistUsernames:  opt.PushWhitelistUsernames,
+		PushWhitelistTeams:      opt.PushWhitelistTeams,
+		PushWhitelistDeployKeys: opt.PushWhitelistDeployKeys,
+		RequireSignedCommits:    opt.RequireSignedCommits,
+		ProtectedFilePatterns:   opt.ProtectedFilePatterns,
 	})
 	return familyBranchProtection(bp), withStatus(err, resp)
 }
@@ -1314,8 +1340,16 @@ func (s sdkPorts) CreateBranchProtection(ctx context.Context, owner, repo string
 func (s sdkPorts) EditBranchProtection(ctx context.Context, owner, repo, branch string, opt giteafamily.FamilyEditBranchProtectionOption) (*giteafamily.FamilyBranchProtection, error) {
 	_ = ctx
 	bp, resp, err := s.c.EditBranchProtection(owner, repo, branch, forgejo.EditBranchProtectionOption{
-		RequiredApprovals: opt.RequiredApprovals,
-		EnableStatusCheck: opt.EnableStatusCheck,
+		RequiredApprovals:       opt.RequiredApprovals,
+		EnableStatusCheck:       opt.EnableStatusCheck,
+		StatusCheckContexts:     opt.StatusCheckContexts,
+		EnablePush:              opt.EnablePush,
+		EnablePushWhitelist:     opt.EnablePushWhitelist,
+		PushWhitelistUsernames:  opt.PushWhitelistUsernames,
+		PushWhitelistTeams:      opt.PushWhitelistTeams,
+		PushWhitelistDeployKeys: opt.PushWhitelistDeployKeys,
+		RequireSignedCommits:    opt.RequireSignedCommits,
+		ProtectedFilePatterns:   opt.ProtectedFilePatterns,
 	})
 	return familyBranchProtection(bp), withStatus(err, resp)
 }
@@ -1331,11 +1365,22 @@ func familyBranchProtection(bp *forgejo.BranchProtection) *giteafamily.FamilyBra
 		return nil
 	}
 	return &giteafamily.FamilyBranchProtection{
-		BranchName:        bp.BranchName,
-		RequiredApprovals: bp.RequiredApprovals,
-		EnableStatusCheck: bp.EnableStatusCheck,
-		// ForcePushes 无 wire 来源（forgejo SDK 模型无该字段）——保持零值，
-		// 台账登记 ignore（issue #130）。
+		BranchName:              bp.BranchName,
+		RuleName:                bp.RuleName,
+		RequiredApprovals:       bp.RequiredApprovals,
+		EnableStatusCheck:       bp.EnableStatusCheck,
+		StatusCheckContexts:     bp.StatusCheckContexts,
+		EnablePush:              bp.EnablePush,
+		EnablePushWhitelist:     bp.EnablePushWhitelist,
+		PushWhitelistUsernames:  bp.PushWhitelistUsernames,
+		PushWhitelistTeams:      bp.PushWhitelistTeams,
+		PushWhitelistDeployKeys: bp.PushWhitelistDeployKeys,
+		RequireSignedCommits:    bp.RequireSignedCommits,
+		ProtectedFilePatterns:   bp.ProtectedFilePatterns,
+		// ForcePushes/EnforceAdmins 无 wire 来源（mvdkleijn v3 模型无这两个
+		// 字段）——保持零值/nil，台账登记 ignore（issue #130 / 2026-12-06）。
+		Created: bp.Created,
+		Updated: bp.Updated,
 	}
 }
 
