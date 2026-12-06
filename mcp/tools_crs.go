@@ -36,13 +36,13 @@ type addCRCommentIn struct {
 }
 
 type updateCRIn struct {
-	Owner        string   `json:"owner"`
-	Repo         string   `json:"repo"`
-	Number       string   `json:"number"`
-	Title        string   `json:"title,omitempty"`
-	Description  string   `json:"description,omitempty"`
-	TargetBranch string   `json:"target_branch,omitempty"`
-	Assignees    []string `json:"assignees,omitempty" jsonschema:"replace the assignee set (logins); omit to leave unchanged"`
+	Owner        string    `json:"owner"`
+	Repo         string    `json:"repo"`
+	Number       string    `json:"number"`
+	Title        string    `json:"title,omitempty"`
+	Description  *string   `json:"description,omitempty" jsonschema:"replace the description; an empty string clears it; omit to leave unchanged"`
+	TargetBranch string    `json:"target_branch,omitempty"`
+	Assignees    *[]string `json:"assignees,omitempty" jsonschema:"replace the assignee set (logins); an empty array clears it; omit to leave unchanged"`
 }
 
 func registerCRs(s *mcp.Server, st *state) {
@@ -63,11 +63,15 @@ func registerCRs(s *mcp.Server, st *state) {
 	// backend's divergence ledger: GitHub/GitLab/Gitea/Forgejo replace,
 	// Gitee converges via read-modify-write, Tencent applies the first,
 	// GitCode ignores the field).
-	add(s, st, "update_cr", "Update change request", "Edit a pull/merge request's title, description, target branch, or assignees. Assignees (when given) replace the set; omit to leave unchanged.", true, func(ctx context.Context, in updateCRIn) (*model.ChangeRequest, error) {
-		return st.p.UpdateCR(ctx, in.Owner, in.Repo, in.Number, provider.UpdateCROptions{
-			Title: in.Title, Description: in.Description,
-			TargetBranch: in.TargetBranch, Assignees: in.Assignees,
-		})
+	add(s, st, "update_cr", "Update change request", "Edit a pull/merge request's title, description, target branch, or assignees. Description/assignees are replace-or-clear: an empty string/array clears them; omit to leave unchanged.", true, func(ctx context.Context, in updateCRIn) (*model.ChangeRequest, error) {
+		opts := provider.UpdateCROptions{Title: in.Title, TargetBranch: in.TargetBranch}
+		if in.Description != nil {
+			opts.DescriptionPatch = in.Description
+		}
+		if in.Assignees != nil {
+			opts.AssigneesPatch = in.Assignees
+		}
+		return st.p.UpdateCR(ctx, in.Owner, in.Repo, in.Number, opts)
 	})
 
 	add(s, st, "add_cr_comment", "Comment on change request", "Add a note/comment to a pull/merge request.", true, func(ctx context.Context, in addCRCommentIn) (map[string]any, error) {

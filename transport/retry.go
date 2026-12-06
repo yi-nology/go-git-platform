@@ -292,7 +292,7 @@ func (rc *RetryConfig) retryLoop(
 			lastErr = err
 			logger.Warn("transport retry: network error",
 				"method", req.Method,
-				"url", redactURL(*req.URL),
+				"url", requestURLForLog(req),
 				"attempt", attemptN,
 				"err", err,
 			)
@@ -313,7 +313,7 @@ func (rc *RetryConfig) retryLoop(
 		}
 		logger.Warn("transport retry: retryable status",
 			"method", req.Method,
-			"url", redactURL(*req.URL),
+			"url", requestURLForLog(req),
 			"status", resp.StatusCode,
 			"attempt", attemptN,
 		)

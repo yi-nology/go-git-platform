@@ -128,8 +128,10 @@ type PushOptions struct {
 	Force bool
 	// Atomic 原子推送(git push --atomic):一次请求里的多个 ref 全成功或
 	// 全失败,不会出现「A 分支已更新、B 分支被拒」的部分成功。
-	// 仅 native 后端支持;gogit 后端返回 ErrAtomicPushUnsupported(fail-closed,
-	// 不静默降级为逐条更新)。单 ref push 无差别,多 ref(tags/多分支)才有意义。
+	// native 后端在服务端不支持 --atomic 时返回 ErrAtomicPushUnsupported;
+	// gogit 后端无条件返回 ErrAtomicPushUnsupported(fail-closed:go-git 在
+	// 服务端未通告 atomic 能力时会静默省略该选项,无法保证全有或全无)。
+	// 单 ref push 无差别,多 ref(tags/多分支)才有意义。
 	Atomic bool
 	// Mirror pushes all refs as a mirror (--mirror).
 	Mirror          bool

@@ -30,10 +30,12 @@ func (b *NativeGitBackend) StashList(ctx context.Context, repoPath string) ([]St
 
 func (b *NativeGitBackend) StashSave(ctx context.Context, repoPath, message string) error {
 	args := []string{"stash", "push"}
+	textArg := -1
 	if message != "" {
 		args = append(args, "-m", message)
+		textArg = len(args) - 1
 	}
-	_, stderr, err := b.runGit(ctx, repoPath, args, AuthConfig{})
+	_, stderr, err := b.runGitText(ctx, repoPath, args, AuthConfig{}, textArg)
 	if err != nil {
 		return newGitError("StashSave", repoPath, stderr, err)
 	}

@@ -93,6 +93,18 @@ func perPage(n int) int {
 	return n
 }
 
+// pageNum normalizes an omitted page (0) to the platform's first page.
+// Several provider backends treat Page==0 as "walk every page", so a tool
+// call without `page` must not accidentally trigger an exhaustive walk
+// (context blow-up / page-budget errors). Explicit "all pages" is not
+// exposed through the MCP surface.
+func pageNum(n int) int {
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
 // --- registration helpers ---
 
 // add mounts one tool. write tools (write=true) are dropped entirely

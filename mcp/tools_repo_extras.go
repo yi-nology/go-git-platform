@@ -38,7 +38,7 @@ type createRepoFromTemplateIn struct {
 	Owner              string `json:"owner,omitempty" jsonschema:"target owner/org; empty = authenticated user"`
 	Name               string `json:"name"`
 	Description        string `json:"description,omitempty"`
-	Private            bool   `json:"private,omitempty"`
+	Private            *bool  `json:"private,omitempty" jsonschema:"create the repository private; defaults to true (omitting it must not publish a private template's contents)"`
 	IncludeAllBranches bool   `json:"include_all_branches,omitempty"`
 }
 
@@ -65,7 +65,7 @@ func registerRepoExtras(s *mcp.Server, st *state) {
 			Page        int    `json:"page,omitempty"`
 			PerPage     int    `json:"per_page,omitempty"`
 		}) ([]*model.Deployment, error) {
-			deps, _, err := dm.ListDeployments(ctx, in.Owner, in.Repo, in.Environment, in.Page, perPage(in.PerPage))
+			deps, _, err := dm.ListDeployments(ctx, in.Owner, in.Repo, in.Environment, pageNum(in.Page), perPage(in.PerPage))
 			return deps, err
 		})
 		add(s, st, "create_deployment_status", "Report deployment status", "Report state on a deployment (pending|in_progress|queued|success|failure|error|canceled|inactive).", true, func(ctx context.Context, in deploymentStatusIn) (map[string]any, error) {
@@ -83,10 +83,14 @@ func registerRepoExtras(s *mcp.Server, st *state) {
 		})
 	}
 	if tm, ok := st.p.(provider.TemplateRepoManager); ok {
-		add(s, st, "create_repo_from_template", "Create repo from template", "Instantiate a new repository from a platform template repository (GitHub / Gitea).", true, func(ctx context.Context, in createRepoFromTemplateIn) (*model.PlatformRepo, error) {
+		add(s, st, "create_repo_from_template", "Create repo from template", "Instantiate a new repository from a platform template repository (GitHub / Gitea). The result is private unless private=false is passed explicitly.", true, func(ctx context.Context, in createRepoFromTemplateIn) (*model.PlatformRepo, error) {
+			private := true
+			if in.Private != nil {
+				private = *in.Private
+			}
 			return tm.CreateRepoFromTemplate(ctx, in.TemplateOwner, in.TemplateRepo, provider.CreateRepoFromTemplateOptions{
 				Owner: in.Owner, Name: in.Name, Description: in.Description,
-				Private: in.Private, IncludeAllBranches: in.IncludeAllBranches,
+				Private: private, IncludeAllBranches: in.IncludeAllBranches,
 			})
 		})
 	}

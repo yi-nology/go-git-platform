@@ -23,7 +23,10 @@ type listIssuesIn struct {
 }
 
 type listIssuesOut struct {
-	Total     int              `json:"total"`
+	// Count is the number of issues in THIS page (the provider contract
+	// returns len(issues) for the served page, not a platform total). Do
+	// not read it as an authoritative total: continue until a short page.
+	Count     int              `json:"count"`
 	Issues    []*model.Issue   `json:"issues,omitempty"`
 	Projected []map[string]any `json:"projected,omitempty"`
 }
@@ -76,22 +79,22 @@ func registerIssues(s *mcp.Server, st *state) {
 		if in.State != "" && !validIssueStates[in.State] {
 			return listIssuesOut{}, fmt.Errorf("invalid state %q (open|closed|all)", in.State)
 		}
-		opts := provider.ListIssuesOptions{Owner: in.Owner, Repo: in.Repo, Page: in.Page, PerPage: perPage(in.PerPage)}
+		opts := provider.ListIssuesOptions{Owner: in.Owner, Repo: in.Repo, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)}
 		if in.State != "" {
 			opts.State = model.IssueState(in.State)
 		}
-		issues, total, err := im.ListIssues(ctx, opts)
+		issues, count, err := im.ListIssues(ctx, opts)
 		if err != nil {
 			return listIssuesOut{}, err
 		}
 		if len(in.Fields) == 0 {
-			return listIssuesOut{Total: total, Issues: issues}, nil
+			return listIssuesOut{Count: count, Issues: issues}, nil
 		}
 		trimmed, err := projection.ProjectList(issues, in.Fields...)
 		if err != nil {
 			return listIssuesOut{}, err
 		}
-		return listIssuesOut{Total: total, Projected: trimmed}, nil
+		return listIssuesOut{Count: count, Projected: trimmed}, nil
 	})
 
 	add(s, st, "get_issue", "Get issue", "Fetch one issue with its full metadata.", false, func(ctx context.Context, in getCRIn) (*model.Issue, error) {

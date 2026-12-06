@@ -33,7 +33,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	}
 	add(s, st, "list_code_reviews", "List native code reviews", "List the repository's 工蜂-native code reviews (the /review workflow, distinct from merge requests).", false, func(ctx context.Context, in listReviewsIn) ([]*tencentcode.CodeReview, error) {
 		return tc.ListCodeReviews(ctx, in.Owner, in.Repo, tencentcode.ListCodeReviewsOptions{
-			State: in.State, Page: in.Page, PerPage: in.PerPage,
+			State: in.State, Page: pageNum(in.Page), PerPage: perPage(in.PerPage),
 		})
 	})
 
@@ -103,7 +103,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	}
 	add(s, st, "list_user_issues", "List issues across projects", "List issues across all projects visible to the authenticated user (工蜂's global issue listing).", false, func(ctx context.Context, in listUserIssuesIn) ([]*model.Issue, error) {
 		return tc.ListUserIssues(ctx, tencentcode.ListUserIssuesOptions{
-			State: normalizeTCIssueState(in.State), Page: in.Page, PerPage: perPage(in.PerPage),
+			State: normalizeTCIssueState(in.State), Page: pageNum(in.Page), PerPage: perPage(in.PerPage),
 		})
 	})
 
@@ -114,7 +114,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 		Page        int    `json:"page,omitempty"`
 		PerPage     int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	}) ([]*model.Issue, error) {
-		return tc.ListMilestoneIssues(ctx, in.Owner, in.Repo, in.MilestoneID, in.Page, perPage(in.PerPage))
+		return tc.ListMilestoneIssues(ctx, in.Owner, in.Repo, in.MilestoneID, pageNum(in.Page), perPage(in.PerPage))
 	})
 
 	add(s, st, "get_issue_subscription", "Get issue subscription", "Report whether the authenticated user watches an issue.", false, func(ctx context.Context, in struct {

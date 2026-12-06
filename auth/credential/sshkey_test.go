@@ -181,3 +181,43 @@ func TestSSHKeyHelper_ProcessPrivateKey_DecryptRoundTrip(t *testing.T) {
 		t.Fatalf("CRLF key: plain=%q err=%v", plain2, err)
 	}
 }
+
+// TestSSHKeyHelper_ZeroValueHostKeys pins the zero-value safety: the public
+// type has no exported fields and no constructor requirement documented, so
+// AddHostKey/GetHostKeyCallback must lazily initialize the host-key store
+// instead of panicking on a nil SafeMap.
+func TestSSHKeyHelper_ZeroValueHostKeys(t *testing.T) {
+	var h SSHKeyHelper
+
+	pub1, _, err := ed25519.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	pk1, err := ssh.NewPublicKey(pub1)
+	if err != nil {
+		t.Fatalf("new public key: %v", err)
+	}
+	pub2, _, err := ed25519.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	pk2, err := ssh.NewPublicKey(pub2)
+	if err != nil {
+		t.Fatalf("new public key: %v", err)
+	}
+
+	h.AddHostKey("known.example.com", pk1)
+	cb := h.GetHostKeyCallback()
+	if err := cb("known.example.com", nil, pk1); err != nil {
+		t.Fatalf("stored key must verify: %v", err)
+	}
+	if err := cb("known.example.com", nil, pk2); err == nil {
+		t.Fatal("different key must be rejected")
+	}
+	if err := cb("new.example.com", nil, pk2); err != nil {
+		t.Fatalf("first-sighting host must be accepted: %v", err)
+	}
+	if err := cb("new.example.com", nil, pk1); err == nil {
+		t.Fatal("changed key on a known host must be rejected")
+	}
+}

@@ -3,6 +3,8 @@ package gitbackend
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -255,12 +257,56 @@ func worktreeFileMode(mode filemode.FileMode) os.FileMode {
 	return 0o644
 }
 
+// ensureSafeWorktreePath rejects repository-relative paths that escape the
+// worktree or traverse a symlinked ancestor. The final component may itself
+// be a symlink (the callers intentionally replace it before writing), but
+// every parent must be a real directory: os.MkdirAll/os.OpenFile/os.Remove
+// all follow symlinked ancestors, so a tracked symlink at "link" would turn
+// a tree entry "link/file" into an arbitrary write/delete outside the repo.
+func ensureSafeWorktreePath(repoPath, relPath string) error {
+	clean := filepath.Clean(relPath)
+	if clean == "." || filepath.IsAbs(clean) || clean == ".." ||
+		strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("worktree path escapes repository: %q", relPath)
+	}
+	dir := filepath.Dir(clean)
+	if dir == "." {
+		return nil
+	}
+	cur := repoPath
+	for _, part := range strings.Split(dir, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			// The rest of the chain does not exist yet; MkdirAll creates
+			// real directories from here.
+			return nil
+		}
+		if err != nil {
+			return oekiterrors.Wrap(err, "lstat worktree parent", "path", cur)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to write through symlinked worktree parent %q", cur)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("worktree parent %q is not a directory", cur)
+		}
+	}
+	return nil
+}
+
 // writeWorktreeFile writes blob content to the working tree at relPath with
 // the entry's mode applied. Copy and close errors are returned instead of
 // swallowed: a silently truncated write used to end up staged and committed
 // as if it were complete. Symlink entries are recreated as links rather than
 // clobbered into plain files holding the target path.
 func writeWorktreeFile(repoPath, relPath string, blob *object.Blob, mode filemode.FileMode) (err error) {
+	if err := ensureSafeWorktreePath(repoPath, relPath); err != nil {
+		return err
+	}
 	fullPath := filepath.Join(repoPath, relPath)
 	if err := os.MkdirAll(filepath.Dir(fullPath), 0o750); err != nil {
 		return oekiterrors.Wrap(err, "mkdir", "path", relPath)

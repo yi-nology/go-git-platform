@@ -95,12 +95,14 @@ func (b *NativeGitBackend) Merge(ctx context.Context, repoPath, branch string, o
 	if opts.AllowUnrelated {
 		args = append(args, "--allow-unrelated-histories")
 	}
+	textArg := -1
 	if opts.Message != "" {
 		args = append(args, "-m", opts.Message)
+		textArg = len(args) - 1
 	}
 	args = append(args, branch)
 
-	stdout, stderr, err := b.runGit(ctx, repoPath, args, AuthConfig{})
+	stdout, stderr, err := b.runGitText(ctx, repoPath, args, AuthConfig{}, textArg)
 	if err != nil {
 		if isConflictOutput(stdout, stderr) {
 			return newGitError("Merge", repoPath, stderr, ErrMergeConflict)
@@ -213,7 +215,7 @@ func (b *NativeGitBackend) CommitWithIdentity(ctx context.Context, repoPath, nam
 		"GIT_COMMITTER_NAME=" + name,
 		"GIT_COMMITTER_EMAIL=" + email,
 	}
-	_, stderr, err := b.runGitEnv(ctx, repoPath, args, AuthConfig{}, env)
+	_, stderr, err := b.runGitEnvText(ctx, repoPath, args, AuthConfig{}, env, len(args)-1)
 	if err != nil {
 		return newGitError("CommitWithIdentity", repoPath, stderr, err)
 	}

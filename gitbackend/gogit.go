@@ -88,6 +88,15 @@ func buildTransportAuth(auth AuthConfig) (transport.AuthMethod, error) {
 			}
 			return authFail(fmt.Errorf("SSH key file %s not found", auth.SSHKey))
 		}
+		// No key material: agent/ambient SSH. Falling through to (nil, nil)
+		// used to turn this into anonymous auth; use the SSH agent instead and
+		// keep the host-key policy attached.
+		agent, err := xssh.NewSSHAgentAuth("git")
+		if err != nil {
+			return authFail(err)
+		}
+		agent.HostKeyCallback = hk
+		return agent, nil
 	}
 	return nil, nil
 }

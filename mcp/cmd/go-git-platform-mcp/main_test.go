@@ -78,26 +78,15 @@ func TestResolveHTTPBearer(t *testing.T) {
 	}
 }
 
-// TestForceReadOnly pins the remote-listener safety default: read-only is
-// forced only for non-loopback listeners and only when the operator did not
-// set --read-only explicitly.
+// TestForceReadOnly pins the HTTP safety default: writes are opt-in on every
+// HTTP listener (a loopback bind behind a reverse proxy is the documented
+// remote topology), and an explicit --read-only=false wins.
 func TestForceReadOnly(t *testing.T) {
-	cases := []struct {
-		name       string
-		explicit   bool
-		remoteHTTP bool
-		want       bool
-	}{
-		{"stdio default keeps writes", false, false, false},
-		{"loopback http keeps writes", false, false, false},
-		{"remote http defaults to read-only", false, true, true},
-		{"explicit --read-only on remote", true, true, false},
-		{"explicit --read-only=false on remote", true, true, false},
+	if !forceReadOnly(false) {
+		t.Fatal("HTTP without an explicit --read-only flag must default to read-only")
 	}
-	for _, tc := range cases {
-		if got := forceReadOnly(tc.explicit, tc.remoteHTTP); got != tc.want {
-			t.Errorf("%s: forceReadOnly(%v, %v) = %v, want %v", tc.name, tc.explicit, tc.remoteHTTP, got, tc.want)
-		}
+	if forceReadOnly(true) {
+		t.Fatal("explicit --read-only/--read-only=false must win")
 	}
 }
 
@@ -113,11 +102,17 @@ func TestResolveHTTPMode(t *testing.T) {
 		t.Fatalf("stdio: listen=%q host=%q bearer=%q ro=%v err=%v", listen, host, bearer, ro, err)
 	}
 
-	// loopback: no bearer required, writes stay allowed.
+	// loopback: no bearer required, but any HTTP listener defaults read-only.
 	ro = false
 	listen, host, bearer, err = resolveHTTPMode(":8080", "", "MCP_TEST_BEARER", &ro, false)
-	if err != nil || listen != "127.0.0.1:8080" || host != "127.0.0.1" || bearer != "env-token" || ro {
+	if err != nil || listen != "127.0.0.1:8080" || host != "127.0.0.1" || bearer != "env-token" || !ro {
 		t.Fatalf("loopback: listen=%q host=%q bearer=%q ro=%v err=%v", listen, host, bearer, ro, err)
+	}
+
+	// loopback with an explicit --read-only=false: writes are allowed.
+	ro = false
+	if _, _, _, err := resolveHTTPMode(":8080", "", "MCP_TEST_BEARER", &ro, true); err != nil || ro {
+		t.Fatalf("loopback explicit read-write: ro=%v err=%v", ro, err)
 	}
 
 	// remote without an explicit --read-only: forced read-only.

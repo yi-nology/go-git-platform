@@ -117,17 +117,27 @@ func collectFetchRefs(repo *git.Repository, remote string, target map[string]plu
 	})
 }
 
-// SupportsAtomicPush gogit 无跨 ref 事务,不支持 --atomic。
+// SupportsAtomicPush reports whether the backend can guarantee atomic push.
+// gogit cannot: go-git only sets the atomic capability when the server
+// advertises it and silently omits it otherwise, so a multi-ref push could
+// degrade to partial success without the caller noticing — fail-closed.
 func (b *GoGitBackend) SupportsAtomicPush() bool { return false }
 
 func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
 	if opts.Atomic {
-		// go-git 没有跨 ref 事务:fail-closed,不静默退化成部分成功。
-		return nil, ErrAtomicPushUnsupported
+		// See SupportsAtomicPush: no guarantee, so fail closed instead of
+		// silently degrading to per-ref updates. Wrapped in *GitError like
+		// every other operation error (callers use errors.As/errors.Is).
+		return nil, newGitError("Push", opts.RepoPath, "", ErrAtomicPushUnsupported)
 	}
 	repo, err := openRepo("Push", opts.RepoPath)
 	if err != nil {
 		return nil, err
+	}
+
+	remoteName := opts.Remote
+	if remoteName == "" {
+		remoteName = "origin"
 	}
 
 	refSpecs := opts.RefSpecs
@@ -135,9 +145,19 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		refSpecs = []string{"+refs/*:refs/*"}
 	}
 	if len(refSpecs) == 0 {
-		refSpecs = []string{"refs/heads/*:refs/heads/*"}
+		// `git push <remote>` follows push.default (the current branch);
+		// the previous refs/heads/* wildcard published every local branch,
+		// diverging from the native backend.
+		head, herr := repo.Head()
+		if herr != nil {
+			return nil, newGitError("Push", opts.RepoPath, "", herr)
+		}
+		if !head.Name().IsBranch() {
+			return nil, newGitError("Push", opts.RepoPath, "", fmt.Errorf("cannot push from a detached HEAD without explicit refspecs"))
+		}
+		branch := head.Name().Short()
+		refSpecs = []string{"refs/heads/" + branch + ":refs/heads/" + branch}
 	}
-	refSpecStrings := refSpecs
 
 	rs := make([]config.RefSpec, 0, len(refSpecs))
 	for _, s := range refSpecs {
@@ -148,14 +168,55 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	if err != nil {
 		return nil, newGitError("Push", opts.RepoPath, "", err)
 	}
+	insecure := opts.InsecureSkipTLS || opts.Auth.InsecureSkipTLS
+
+	// Pre-push remote snapshot: go-git exposes no per-ref push report, so a
+	// ref is reported only when its remote value actually changes. A failed
+	// list leaves the snapshot unknown (nil) — reporting nothing is better
+	// than fabricating refs (the old code listed requested/up-to-date refs
+	// and even the wildcard itself as accepted).
+	var before map[string]plumbing.Hash
+	var listErr error
+	if rem, rerr := repo.Remote(remoteName); rerr == nil && rem != nil {
+		refs, lerr := rem.List(&git.ListOptions{Auth: am, InsecureSkipTLS: insecure})
+		if lerr == nil {
+			before = make(map[string]plumbing.Hash, len(refs))
+			for _, r := range refs {
+				before[r.Name().String()] = r.Hash()
+			}
+		} else {
+			listErr = lerr
+		}
+	} else if rerr != nil {
+		listErr = rerr
+	}
+
+	localRefs := localHashRefs(repo)
+	// Mirror parity: go-git's own Prune with a refs/* wildcard miscomputes the
+	// source set and tries to delete the remote's current branch. Compute the
+	// stale refs ourselves and append explicit delete refspecs to the same
+	// push instead; leaving them behind would silently break mirror semantics.
+	if opts.Mirror {
+		if listErr != nil || before == nil {
+			return nil, newGitError("Push", opts.RepoPath, "", oekiterrors.Wrap(listErr, "mirror prune requires listing the remote refs"))
+		}
+		for name := range before {
+			if !strings.HasPrefix(name, "refs/") {
+				continue
+			}
+			if _, ok := localRefs[name]; !ok {
+				rs = append(rs, config.RefSpec(":"+name))
+			}
+		}
+	}
 
 	pushOpts := &git.PushOptions{
-		RemoteName:      opts.Remote,
+		RemoteName:      remoteName,
 		RefSpecs:        rs,
 		Auth:            am,
 		Progress:        opts.Progress,
 		Force:           opts.Force,
-		InsecureSkipTLS: opts.InsecureSkipTLS || opts.Auth.InsecureSkipTLS,
+		InsecureSkipTLS: insecure,
 	}
 
 	err = repo.PushContext(ctx, pushOpts)
@@ -167,13 +228,84 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		}
 		return nil, newGitError("Push", opts.RepoPath, "", err)
 	}
-	// go-git's PushContext does not expose per-ref success/failure details,
-	// so we derive PushedRefs from the requested refspecs. They are
-	// normalized to the destination ref's short name (strip leading '+',
-	// take the dst side, strip refs/heads|tags/) — the same form the native
-	// backend parses out of git push's report, so consumers see one
-	// PushedRefs shape regardless of backend (issue #107).
-	return &PushResult{PushedRefs: pushedRefsFromRefSpecs(refSpecStrings)}, nil
+	if opts.Mirror {
+		return &PushResult{PushedRefs: mirrorPushedRefs(localRefs, before)}, nil
+	}
+	return &PushResult{PushedRefs: pushedRefsAfter(repo, before, rs)}, nil
+}
+
+// localHashRefs snapshots the repository's hash references by full name.
+func localHashRefs(repo *git.Repository) map[string]plumbing.Hash {
+	out := map[string]plumbing.Hash{}
+	refs, err := repo.References()
+	if err != nil {
+		return out
+	}
+	_ = refs.ForEach(func(r *plumbing.Reference) error {
+		if r.Type() == plumbing.HashReference && strings.HasPrefix(r.Name().String(), "refs/") {
+			out[r.Name().String()] = r.Hash()
+		}
+		return nil
+	})
+	return out
+}
+
+// mirrorPushedRefs reports the destination short names that a mirror push
+// created, updated or deleted (remote snapshot vs local refs).
+func mirrorPushedRefs(local, before map[string]plumbing.Hash) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(full string) {
+		short := strings.TrimPrefix(full, "refs/heads/")
+		short = strings.TrimPrefix(short, "refs/tags/")
+		if !seen[short] {
+			seen[short] = true
+			out = append(out, short)
+		}
+	}
+	for name, hash := range local {
+		if before[name] != hash {
+			add(name)
+		}
+	}
+	for name := range before {
+		if _, ok := local[name]; !ok {
+			add(name) // deleted by the mirror
+		}
+	}
+	return out
+}
+
+// pushedRefsAfter reports destination short names whose remote value changed.
+// Wildcard refspecs (mirror) have no per-ref report through go-git and are
+// omitted rather than emitted as a fabricated wildcard entry.
+func pushedRefsAfter(repo *git.Repository, before map[string]plumbing.Hash, specs []config.RefSpec) []string {
+	if before == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		s := strings.TrimPrefix(spec.String(), "+")
+		src, dst, ok := strings.Cut(s, ":")
+		if !ok || src == "" || dst == "" || strings.Contains(src, "*") || strings.Contains(dst, "*") {
+			continue
+		}
+		hash, rerr := repo.ResolveRevision(plumbing.Revision(src))
+		if rerr != nil || hash == nil {
+			continue
+		}
+		if prev, exists := before[dst]; exists && prev == *hash {
+			continue // already up to date
+		}
+		short := strings.TrimPrefix(dst, "refs/heads/")
+		short = strings.TrimPrefix(short, "refs/tags/")
+		if !seen[short] {
+			seen[short] = true
+			out = append(out, short)
+		}
+	}
+	return out
 }
 
 func (b *GoGitBackend) Clone(ctx context.Context, opts CloneOptions) error {

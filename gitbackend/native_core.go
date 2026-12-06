@@ -133,6 +133,13 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	if err := checkNameArgs("Push", opts.RefSpecs...); err != nil {
 		return nil, err
 	}
+	// 空 Remote 与 gogit/其他操作同口径：默认 origin（此前 native 把 ""
+	// 直接交给 git，报「'' does not appear to be a git repository」，与
+	// gogit 自动回退 origin 的行为分叉）。
+	remote := opts.Remote
+	if remote == "" {
+		remote = "origin"
+	}
 	args := []string{"push"}
 	if opts.Force {
 		args = append(args, "--force")
@@ -141,26 +148,63 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 		args = append(args, "--atomic")
 	}
 	if opts.Mirror {
-		args = append(args, "--mirror", opts.Remote)
+		args = append(args, "--mirror", remote)
 	} else {
-		args = append(args, opts.Remote)
+		args = append(args, remote)
 		args = append(args, opts.RefSpecs...)
 	}
 
 	auth := mergeInsecure(opts.Auth, opts.InsecureSkipTLS)
 	stdout, stderr, err := b.runGit(ctx, opts.RepoPath, args, auth)
-	if err != nil {
-		return nil, newGitError("Push", opts.RepoPath, stderr, err)
-	}
 	out := stdout + stderr
+	// The push report is meaningful even on a non-zero exit: a non-atomic
+	// multi-ref push can accept some refs and reject others. Parse it in both
+	// outcomes so callers can see the partial result and per-ref errors.
 	pushed := parsePushRefs(out)
+	perRefErrors := parsePushErrors(out)
+	if err != nil {
+		if opts.Atomic && pushAtomicUnsupported(out) {
+			// Recoverable capability signal: the remote does not implement
+			// --atomic, so the caller can fall back to a non-atomic push.
+			return pushResultOrNil(pushed, perRefErrors), newGitError("Push", opts.RepoPath, stderr, ErrAtomicPushUnsupported)
+		}
+		return pushResultOrNil(pushed, perRefErrors), newGitError("Push", opts.RepoPath, stderr, err)
+	}
 	// 解析不出任何 ref 且远端确实更新了（非 up-to-date）时，回填请求的
 	// refspecs（归一成 dst 短名，与解析口径一致）
 	if len(pushed) == 0 && !strings.Contains(out, "Everything up-to-date") &&
 		len(opts.RefSpecs) > 0 && !opts.Mirror {
 		pushed = pushedRefsFromRefSpecs(opts.RefSpecs)
 	}
-	return &PushResult{PushedRefs: pushed}, nil
+	return &PushResult{PushedRefs: pushed, Errors: perRefErrors}, nil
+}
+
+// pushResultOrNil returns a partial PushResult only when the report carried
+// anything; otherwise the historical nil-on-error shape is preserved.
+func pushResultOrNil(pushed, perRefErrors []string) *PushResult {
+	if len(pushed) == 0 && len(perRefErrors) == 0 {
+		return nil
+	}
+	return &PushResult{PushedRefs: pushed, Errors: perRefErrors}
+}
+
+// pushAtomicUnsupported reports git's stable capability refusal for a
+// remote that does not implement --atomic push.
+func pushAtomicUnsupported(output string) bool {
+	return strings.Contains(output, "does not support --atomic push")
+}
+
+// parsePushErrors collects the rejected/failed ref lines from git push's
+// report (everything git prefixes with "! ").
+func parsePushErrors(output string) []string {
+	var out []string
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "! ") {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func (b *NativeGitBackend) Clone(ctx context.Context, opts CloneOptions) error {

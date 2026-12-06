@@ -316,7 +316,13 @@ func identityPart(v any, hasher func(string) string) string {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+	// Func is deliberately NOT in this arm: UnsafePointer on a func returns
+	// the CODE pointer, which distinct closures from the same literal (and
+	// bound method values on different receivers) share — two tenants whose
+	// TokenSource captures different credentials would then share one cached
+	// provider. Funcs fall through to the non-comparable branch below and get
+	// a per-value key (safe non-sharing direction).
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Slice, reflect.Chan:
 		return fmt.Sprintf("%T@%p", v, rv.UnsafePointer())
 	default:
 		if rv.Comparable() {

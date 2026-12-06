@@ -34,8 +34,12 @@ AI agent 可直接调用的工具面。
   [model/projection](../model/projection)),大列表只取
   `["number","title","head.ref"]` 这类字段,不再为 50 个 PR 烧掉整段上下文;
 - 列表工具开放 `per_page` 参数(1–100,默认 30),与 `page` 配合翻页;
+  省略 `page` 一律按第 1 页处理(不允许隐式全量行走);
+- `list_issues` 的 `count` 是**本页条数**(provider 契约不是平台总数);
+  翻页直到短页为止;
 - `wait_for_status` 内置轮询原语(runtime.WaitForCommitStatus),
-  agent 提交状态后一条工具调用即可等待 CI 终态。
+  agent 提交状态后一条工具调用即可等待 CI 终态;默认/最大超时均为
+  600 秒(不提供无界等待)。
 
 ## 使用
 
@@ -83,7 +87,8 @@ Flags:`--platform`(必填)`--base-url` `--token` / `--token-env`
 `--http :8080`(改为 streamable HTTP,端点在 `/mcp`)
 `--http-token <bearer>` / `--http-token-env MCP_HTTP_TOKEN`(HTTP 模式的
 Bearer 门禁;非 loopback 绑定必须提供,且优先用环境变量——flag 值会
-出现在进程 argv 里)。
+出现在进程 argv 里;任何 HTTP 监听默认只读,含 loopback 反代形态;
+`create_repo_from_template` 省略 `private` 时默认创建私有仓库)。
 
 HTTP 远程部署(对齐 GitHub 官方 MCP 的 remote server 形态):
 
@@ -93,16 +98,18 @@ export MCP_HTTP_TOKEN="$(cat /run/secrets/mcp_bearer)"
 ./go-git-platform-mcp --platform github --token-env GITHUB_TOKEN \
   --http :8080 --http-token-env MCP_HTTP_TOKEN
 # MCP endpoint: http://host:8080/mcp (监听为明文 HTTP,公网请前置 TLS 反代)
-# 写工具默认关闭;需要时显式追加 --read-only=false
+# HTTP 监听默认只读(含 loopback 反代形态);需要写工具时显式追加 --read-only=false
+# 配置 Bearer 后 SDK 的 localhost Host 校验会让位给恒定时间认证,
+# 同机反代可保留公网 Host;否则反代应连接 127.0.0.1:8080。
 ```
 
 ### HTTP 模式安全默认
 
 `--http ":port"` 只绑定 `127.0.0.1`;绑到 `0.0.0.0` 或任何非 loopback
 地址必须提供 HTTP Bearer 令牌(`--http-token` 或 `--http-token-env`),
-否则进程拒绝启动;并且非 loopback 监听**默认只读**——要暴露写工具必须
-显式传 `--read-only=false`(stdio 与 loopback 的默认行为不变)。对外部署
-时请在前面再套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签
+否则进程拒绝启动;**任何 HTTP 监听(含 loopback 反代形态)默认只读**
+——要暴露写工具必须显式传 `--read-only=false`(stdio 默认行为不变)。对外
+部署时请在前面再套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签
 内网实例调试时使用。
 
 ## 测试

@@ -180,9 +180,10 @@ func newHTTPServerWithReadTimeout(addr string, handler http.Handler, readTimeout
 
 // resolveHTTPMode applies the HTTP listener policy in one place: it resolves
 // the bearer token without requiring it in argv, validates a non-loopback
-// bind against that token, and forces read-only on a remote listener unless
-// --read-only was set explicitly. addr == "" means stdio: no listener, no
-// read-only forcing, but the bearer value is still returned for logging.
+// bind against that token, and mounts read-only by default on ANY HTTP
+// listener unless --read-only was set explicitly. addr == "" means stdio: no
+// listener, no read-only forcing, but the bearer value is still returned for
+// logging.
 func resolveHTTPMode(addr, tokenFlag, tokenEnv string, readOnly *bool, explicit bool) (listen, host, bearer string, err error) {
 	bearer = resolveHTTPBearer(tokenFlag, tokenEnv)
 	if addr == "" {
@@ -198,12 +199,12 @@ func resolveHTTPMode(addr, tokenFlag, tokenEnv string, readOnly *bool, explicit 
 	if err != nil {
 		return "", "", "", err
 	}
-	// A remote listener is reachable by untrusted agents, so it mounts read
-	// tools only unless the operator explicitly opts into writes with
-	// --read-only=false.
-	if forceReadOnly(explicit, !isLoopbackHost(host)) {
+	// Every HTTP listener is reachable by agents (a loopback bind behind a
+	// reverse proxy is the documented remote topology), so writes are opt-in
+	// via --read-only=false on all of them, not just non-loopback binds.
+	if forceReadOnly(explicit) {
 		*readOnly = true
-		logger.Warn("non-loopback HTTP listener defaults to read-only; pass --read-only=false to expose write tools",
+		logger.Warn("HTTP listener defaults to read-only; pass --read-only=false to expose write tools",
 			"addr", listen)
 	}
 	return listen, host, bearer, nil
@@ -244,11 +245,10 @@ func resolveHTTPBearer(flagValue, envName string) string {
 	return os.Getenv(envName)
 }
 
-// forceReadOnly reports whether the remote-listener default applies: a
-// non-loopback HTTP listener mounts only read tools unless the operator set
-// --read-only explicitly (either --read-only or --read-only=false).
-func forceReadOnly(explicit, remoteHTTP bool) bool {
-	return remoteHTTP && !explicit
+// forceReadOnly reports whether the HTTP read-only default applies: writes
+// are mounted only when the operator explicitly passed --read-only=false.
+func forceReadOnly(explicit bool) bool {
+	return !explicit
 }
 
 // isLoopbackHost reports whether host is a loopback literal (IP or
@@ -286,7 +286,15 @@ func serveHTTP(addr, bearer string, srv *mcp.Server) error {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{SessionTimeout: mcpSessionTimeout},
+		&mcp.StreamableHTTPOptions{
+			SessionTimeout: mcpSessionTimeout,
+			// The documented remote topology is a same-host TLS reverse proxy
+			// in front of a loopback bind: the SDK's Host check would reject
+			// the proxy's public Host header with 403. With a bearer token the
+			// endpoint is protected by constant-time auth instead; without one
+			// the loopback bind keeps the DNS-rebinding check.
+			DisableLocalhostProtection: bearer != "",
+		},
 	))
 
 	var handler http.Handler = mux

@@ -12,8 +12,9 @@ import (
 // --- search ---
 
 type searchReposIn struct {
-	Query string `json:"query" jsonschema:"platform search query"`
-	Page  int    `json:"page,omitempty"`
+	Query   string `json:"query" jsonschema:"platform search query"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 }
 
 type searchReposOut struct {
@@ -22,8 +23,9 @@ type searchReposOut struct {
 }
 
 type searchIssuesIn struct {
-	Query string `json:"query" jsonschema:"platform search query"`
-	Page  int    `json:"page,omitempty"`
+	Query   string `json:"query" jsonschema:"platform search query"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 }
 
 type searchIssuesOut struct {
@@ -32,8 +34,9 @@ type searchIssuesOut struct {
 }
 
 type searchUsersIn struct {
-	Query string `json:"query" jsonschema:"platform search query"`
-	Page  int    `json:"page,omitempty"`
+	Query   string `json:"query" jsonschema:"platform search query"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 }
 
 type searchUsersOut struct {
@@ -48,7 +51,7 @@ func registerSearch(s *mcp.Server, st *state) {
 	}
 
 	add(s, st, "search_repositories", "Search repositories", "Search repositories by query.", false, func(ctx context.Context, in searchReposIn) (searchReposOut, error) {
-		repos, total, err := sm.SearchRepos(ctx, provider.SearchReposOptions{Query: in.Query, Page: in.Page})
+		repos, total, err := sm.SearchRepos(ctx, provider.SearchReposOptions{Query: in.Query, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)})
 		if err != nil {
 			return searchReposOut{}, err
 		}
@@ -60,7 +63,7 @@ func registerSearch(s *mcp.Server, st *state) {
 	})
 
 	add(s, st, "search_issues", "Search issues", "Search issues and pull/merge requests across repositories by query.", false, func(ctx context.Context, in searchIssuesIn) (searchIssuesOut, error) {
-		issues, total, err := sm.SearchIssues(ctx, provider.SearchIssuesOptions{Query: in.Query, Page: in.Page})
+		issues, total, err := sm.SearchIssues(ctx, provider.SearchIssuesOptions{Query: in.Query, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)})
 		if err != nil {
 			return searchIssuesOut{}, err
 		}
@@ -72,7 +75,7 @@ func registerSearch(s *mcp.Server, st *state) {
 	})
 
 	add(s, st, "search_users", "Search users", "Search users and organizations by query.", false, func(ctx context.Context, in searchUsersIn) (searchUsersOut, error) {
-		users, total, err := sm.SearchUsers(ctx, provider.SearchUsersOptions{Query: in.Query, Page: in.Page})
+		users, total, err := sm.SearchUsers(ctx, provider.SearchUsersOptions{Query: in.Query, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)})
 		if err != nil {
 			return searchUsersOut{}, err
 		}

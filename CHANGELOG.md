@@ -6,9 +6,68 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.6.2] - 2026-12-07
+
+### Security
+
+- **gitbackend gogit 工作区写入可穿过符号链接父目录（P0）**——此前只替换
+  最终分量上的符号链接，`link/file` 形态的父目录符号链接会被
+  `MkdirAll`/`OpenFile`/`Remove` 跟随：恶意提交/检出可在仓库外任意写/删
+  （如 `~/.ssh/authorized_keys`）。现在写入与删除都逐级 Lstat 父分量，
+  拒绝符号链接父目录与越界相对路径（`ensureSafeWorktreePath`）。
+- **native SSH agent 认证绕过指纹钉扎**——无密钥材料的 `AuthSSH` 只做
+  keyscan 校验却不注入 `GIT_SSH_COMMAND`，真实会话仍走用户 ambient 配置；
+  现在配置了 pin/known_hosts/insecure 时统一注入（无策略时保留用户配置）；
+  gogit 的 agent 认证从静默匿名改为 `NewSSHAgentAuth`，不可用时返回
+  `ErrAuthFailed`（fail-closed）。
+- **同 host HTTPS→HTTP 重定向重新施加凭据**——重定向判据此前只比 host；
+  现在 https→http 降级同样按跨源剥离凭据（transport 与 backendutil 双路径）。
+- **`redactURL` 在 query 解析失败时泄漏原始秘密**——原始 `;`/非法转义会
+  让 `url.ParseQuery` 丢对、`q.Get` 为空、原 RawQuery 原样进日志；现在解析
+  失败整段 query 脱敏为 `?***`。
+- **mcp HTTP 监听默认只读扩大到 loopback 反代形态**——此前仅非 loopback
+  强制只读，文档推荐的 `--http :8080` + TLS 反代形态默认挂载写工具；现在
+  所有 HTTP 监听默认只读（`--read-only=false` 显式开启）。
+- **mcp `create_repo_from_template` 省略 private 默认公开**——私有模板可被
+  实例化为公开仓库；现在省略时默认私有。
+- **mcp `ensure_branch_protection` 省略字段会清空现值**——只传
+  owner/repo/branch 会把现有规则的必评数/状态检查归零；现在省略字段保留
+  当前规则（create 时为零）。
+- **mcp `wait_for_status` 无界等待**——负值曾表示无限等待且缺省无预算；
+  现在 0=600s 默认、上限 600s、负值拒绝。
+
+### Fixed
+
+- **gitbackend**：gogit `CherryPick`/`Rebase` 对目标侧同文件改动从静默覆盖
+  改为保守冲突（`ErrMergeConflict`，I/O 错误不再误分类）；原子推送文档纠正
+  （gogit 无法保证时 fail-closed 的真实原因），native 服务端拒绝 `--atomic`
+  归 `ErrAtomicPushUnsupported`；该哨兵保持 `*GitError` 契约；push 空 Remote
+  两侧统一默认 origin、gogit 缺省只推当前分支、mirror 显式删除远端多余 ref
+  （不依赖 go-git 有缺陷的 Prune）；native 非原子部分推送返回部分
+  `PushResult` 与逐 ref 错误；多行 commit/merge/stash 消息不再被 argv 守卫
+  误杀（仅消息位放行换行，ref/path 仍严格）。
+- **auth**：InstallationTokenSource stale-if-error 的失败结果现在与等待者
+  共享（margin 内 K 个并发调用不再串行 K 次 30s 失败刷新），已取消的调用
+  不再发起新 flight；零值 `SSHKeyHelper` 的 host-key 方法懒初始化（不再 nil
+  panic）；`CreateTempKeyFile` 传播 Close 错误。
+- **transport/runtime**：`Manager` 缓存键不再用函数代码指针（不同租户的同
+  字面闭包 TokenSource 会撞键共享 provider → 错主体凭据），函数值改为逐值
+  键；nil `Request.URL` 的日志路径不再 panic；`WaitForCommitStatus` 对永久
+  4xx（401/403/400/422）立即返回真实错误而非等满预算报超时；ttlCache 的
+  「世代复查+回填」与 Remove/Purge 同临界区（消除回填复活窗口），
+  Stats/ResetStats 快照同临界区（不再出现负计数）。
+- **mcp**：列表工具省略 `page` 一律归一为第 1 页（多个后端 Page==0 会全量
+  行走，默认调用可拉回 5000 条/触发预算错误），search 补 per_page；
+  `update_cr` 的 description/assignees 改指针三态（显式空值可清空）；
+  `list_issues` 输出由 `total` 改为 `count`（本页条数，非平台总数）；
+  `--http` 配置 Bearer 后关闭 SDK 的 localhost Host 校验（同机反代保留
+  公网 Host 不再 403）。
+
 ### Changed
 
-- **`mcp/go.mod` require 抬到 `v1.6.1`**——MCP 模块独立版本收尾为 `mcp/v1.6.1`（含 v1.6.0 原子推送能力与 v1.6.1 的 15 条 P2 修复）。
+- 测试：新增 gitbackend/mcp/auth/transport/runtime 各修复的回归钉子
+  （符号链接父目录、冲突、原子/推送语义、SSH agent、stale 并发、零值 helper、
+  分页归一、三态清空、永久错误、负统计、nil URL 等）。
 
 ## [v1.6.1] - 2026-12-07
 
@@ -56,6 +115,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   评论分类与锚点折叠、GitCode SHA、Gitee stargazers 翻页）；
   GitHub/GitCode webhook golden 按修复后的归一语义重生成（旧 golden 把
   `action` 缺失、CR SHA 为空钉成了契约）。
+- **`mcp/go.mod` require 抬到 `v1.6.1`**——MCP 模块独立版本收尾为
+  `mcp/v1.6.1`（含 v1.6.0 原子推送与 v1.6.1 的 15 条 P2 修复）。
 
 ## [v1.6.0] - 2026-12-06
 

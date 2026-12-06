@@ -58,9 +58,13 @@ func SDKHTTPClient(tc *transport.Client, skipTLS bool) *http.Client {
 			// 会因同 host 而跳过剥除 ⇒ 平台令牌随第二跳外泄第三方主机。
 			// Go 只剥 Authorization/Cookie 家族且只比链头 host;非标准头
 			// (PRIVATE-TOKEN 等)Go 本来就不剥 ⇒ 这里按链头口径统一兜底。
-			if len(via) > 0 && via[0].URL != nil && req.URL != nil &&
-				!strings.EqualFold(via[0].URL.Host, req.URL.Host) {
-				transport.StripSensitiveCredentials(req)
+			// 同 host 的 https→http 降级同样剥除(明文传输不得携带凭据)。
+			if len(via) > 0 && via[0].URL != nil && req.URL != nil {
+				crossHost := !strings.EqualFold(via[0].URL.Host, req.URL.Host)
+				downgrade := strings.EqualFold(via[0].URL.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http")
+				if crossHost || downgrade {
+					transport.StripSensitiveCredentials(req)
+				}
 			}
 			return nil
 		},

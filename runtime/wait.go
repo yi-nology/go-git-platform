@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -106,6 +107,13 @@ func WaitForCommitStatus(ctx context.Context, p provider.Provider, owner, repo, 
 			// a wrong SHA (or lost permissions) would otherwise burn the
 			// whole budget and surface as a misleading ErrWaitTimedOut.
 			if oekiterrors.Is(err, provider.ErrNotFound) {
+				return false, err
+			}
+			// Permanent client errors (401/403/400/422 ...) will not heal by
+			// polling either: surface the real auth/permission error instead
+			// of a timeout. Retryable 408/425/429 and rate-limit 403s stay
+			// transient; 5xx stays transient.
+			if permanentWaitError(err) {
 				return false, err
 			}
 			// Transient read errors (5xx, rate limits already retried by
@@ -225,4 +233,37 @@ func foldTerminalStates(statuses []model.CommitStatus, want map[string]bool) (Co
 	}
 	combined := model.CombineCommitStatusStates(states)
 	return CombinedCommitStatus{State: combined, Contexts: contexts}, combined.Terminal()
+}
+
+// permanentWaitError reports client-side failures that will not heal by
+// polling: 4xx except 404 (already a definitive miss), 408/425/429 and
+// rate-limit 403s. Status is read through the optional StatusCode() interface
+// (provider.ProviderError and transport.Error both implement it), so no
+// transport import is needed and the layering stays intact.
+func permanentWaitError(err error) bool {
+	if provider.IsRateLimited(err) {
+		return false
+	}
+	// ProviderError carries the code as a FIELD; transport.Error and
+	// provider.StatusError expose StatusCode() int.
+	var pe *provider.ProviderError
+	if errors.As(err, &pe) && pe.StatusCode != 0 {
+		return permanentStatus(pe.StatusCode)
+	}
+	var sc interface{ StatusCode() int }
+	if errors.As(err, &sc) {
+		return permanentStatus(sc.StatusCode())
+	}
+	return false
+}
+
+func permanentStatus(code int) bool {
+	if code < 400 || code >= 500 {
+		return false
+	}
+	switch code {
+	case 404, 408, 425, 429:
+		return false
+	}
+	return true
 }

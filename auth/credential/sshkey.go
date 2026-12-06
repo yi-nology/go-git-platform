@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/oekit/pkg/container"
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -26,7 +27,8 @@ import (
 // oekit container.SafeMap, so multiple SSH connections can share one helper
 // (GetOrSet gives the trust-on-first-use path its atomicity for free).
 type SSHKeyHelper struct {
-	hostKeys *container.SafeMap[string, ssh.PublicKey]
+	hostKeys     *container.SafeMap[string, ssh.PublicKey]
+	hostKeysOnce sync.Once
 }
 
 // NewSSHKeyHelper creates a new SSHKeyHelper instance.
@@ -34,6 +36,18 @@ func NewSSHKeyHelper() *SSHKeyHelper {
 	return &SSHKeyHelper{
 		hostKeys: container.NewSafeMap[string, ssh.PublicKey](),
 	}
+}
+
+// hostKeyMap lazily initializes the host-key store so the zero value is
+// usable too (container.SafeMap's zero value is explicitly unusable; a nil
+// pointer panics on lock).
+func (h *SSHKeyHelper) hostKeyMap() *container.SafeMap[string, ssh.PublicKey] {
+	h.hostKeysOnce.Do(func() {
+		if h.hostKeys == nil {
+			h.hostKeys = container.NewSafeMap[string, ssh.PublicKey]()
+		}
+	})
+	return h.hostKeys
 }
 
 // ProcessPrivateKey normalizes a private key string and, if a passphrase is
@@ -89,7 +103,10 @@ func (h *SSHKeyHelper) CreateTempKeyFile(keyContent string) (string, error) {
 		_ = os.Remove(tmpFile.Name())
 		return "", oekiterrors.Wrap(err, "failed to write key file")
 	}
-	_ = tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpFile.Name())
+		return "", oekiterrors.Wrap(err, "failed to close key file")
+	}
 
 	if err := os.Chmod(tmpFile.Name(), 0o600); err != nil {
 		_ = os.Remove(tmpFile.Name())
@@ -122,7 +139,7 @@ func (h *SSHKeyHelper) CleanupTempFile(filePath string) {
 
 // AddHostKey registers a known public key for a host.
 func (h *SSHKeyHelper) AddHostKey(host string, key ssh.PublicKey) {
-	h.hostKeys.Set(host, key)
+	h.hostKeyMap().Set(host, key)
 }
 
 // GetHostKeyCallback returns an ssh.HostKeyCallback that accepts new hosts
@@ -132,7 +149,7 @@ func (h *SSHKeyHelper) GetHostKeyCallback() ssh.HostKeyCallback {
 		// GetOrSet is the whole TOFU dance, atomically: on first sighting the
 		// presented key is stored (loaded=false → accept); on returning hosts
 		// the stored key comes back (loaded=true) and must match.
-		knownKey, loaded := h.hostKeys.GetOrSet(hostname, key)
+		knownKey, loaded := h.hostKeyMap().GetOrSet(hostname, key)
 		if !loaded {
 			return nil
 		}

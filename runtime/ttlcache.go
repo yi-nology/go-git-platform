@@ -177,27 +177,38 @@ func (c *ttlCache[V]) runFlight(ctx context.Context, key string, gen uint64, f *
 	// build 执行期间该 key 被 remove/purge（Manager.Remove/Purge 删旧实例）
 	// ⇒ 本次回填放弃，旧实例不得复活——「Remove 后必须重建」在并发窗口内
 	// 也成立。返回值仍给调用方（与上游口径一致：在途构造的结果不丢）。
+	// 检查与 Set 必须在同一临界区（remove/purge 也持 c.mu）：分两步执行时，
+	// remove 的 gen.Add+Del 可以插在 Load 与 Set 之间，随后 Set 把旧世代的
+	// 值写回缓存——Remove 返回后仍会被下一次 Get 命中。
+	c.mu.Lock()
 	stale := c.gen.Load() != gen
 	if !stale {
 		// 回填 TTL 由内层按构造期 TTL 落（cfg.TTL；ttl <= 0 = 永不过期）。
 		// best-effort 回填：值已构造并返回调用方，写失败只损失下次命中率。
 		_ = c.sf.Set(ctx, key, &f.v)
 	}
+	c.mu.Unlock()
 	return f.v, nil
 }
 
 // remove 丢弃一个条目。
 func (c *ttlCache[V]) remove(key string) {
+	// gen 推进与删除同临界区：与 runFlight 的「复查世代 + 回填」互斥，
+	// 否则回填可以穿过删除把旧值复活。
+	c.mu.Lock()
 	c.gen.Add(1)
 	// best-effort 删除：remove 无错误通道（Manager.Remove 契约为 void），
 	// 失败仅条目残留至 TTL 过期或清扫回收，世代已推进不会被在途回填复活。
 	_ = c.sf.Del(context.Background(), key)
+	c.mu.Unlock()
 }
 
 // purge 丢弃全部条目。
 func (c *ttlCache[V]) purge() {
+	c.mu.Lock()
 	c.gen.Add(1)
 	c.inner.Clear()
+	c.mu.Unlock()
 }
 
 // len 报告缓存条目数（含已过期但尚未回收的）。
@@ -218,9 +229,12 @@ func (c *ttlCache[V]) cleanup() {
 // Evictions 口径与本仓历史实现保持一致：**容量淘汰 + TTL 过期回收都计入**
 // （上游把两者分列为 Evictions / Expirations，这里按历史口径合并）。
 func (c *ttlCache[V]) stats() cache.Stats {
-	cur := c.sf.Stats()
+	// Snapshot inside the same critical section as ResetStats: reading the
+	// counters before taking c.mu lets a concurrent reset store a newer
+	// baseline than cur, returning negative deltas.
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	cur := c.sf.Stats()
 	return cache.Stats{
 		Hits:        cur.Hits - c.baseline.Hits,
 		Misses:      cur.Misses - c.baseline.Misses,
@@ -232,8 +246,7 @@ func (c *ttlCache[V]) stats() cache.Stats {
 
 // resetStats 把计数归零（上游计数单调不减，归零以「记基线」实现）。
 func (c *ttlCache[V]) resetStats() {
-	cur := c.sf.Stats()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.baseline = cur
+	c.baseline = c.sf.Stats()
 }

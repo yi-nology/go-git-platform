@@ -86,6 +86,27 @@ func checkGitArg(arg string) error {
 	return nil
 }
 
+// checkTextArg is checkGitArg for free-text option values (commit/merge/stash
+// messages). Newlines/CR are legitimate there — argv is exec'd directly, never
+// through a shell, and git itself supports multi-line messages; refs/paths
+// keep the stricter checkGitArg.
+func checkTextArg(arg string) error {
+	for _, r := range arg {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0x7f {
+			return oekiterrors.Wrap(ErrInvalidGitArg, "control character in message argument")
+		}
+	}
+	if strings.HasPrefix(arg, "ext::") {
+		return oekiterrors.Wrap(ErrInvalidGitArg, "ext:: transport URLs are not allowed")
+	}
+	for _, flag := range gitExecFlags {
+		if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			return oekiterrors.Wrap(ErrInvalidGitArg, "exec/config flag is not accepted from callers", "arg", arg)
+		}
+	}
+	return nil
+}
+
 // checkNameArg rejects a caller-supplied name or rev that begins with "-".
 // Git's option parser is interspersed, so a positional starting with "-" is
 // read as a flag and can flip the command's semantics: CreateBranch("-D", x)
@@ -126,6 +147,13 @@ func checkNameArgs(op string, args ...string) error {
 // withInsecureArgs prepends the library's own `-c http.sslVerify=false`
 // AFTER this check.
 func sanitizeGitArgs(args []string) error {
+	return sanitizeGitArgsWithText(args, -1)
+}
+
+// sanitizeGitArgsWithText is sanitizeGitArgs with one free-text slot:
+// textArg (index into args) may carry newlines (message values passed after
+// -m/-F); every other argument keeps the strict checkGitArg.
+func sanitizeGitArgsWithText(args []string, textArg int) error {
 	if len(args) == 0 {
 		return oekiterrors.Wrap(ErrInvalidGitArg, "empty git command")
 	}
@@ -144,7 +172,13 @@ func sanitizeGitArgs(args []string) error {
 		return oekiterrors.Wrap(ErrInvalidGitArg, "not an allowed git subcommand", "arg", args[i])
 	}
 	for ; i < len(args); i++ {
-		if err := checkGitArg(args[i]); err != nil {
+		var err error
+		if i == textArg {
+			err = checkTextArg(args[i])
+		} else {
+			err = checkGitArg(args[i])
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -155,10 +189,21 @@ func (b *NativeGitBackend) runGit(ctx context.Context, repoPath string, args []s
 	return b.runGitEnv(ctx, repoPath, args, auth, nil)
 }
 
+// runGitText is runGit with one free-text argument index (message values).
+func (b *NativeGitBackend) runGitText(ctx context.Context, repoPath string, args []string, auth AuthConfig, textArg int) (string, string, error) {
+	return b.runGitEnvText(ctx, repoPath, args, auth, nil, textArg)
+}
+
 // runGitEnv 与 runGit 相同,但允许附加环境变量(如 GIT_AUTHOR_NAME 覆盖全局身份)。
 // env 为空时沿用当前进程环境。
 func (b *NativeGitBackend) runGitEnv(ctx context.Context, repoPath string, args []string, auth AuthConfig, extraEnv []string) (string, string, error) {
-	if err := sanitizeGitArgs(args); err != nil {
+	return b.runGitEnvText(ctx, repoPath, args, auth, extraEnv, -1)
+}
+
+// runGitEnvText is runGitEnv with one free-text argument index (message
+// values); textArg < 0 keeps every argument on the strict checkGitArg path.
+func (b *NativeGitBackend) runGitEnvText(ctx context.Context, repoPath string, args []string, auth AuthConfig, extraEnv []string, textArg int) (string, string, error) {
+	if err := sanitizeGitArgsWithText(args, textArg); err != nil {
 		return "", "", err
 	}
 	args = withInsecureArgs(auth, args)
@@ -336,12 +381,23 @@ func (b *NativeGitBackend) configureAuth(cmd *exec.Cmd, auth AuthConfig, hosts [
 		cmd.Env = append(cmd.Env, sess.env()...)
 		return sess.close, nil
 	case AuthSSH:
-		if auth.SSHKey != "" {
-			// shellx.Quote 单引号化 key 路径：GIT_SSH_COMMAND 由 git 交给
-			// sh -c 执行，$ / 反引号 / 空格在双引号里仍会被 shell 解释
-			// （Go %q 不转义它们）——单引号内一切字面。
-			sshCmd := fmt.Sprintf("ssh -i %s -o BatchMode=yes", shellx.Quote(auth.SSHKey))
-			sshCmd += " " + sshHostKeyArgs(auth)
+		// GIT_SSH_COMMAND carries the host-key policy whenever one is
+		// configured: a key path, an explicit insecure switch, a resolved
+		// fingerprint (resolveSSHPin materializes KnownHostsPath and clears
+		// the fingerprint), or a caller-supplied known_hosts. Agent auth with
+		// no such policy keeps the user's ambient ssh configuration untouched
+		// (forcing accept-new here would weaken a stricter ~/.ssh/config).
+		hasHostKeyPolicy := auth.SSHKey != "" || auth.InsecureSkipTLS ||
+			auth.KnownHostsPath != "" || strings.TrimSpace(auth.HostKeyFingerprint) != ""
+		if hasHostKeyPolicy {
+			sshCmd := "ssh"
+			if auth.SSHKey != "" {
+				// shellx.Quote 单引号化 key 路径：GIT_SSH_COMMAND 由 git 交给
+				// sh -c 执行，$ / 反引号 / 空格在双引号里仍会被 shell 解释
+				// （Go %q 不转义它们）——单引号内一切字面。
+				sshCmd = fmt.Sprintf("ssh -i %s", shellx.Quote(auth.SSHKey))
+			}
+			sshCmd += " -o BatchMode=yes " + sshHostKeyArgs(auth)
 			cmd.Env = append(cmd.Env, fmt.Sprintf("GIT_SSH_COMMAND=%s", sshCmd))
 		}
 	}

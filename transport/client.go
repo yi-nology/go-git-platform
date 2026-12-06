@@ -471,11 +471,32 @@ func (c *Client) applyAuthFor(req *http.Request) error {
 // 判据用**完整 host(含端口)**:同一台机器上的不同端口也是不同源
 // (Go 的规则只比主机名,会把 127.0.0.1:A → 127.0.0.1:B 当成同主机)。
 func CrossHostRedirect(req *http.Request) bool {
-	origin := OriginRedirectHost(req)
-	if origin == "" || req == nil || req.URL == nil {
+	if req == nil || req.URL == nil {
 		return false
 	}
-	return !strings.EqualFold(origin, req.URL.Host)
+	origin := originRedirectURL(req)
+	if origin == nil {
+		return false
+	}
+	if !strings.EqualFold(origin.Host, req.URL.Host) {
+		return true
+	}
+	// Same host is still a different origin on a TLS downgrade: never
+	// re-apply a credential over cleartext (https → http). The reverse
+	// upgrade is safe and keeps credentials.
+	return strings.EqualFold(origin.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http")
+}
+
+// originRedirectURL walks the redirect chain to the initiating request.
+func originRedirectURL(req *http.Request) *url.URL {
+	if req == nil {
+		return nil
+	}
+	cur := req
+	for cur.Response != nil && cur.Response.Request != nil {
+		cur = cur.Response.Request
+	}
+	return cur.URL
 }
 
 // OriginRedirectHost 回溯重定向链到发起请求,返回其 host。
@@ -709,7 +730,7 @@ func (rt *clientRoundTripper) baseTransport() http.RoundTripper {
 // wall time spent, and the exchange error.
 func (rt *clientRoundTripper) healETag304Miss(ctx context.Context, req *http.Request, tr http.RoundTripper) (*http.Response, time.Duration, error) {
 	rt.client.log().Warn("etag entry evicted under an in-flight 304; resending unconditionally",
-		"url", redactURL(*req.URL))
+		"url", requestURLForLog(req))
 	req.Header.Del("If-None-Match")
 	if rt.client.limiter != nil {
 		if err := rt.client.limiter.WaitContext(ctx); err != nil {
@@ -786,7 +807,7 @@ func (rt *clientRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 	if err != nil {
 		rt.client.log().Error("transport roundtrip failed",
 			"method", req.Method,
-			"url", redactURL(*req.URL),
+			"url", requestURLForLog(req),
 			"duration", duration,
 			"err", err,
 		)
@@ -803,7 +824,7 @@ func (rt *clientRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 		lg := rt.client.log()
 		event := []any{
 			"method", req.Method,
-			"url", redactURL(*req.URL),
+			"url", requestURLForLog(req),
 			"status", resp.StatusCode,
 			"duration", duration,
 		}
@@ -907,12 +928,24 @@ func readAndClose(resp *http.Response, maxBodySize int64) ([]byte, error) {
 // URL is a value copy, so the outgoing request keeps its real credentials;
 // only the logged form is masked.
 func redactURL(u url.URL) string {
-	q := u.Query()
 	changed := false
-	for _, k := range sensitiveQueryParams {
-		if q.Get(k) != "" {
-			q.Set(k, "***")
-			changed = true
+	// url.URL.Query() silently drops the ParseQuery error: a raw ';' or an
+	// invalid percent-escape makes the affected pair disappear, q.Get returns
+	// empty, and the original RawQuery (secret included) would be returned
+	// unmasked. Parse explicitly and fail closed on a parse error.
+	q, qerr := url.ParseQuery(u.RawQuery)
+	if qerr != nil {
+		u.RawQuery = "***"
+		changed = true
+	} else {
+		for _, k := range sensitiveQueryParams {
+			if q.Get(k) != "" {
+				q.Set(k, "***")
+				changed = true
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
 		}
 	}
 	// **userinfo 也要脱敏**:https://user:pass@host/ 的密码部分同样进日志。
@@ -929,8 +962,17 @@ func redactURL(u url.URL) string {
 	if !changed {
 		return u.String()
 	}
-	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// requestURLForLog renders req.URL for logs without panicking on a nil URL:
+// http.Client.Do returns a "nil Request.URL" error for such requests, and the
+// logging path must propagate that error instead of dereferencing nil.
+func requestURLForLog(req *http.Request) string {
+	if req == nil || req.URL == nil {
+		return ""
+	}
+	return redactURL(*req.URL)
 }
 
 // redactPath 脱敏请求路径里的秘密。

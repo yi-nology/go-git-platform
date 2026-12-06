@@ -2,6 +2,8 @@ package gitbackend
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 )
 
@@ -41,12 +43,24 @@ func TestNative_PushNonAtomicPartialUpdate(t *testing.T) {
 	origin, clone := setupAtomicPush(t)
 	before := gitOutput(t, origin, "rev-parse", "refs/heads/good")
 
-	_, err := b.Push(ctx, PushOptions{
+	res, err := b.Push(ctx, PushOptions{
 		RepoPath: clone, Remote: "origin",
 		RefSpecs: []string{"refs/heads/good:refs/heads/good", "refs/heads/main:refs/heads/main"},
 	})
 	if err == nil {
 		t.Fatal("expected non-fast-forward rejection")
+	}
+	var gitErr *GitError
+	if !errors.As(err, &gitErr) {
+		t.Fatalf("error %T is not a *GitError: %v", err, err)
+	}
+	// Partial success must be visible next to the error: good was accepted,
+	// main was rejected with a per-ref report line.
+	if res == nil || !slices.Contains(res.PushedRefs, "good") {
+		t.Fatalf("partial result = %+v, want PushedRefs containing good", res)
+	}
+	if len(res.Errors) == 0 {
+		t.Fatalf("partial result = %+v, want per-ref rejection lines", res)
 	}
 	after := gitOutput(t, origin, "rev-parse", "refs/heads/good")
 	if after == before {
@@ -96,20 +110,56 @@ func TestNative_PushAtomicSuccess(t *testing.T) {
 	}
 }
 
-// TestGoGit_PushAtomicUnsupported gogit 没有跨 ref 事务:请求 Atomic 必须
-// fail-closed,不静默退化为部分成功。
+// TestGoGit_PushAtomicUnsupported gogit 无法保证原子性（go-git 在服务端未
+// 通告 atomic 时静默省略）:请求 Atomic 必须 fail-closed,错误仍需保持
+// *GitError 契约（errors.As / errors.Is 双可判）。
 func TestGoGit_PushAtomicUnsupported(t *testing.T) {
 	b := newTestGoGitBackend(t)
 	_, err := b.Push(context.Background(), PushOptions{
 		RepoPath: t.TempDir(), Remote: "origin", Atomic: true,
 	})
-	if err == nil || err != ErrAtomicPushUnsupported {
-		t.Fatalf("err = %v, want ErrAtomicPushUnsupported", err)
+	if !errors.Is(err, ErrAtomicPushUnsupported) {
+		t.Fatalf("err = %v, want errors.Is(ErrAtomicPushUnsupported)", err)
+	}
+	var gitErr *GitError
+	if !errors.As(err, &gitErr) || gitErr.Op != "Push" {
+		t.Fatalf("err = %T %v, want *GitError with Op=Push", err, err)
+	}
+}
+
+// TestPushAtomicUnsupportedClassification pins the native stderr classifier:
+// git's stable refusal is the only signal the remote does not implement
+// --atomic, and it must map to the recoverable sentinel (ordinary failures
+// must not).
+func TestPushAtomicUnsupportedClassification(t *testing.T) {
+	if !pushAtomicUnsupported("fatal: the receiving end does not support --atomic push") {
+		t.Fatal("atomic capability refusal must be classified")
+	}
+	if pushAtomicUnsupported(" ! [rejected] main -> main (non-fast-forward)") {
+		t.Fatal("ordinary rejection must not be classified as atomic-unsupported")
+	}
+}
+
+// TestParsePushErrors pins the per-ref error collection used for partial
+// push results.
+func TestParsePushErrors(t *testing.T) {
+	out := "To origin\n" +
+		" ! [rejected]        main -> main (non-fast-forward)\n" +
+		"   abc1234..def5678  good -> good\n" +
+		" ! [remote rejected] topic -> topic (hook declined)\n"
+	got := parsePushErrors(out)
+	want := []string{
+		"! [rejected]        main -> main (non-fast-forward)",
+		"! [remote rejected] topic -> topic (hook declined)",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("parsePushErrors = %v, want %v", got, want)
 	}
 }
 
 // TestSupportsAtomicPushCapability 能力探测接口:调用方据此决定是否请求
-// 原子推送(native=true / gogit=false),不需要类型断言具体后端。
+// 原子推送(native=true / gogit=false,见 SupportsAtomicPush 的 fail-closed
+// 语义),不需要类型断言具体后端。
 func TestSupportsAtomicPushCapability(t *testing.T) {
 	type capability interface{ SupportsAtomicPush() bool }
 	native := newTestNativeBackend(t)

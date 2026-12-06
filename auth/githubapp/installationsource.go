@@ -109,9 +109,19 @@ func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
 			s.mu.Lock()
 			sharedErr := s.lastErr
 			stillRefreshing := s.refresh != nil
+			cached := s.cachedToken()
+			expiresAt := s.expiresAt
 			s.mu.Unlock()
 			if stillRefreshing {
 				continue // a newer attempt began; wait for it too
+			}
+			// A flight that failed inside the refresh margin deliberately
+			// serves the still-valid stale token (issue #46). Waiters must
+			// share that outcome — otherwise every waiter re-enters the
+			// margin branch and runs its own serialized 30s fetch while a
+			// perfectly usable token sits in the cache.
+			if cached != "" && time.Now().Before(expiresAt) {
+				return cached, nil
 			}
 			if sharedErr != nil {
 				// Share the failure this flight produced instead of each
@@ -119,6 +129,11 @@ func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
 				return "", sharedErr
 			}
 			continue
+		}
+		// Do not let an already-canceled caller become the initiator of a
+		// detached 30s refresh.
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
 		ch := make(chan struct{})
 		s.refresh = ch

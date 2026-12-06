@@ -29,11 +29,13 @@ var (
 	// （--reference/--dissociate，issue #148）是 native 独有能力——go-git v5
 	// 的 CloneOptions 没有跨仓借用对象库的能力，gogit 后端 fail-fast。
 	ErrReferenceUnsupported = oekiterrors.New("reference clone requires the native git backend")
-	// ErrAtomicPushUnsupported 原子推送(--atomic)是 native 独有能力:
-	// go-git v5 的 PushOptions 没有跨 ref 事务,多 ref 只能逐条更新;请求
-	// Atomic 时 gogit 后端 fail-fast,不静默退化为部分成功(可靠性场景
-	// 「要么全成功要么全失败」不能被悄悄降级)。
-	ErrAtomicPushUnsupported = oekiterrors.New("atomic push requires the native git backend")
+	// ErrAtomicPushUnsupported 原子推送(--atomic)的可用性信号：
+	//   - gogit 后端不保证原子性：go-git 只在服务端通告 atomic 能力时才
+	//     设置该选项，未通告时静默省略（多 ref 会退化成部分成功），因此
+	//     Atomic=true 时 fail-closed 返回本哨兵；
+	//   - native 后端在服务端拒绝 --atomic 时同样返回本哨兵，调用方可以
+	//     降级为普通推送（git 的稳定报错文本判据）。
+	ErrAtomicPushUnsupported = oekiterrors.New("atomic push is not supported by the selected backend or remote")
 )
 
 // GitError is a structured error from a git operation.

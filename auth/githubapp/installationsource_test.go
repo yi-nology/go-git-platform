@@ -292,6 +292,58 @@ func TestInstallationTokenSource_SharedFailureAtExpiry(t *testing.T) {
 	}
 }
 
+// TestInstallationTokenSource_StaleIfErrorSharedAcrossWaiters pins the
+// waiter side of issue #46: one failed refresh inside the margin serves the
+// still-valid cached token, and every waiter must share that outcome instead
+// of re-entering the margin branch and serializing N failed fetches.
+func TestInstallationTokenSource_StaleIfErrorSharedAcrossWaiters(t *testing.T) {
+	ts := newTokenServer(t, 3*time.Second)
+	src := NewInstallationTokenSource(ts.srv.URL, 42, 7, testKeyPEM(t, false))
+	src.RefreshMargin = time.Minute // 3s TTL < 1m margin ⇒ refreshes attempt every call
+
+	seed, err := src.Token(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Upstream now fails slowly, keeping all callers inside one flight.
+	var refreshFetches atomic.Int64
+	ts.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshFetches.Add(1)
+		time.Sleep(300 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	ts.srv.CloseClientConnections()
+
+	const callers = 8
+	tokens := make([]string, callers)
+	errs := make([]error, callers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			tokens[i], errs[i] = src.Token(context.Background())
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if got := refreshFetches.Load(); got != 1 {
+		t.Fatalf("refresh fetches = %d, want 1 (stale outcome must be shared)", got)
+	}
+	for i := range callers {
+		if errs[i] != nil {
+			t.Fatalf("caller %d error = %v, want the stale token", i, errs[i])
+		}
+		if tokens[i] != seed {
+			t.Fatalf("caller %d token = %q, want the cached %q", i, tokens[i], seed)
+		}
+	}
+}
+
 // TestInstallationTokenSource_WaiterCancellation pins that a waiter's ctx is
 // honored while a shared mint is in flight: it returns promptly instead of
 // blocking behind the refresher (previously the mutex was held across the

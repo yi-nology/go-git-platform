@@ -180,7 +180,12 @@ func resolveRev(repo *git.Repository, rev string) (plumbing.Hash, error) {
 
 // applyChangesToWorktree computes the diff between baseTree and sourceTree and
 // applies those changes to the working tree, staging each file.
-func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceTree *object.Tree, wt *git.Worktree) error {
+//
+// headTree is the current target tip. The apply is per-file (not a hunk-level
+// 3-way merge), so any file the target side changed relative to base cannot be
+// overwritten safely: it returns ErrMergeConflict instead of silently
+// reverting the target's committed content. I/O errors propagate unchanged.
+func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceTree, headTree *object.Tree, wt *git.Worktree) error {
 	changes, err := object.DiffTree(baseTree, sourceTree)
 	if err != nil {
 		return err
@@ -194,6 +199,9 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 
 		switch action {
 		case merkletrie.Insert, merkletrie.Modify:
+			if worktreeEntryConflicts(baseTree, headTree, change.To.Name) {
+				return ErrMergeConflict
+			}
 			file, err := sourceTree.File(change.To.Name)
 			if err != nil {
 				return oekiterrors.Wrap(err, "resolve file in source tree", "file", change.To.Name)
@@ -209,6 +217,20 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 			}
 
 		case merkletrie.Delete:
+			if err := ensureSafeWorktreePath(repoPath, change.From.Name); err != nil {
+				return err
+			}
+			// A delete the target already performed is a no-op (mirrors git);
+			// a delete over target-side content is a conflict, never an
+			// unconditional os.Remove that could discard committed work.
+			if headFile, ok := treeFileEntry(headTree, change.From.Name); ok {
+				if baseFile, baseOK := treeFileEntry(baseTree, change.From.Name); !baseOK ||
+					baseFile.Hash != headFile.Hash || baseFile.Mode != headFile.Mode {
+					return ErrMergeConflict
+				}
+			} else {
+				continue
+			}
 			fullPath := filepath.Join(repoPath, change.From.Name)
 			// 与上方 Modify 分支同规：删除的文件系统与索引写错误必须上抛——
 			// 索引写失败而静默继续会让已删文件仍留在索引里，随后 wt.Commit
@@ -225,6 +247,37 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 		}
 	}
 	return nil
+}
+
+// treeFileEntry reports whether path exists as a file entry in t.
+func treeFileEntry(t *object.Tree, path string) (*object.File, bool) {
+	if t == nil {
+		return nil, false
+	}
+	f, err := t.File(path)
+	if err != nil {
+		return nil, false
+	}
+	return f, true
+}
+
+// worktreeEntryConflicts reports whether applying a base→source change for
+// path would overwrite target-side content. The target is untouched when its
+// entry equals base; absent on both sides is also untouched. Anything else
+// (one-sided add/delete or differing content/mode) is a conflict. This is
+// deliberately conservative: a per-file conflict is preferable to silently
+// reverting committed changes, which the previous path-overwrite apply did.
+func worktreeEntryConflicts(base, head *object.Tree, path string) bool {
+	baseFile, baseOK := treeFileEntry(base, path)
+	headFile, headOK := treeFileEntry(head, path)
+	switch {
+	case !baseOK && !headOK:
+		return false
+	case baseOK && headOK:
+		return baseFile.Hash != headFile.Hash || baseFile.Mode != headFile.Mode
+	default:
+		return true
+	}
 }
 
 func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts MergeOptions) error {
@@ -360,7 +413,7 @@ func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts 
 	if st, serr := wt.Status(); serr == nil && !st.IsClean() {
 		return newGitError("Merge", repoPath, "", ErrDirtyWorktree)
 	}
-	if err := b.applyChangesToWorktree(repoPath, baseTree, branchTree, wt); err != nil {
+	if err := b.applyChangesToWorktree(repoPath, baseTree, branchTree, headTree, wt); err != nil {
 		return newGitError("Merge", repoPath, "", err)
 	}
 
@@ -421,6 +474,19 @@ func (b *GoGitBackend) CherryPick(ctx context.Context, repoPath, commitHash stri
 		return newGitError("CherryPick", repoPath, "", err)
 	}
 
+	headRef, err := repo.Head()
+	if err != nil {
+		return newGitError("CherryPick", repoPath, "", err)
+	}
+	headCommit, err := repo.CommitObject(headRef.Hash())
+	if err != nil {
+		return newGitError("CherryPick", repoPath, "", err)
+	}
+	headTree, err := headCommit.Tree()
+	if err != nil {
+		return newGitError("CherryPick", repoPath, "", err)
+	}
+
 	// **脏工作区不许 pick**:下面的 applyChangesToWorktree 是"按路径覆盖"式实现 ⇒
 	// 调用方未提交的修改会被直接覆盖并**提交成功**(本地工作静默丢失)。
 	// native 的 git cherry-pick 会拒绝("Your local changes … would be
@@ -429,7 +495,7 @@ func (b *GoGitBackend) CherryPick(ctx context.Context, repoPath, commitHash stri
 		return newGitError("CherryPick", repoPath, "", ErrDirtyWorktree)
 	}
 
-	if err := b.applyChangesToWorktree(repoPath, parentTree, commitTree, wt); err != nil {
+	if err := b.applyChangesToWorktree(repoPath, parentTree, commitTree, headTree, wt); err != nil {
 		return newGitError("CherryPick", repoPath, "", err)
 	}
 
@@ -495,8 +561,23 @@ func (b *GoGitBackend) applyRebaseCommit(repoPath string, repo *git.Repository, 
 		return err
 	}
 
-	if err := b.applyChangesToWorktree(repoPath, parentTree, commitTree, wt); err != nil {
-		return ErrMergeConflict
+	headRef, err := repo.Head()
+	if err != nil {
+		return err
+	}
+	headCommit, err := repo.CommitObject(headRef.Hash())
+	if err != nil {
+		return err
+	}
+	headTree, err := headCommit.Tree()
+	if err != nil {
+		return err
+	}
+
+	// Conflict-only classification: true overlaps return ErrMergeConflict;
+	// I/O and tree errors propagate unchanged (they are not conflicts).
+	if err := b.applyChangesToWorktree(repoPath, parentTree, commitTree, headTree, wt); err != nil {
+		return err
 	}
 
 	_, err = wt.Commit(commit.Message, &git.CommitOptions{
@@ -595,7 +676,7 @@ func (b *GoGitBackend) Rebase(ctx context.Context, repoPath, onto string) error 
 		}
 
 		if err := b.applyRebaseCommit(repoPath, repo, ci.Hash); err != nil {
-			if err == ErrMergeConflict {
+			if errors.Is(err, ErrMergeConflict) {
 				return newGitError("Rebase", repoPath, "", ErrMergeConflict)
 			}
 			return newGitError("Rebase", repoPath, "", err)
@@ -727,7 +808,7 @@ func (b *GoGitBackend) RebaseContinue(ctx context.Context, repoPath string) erro
 		}
 
 		if err := b.applyRebaseCommit(repoPath, repo, commits[i].Hash); err != nil {
-			if err == ErrMergeConflict {
+			if errors.Is(err, ErrMergeConflict) {
 				return newGitError("RebaseContinue", repoPath, "", ErrMergeConflict)
 			}
 			return newGitError("RebaseContinue", repoPath, "", err)

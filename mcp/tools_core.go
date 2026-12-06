@@ -101,7 +101,7 @@ func registerCore(s *mcp.Server, st *state) {
 	})
 
 	add(s, st, "list_repos", "List repositories", "List the repositories owned by an account.", false, func(ctx context.Context, in listReposIn) ([]*model.PlatformRepo, error) {
-		return st.p.ListRepos(ctx, provider.ListRepoOptions{Owner: in.Owner, Page: in.Page, PerPage: perPage(in.PerPage)})
+		return st.p.ListRepos(ctx, provider.ListRepoOptions{Owner: in.Owner, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)})
 	})
 
 	add(s, st, "get_file", "Get file content", "Read one file from the repository at a ref (empty = default branch).", false, func(ctx context.Context, in getFileIn) (getFileOut, error) {
@@ -118,7 +118,7 @@ func registerCore(s *mcp.Server, st *state) {
 		if in.State != "" && !validCRStates[in.State] {
 			return listCRsOut{}, fmt.Errorf("invalid state %q (open|opened|closed|merged|all)", in.State)
 		}
-		opts := provider.ListCROptions{Owner: in.Owner, Repo: in.Repo, Page: in.Page, PerPage: perPage(in.PerPage)}
+		opts := provider.ListCROptions{Owner: in.Owner, Repo: in.Repo, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)}
 		if in.State != "" {
 			opts.State = model.CRState(in.State)
 		}
@@ -156,6 +156,6 @@ func registerCore(s *mcp.Server, st *state) {
 	})
 
 	add(s, st, "list_commits", "List commits", "List a repository's commits (newest first), optionally on one branch.", false, func(ctx context.Context, in listCommitsIn) ([]*model.CommitInfo, error) {
-		return st.p.ListCommits(ctx, in.Owner, in.Repo, provider.ListCommitsOptions{Branch: in.Branch, Page: in.Page, PerPage: perPage(in.PerPage)})
+		return st.p.ListCommits(ctx, in.Owner, in.Repo, provider.ListCommitsOptions{Branch: in.Branch, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)})
 	})
 }
