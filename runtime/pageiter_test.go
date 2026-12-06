@@ -223,3 +223,31 @@ func TestEachBounded_ReusedBufferStillDetectsNoProgress(t *testing.T) {
 		t.Fatalf("fetches = %d, want 2", fetches)
 	}
 }
+
+// TestEachBounded_ReusedPointerBufferDoesNotTruncate pins the value-semantic
+// snapshot: a fetch that reuses one pointee and mutates it per page must not
+// look like "no progress" (a shallow slices.Clone shares the pointee, so
+// DeepEqual would see the mutated value on both sides and silently truncate
+// after page 1). The JSON fingerprint captures the page's values at fetch
+// time.
+func TestEachBounded_ReusedPointerBufferDoesNotTruncate(t *testing.T) {
+	item := &struct{ N int }{}
+	fetch := func(_ context.Context, page int) ([]*struct{ N int }, error) {
+		if page > 2 {
+			return nil, nil
+		}
+		item.N = page // same pointee reused across pages
+		return []*struct{ N int }{item}, nil
+	}
+	var got []int
+	err := EachBounded(context.Background(), fetch, 10, func(v *struct{ N int }) error {
+		got = append(got, v.N)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk: %v", err)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("got %v, want [1 2] (reused pointee must not truncate the walk)", got)
+	}
+}

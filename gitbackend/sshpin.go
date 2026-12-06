@@ -286,15 +286,24 @@ func hostPortFromSSHURL(raw string) (string, int, bool) {
 }
 
 // plausibleHost 过滤明显不是主机名的 positional（flag 值、纯单词等）。
-// IPv6 字面量含冒号（仅 ssh:// 形态会到这里）。
+// IPv6 字面量含冒号（仅 ssh:// 形态会到这里）。以 "-" 开头的 host 一律
+// 拒绝：DNS 主机名不可能以连字符开头，而它会被 ssh-keyscan 当成选项
+// （-f/-O/-p 等）解析——remote URL 可来自不可信仓库，必须在这里挡住。
 func plausibleHost(host string) bool {
-	if host == "" {
+	if host == "" || strings.HasPrefix(host, "-") {
 		return false
 	}
 	if host == "localhost" || strings.HasPrefix(host, "[") || strings.Contains(host, ":") {
 		return true
 	}
 	return strings.Contains(host, ".")
+}
+
+// keyscanArgs builds the ssh-keyscan argv. "--" terminates option parsing so
+// a hostile hostname can never be reinterpreted as a flag (-f/-O/-p ...)
+// even if it slips past plausibleHost.
+func keyscanArgs(host string, port int) []string {
+	return []string{"-T", "5", "-p", strconv.Itoa(port), "--", host}
 }
 
 // pinnedKnownHostsLines 对 host:port 执行 ssh-keyscan，只保留指纹匹配 pin
@@ -306,7 +315,7 @@ func pinnedKnownHostsLines(ctx context.Context, host string, port int, pin strin
 	}
 	cctx, cancel := context.WithTimeout(ctx, keyscanTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(cctx, keyscan, "-T", "5", "-p", strconv.Itoa(port), host).Output()
+	out, err := exec.CommandContext(cctx, keyscan, keyscanArgs(host, port)...).Output()
 	if err != nil && len(out) == 0 {
 		return nil, oekiterrors.Wrap(err, "ssh-keyscan", "host", host, "port", port)
 	}

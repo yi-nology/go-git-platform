@@ -38,7 +38,23 @@ type waitStatusIn struct {
 	Repo           string   `json:"repo"`
 	SHA            string   `json:"sha"`
 	Contexts       []string `json:"contexts,omitempty" jsonschema:"wait only for these status contexts; empty = all"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"overall wait bound in seconds; default 600, negative = wait unboundedly"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"overall wait bound in seconds; default 600, negative = wait unboundedly, maximum 86400"`
+}
+
+// maxWaitSeconds bounds the positive timeout_seconds input. time.Duration is
+// int64 nanoseconds: ~9.22e9 seconds overflows the multiplication, and an
+// overflowed negative value means "no budget" to WaitForCommitStatus — i.e.
+// a huge timeout would silently become an indefinite poll.
+const maxWaitSeconds = 24 * 60 * 60
+
+// waitTimeout converts the tool input, rejecting values that would overflow
+// the duration multiplication. Negative values stay supported (documented
+// unbounded wait).
+func waitTimeout(seconds int) (time.Duration, error) {
+	if seconds > maxWaitSeconds {
+		return 0, fmt.Errorf("timeout_seconds %d exceeds the maximum of %d", seconds, maxWaitSeconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
 }
 
 type waitStatusOut struct {
@@ -80,7 +96,11 @@ func registerStatus(s *mcp.Server, st *state) {
 	add(s, st, "wait_for_status", "Wait for commit status", "Poll until a commit's combined CI state is terminal and return it. States: pending/running until done, then success/failure/error/canceled. CI re-runs are folded: only the newest report per context counts.", false, func(ctx context.Context, in waitStatusIn) (waitStatusOut, error) {
 		opts := runtime.WaitOptions{Interval: 5 * time.Second}
 		if in.TimeoutSeconds != 0 {
-			opts.Timeout = time.Duration(in.TimeoutSeconds) * time.Second
+			timeout, err := waitTimeout(in.TimeoutSeconds)
+			if err != nil {
+				return waitStatusOut{}, err
+			}
+			opts.Timeout = timeout
 		}
 		opts.Contexts = in.Contexts
 		state, err := runtime.WaitForCommitStatus(ctx, st.p, in.Owner, in.Repo, in.SHA, opts)

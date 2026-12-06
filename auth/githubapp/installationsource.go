@@ -59,7 +59,18 @@ type InstallationTokenSource struct {
 	mu        sync.Mutex
 	token     *secretx.SecureString
 	expiresAt time.Time
+	// refresh is non-nil while a shared mint is in flight; waiters block on
+	// it (selecting on their own ctx) instead of serializing behind the mutex.
+	refresh chan struct{}
+	// lastErr records the outcome of the last shared mint so its waiters
+	// share the failure instead of each re-running the fetch.
+	lastErr error
 }
+
+// refreshTimeout bounds one shared mint independently of the caller that
+// happened to start it: a waiter's deadline must not abort the shared fetch,
+// and a hung token endpoint must not pin the refresh forever.
+const refreshTimeout = 30 * time.Second
 
 // compile-time guarantee: usable wherever a transport (or the structurally
 // identical provider) TokenSource is accepted.
@@ -80,21 +91,69 @@ func NewInstallationTokenSource(apiBase string, appID, installationID int64, pri
 // Token returns a currently-valid installation access token, fetching or
 // refreshing as needed. It is safe for concurrent use.
 func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cur := s.cachedToken(); cur != "" && time.Now().Add(s.margin()).Before(s.expiresAt) {
-		return cur, nil
+	for {
+		s.mu.Lock()
+		if cur := s.cachedToken(); cur != "" && time.Now().Add(s.margin()).Before(s.expiresAt) {
+			s.mu.Unlock()
+			return cur, nil
+		}
+		if wait := s.refresh; wait != nil {
+			// Someone else is minting: wait on the shared attempt, honoring
+			// this caller's ctx. The mutex is not held while waiting.
+			s.mu.Unlock()
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			s.mu.Lock()
+			sharedErr := s.lastErr
+			stillRefreshing := s.refresh != nil
+			s.mu.Unlock()
+			if stillRefreshing {
+				continue // a newer attempt began; wait for it too
+			}
+			if sharedErr != nil {
+				// Share the failure this flight produced instead of each
+				// waiter re-running the fetch (N × timeout on an outage).
+				return "", sharedErr
+			}
+			continue
+		}
+		ch := make(chan struct{})
+		s.refresh = ch
+		s.lastErr = nil
+		s.mu.Unlock()
+		return s.mint(ctx, ch)
 	}
-	token, expiresAt, err := fetchInstallationToken(ctx, s.APIBase, s.AppID, s.InstallationID, s.PrivateKeyPEM)
+}
+
+// mint runs one shared token fetch. It is detached from the initiating
+// caller's cancellation (bounded by refreshTimeout) so that caller's deadline
+// cannot abort the attempt everyone is waiting on.
+func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (string, error) {
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+	defer cancel()
+	token, expiresAt, err := fetchInstallationToken(fctx, s.APIBase, s.AppID, s.InstallationID, s.PrivateKeyPEM)
+
+	s.mu.Lock()
 	if err != nil {
 		// stale-if-error（issue #46）：margin 窗口内的刷新失败（5xx/超时/
 		// DNS 抖动）不得丢弃仍然有效的缓存 token——那会让 margin 内的每次
 		// API 调用都报错，尽管手里握着 GitHub 仍会接受的凭据。只要缓存
 		// 未过真实过期时间就继续用（并留告警），没有可用凭据时才报错。
 		if cur := s.cachedToken(); cur != "" && time.Now().Before(s.expiresAt) {
+			s.lastErr = nil
+			s.refresh = nil
+			s.mu.Unlock()
+			close(ch)
 			return cur, nil
 		}
 		// 缓存保持原样：本次失败不清旧值，下一次调用照常重试。
+		s.lastErr = err
+		s.refresh = nil
+		s.mu.Unlock()
+		close(ch)
 		return "", err
 	}
 	if expiresAt.IsZero() {
@@ -102,6 +161,10 @@ func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
 	}
 	s.setToken(token)
 	s.expiresAt = expiresAt
+	s.lastErr = nil
+	s.refresh = nil
+	s.mu.Unlock()
+	close(ch)
 	return token, nil
 }
 

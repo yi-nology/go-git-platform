@@ -343,14 +343,39 @@ func TestETagExplicitAcceptEncodingNotCached(t *testing.T) {
 	}
 }
 
-func TestETag304WithoutEntryIsAnError(t *testing.T) {
+// TestETagCallerSupplied304PassesThrough pins the caller-validator contract:
+// when the caller supplies its own If-None-Match (no injected marker), a 304
+// is the caller's answer and must be returned untouched — not a cache miss,
+// not a synthesized body.
+func TestETagCallerSupplied304PassesThrough(t *testing.T) {
 	c := NewETagCache(1)
 	req := httptest.NewRequest(http.MethodGet, "/data", nil)
+	req.Header.Set("If-None-Match", `"caller-validator"`)
+	resp := &http.Response{StatusCode: http.StatusNotModified, Body: http.NoBody}
+
+	out, err := c.processRT(req, resp)
+	if err != nil {
+		t.Fatalf("caller-supplied 304 must pass through, got error %v", err)
+	}
+	if out == nil || out.StatusCode != http.StatusNotModified {
+		t.Fatalf("out = %+v, want the original 304", out)
+	}
+}
+
+// TestETagInjected304WithoutEntryIsAnError keeps the sentinel contract for
+// the cache's own validators: a 304 for a validator applyConditional injected
+// whose entry disappeared must surface ErrETagEntryGone so the round-tripper
+// can self-heal.
+func TestETagInjected304WithoutEntryIsAnError(t *testing.T) {
+	c := NewETagCache(1)
+	req := httptest.NewRequest(http.MethodGet, "/data", nil)
+	req.Header.Set("If-None-Match", `"v1"`)
+	markETagInjected(req, `"v1"`)
 	resp := &http.Response{StatusCode: http.StatusNotModified, Body: http.NoBody}
 
 	_, err := c.processRT(req, resp)
 	if err == nil {
-		t.Fatal("304 with no cached entry must be an error, not a bodyless 200-shape passthrough")
+		t.Fatal("304 for an injected validator with no cached entry must be ErrETagEntryGone")
 	}
 	if !errors.Is(err, ErrETagEntryGone) {
 		t.Fatalf("err = %v, want the ErrETagEntryGone sentinel (stdlib Is chain)", err)
@@ -684,6 +709,101 @@ func TestETagWildcardVaryNotCached(t *testing.T) {
 	}
 	if got := c.etag.Len(); got != 0 {
 		t.Fatalf("Vary:* response entered the cache (%d entries)", got)
+	}
+	if got := conditional.Load(); got != 0 {
+		t.Fatalf("server saw %d conditional requests, want 0", got)
+	}
+}
+
+// TestETagVaryOverwriteRaceCannotReplayOtherVariant pins the receive-side
+// Vary/validator guard: while variant a's conditional 304 is in flight,
+// variant b overwrites the single cache slot (same key). Replaying whatever
+// the slot now holds would hand a the b body — the cross-variant leak the
+// Vary feature exists to prevent. The client must detect the mismatch,
+// self-heal with an unconditional GET, and return a's own body.
+func TestETagVaryOverwriteRaceCannotReplayOtherVariant(t *testing.T) {
+	block := make(chan struct{})
+	started := make(chan struct{})
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		variant := req.Header.Get("X-Variant")
+		mk := func(status int, body string) *http.Response {
+			h := http.Header{}
+			h.Set("Vary", "X-Variant")
+			h.Set("ETag", `"shared"`)
+			return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body))}
+		}
+		if variant == "a" && req.Header.Get("If-None-Match") == `"shared"` {
+			close(started)
+			<-block
+			return mk(http.StatusNotModified, ""), nil
+		}
+		return mk(http.StatusOK, `{"variant":"`+variant+`"}`), nil
+	})
+	c := NewClient("http://example.invalid", None{}, WithTransport(rt))
+	c.etag = NewETagCache(8)
+
+	do := func(variant string) (string, error) {
+		resp, err := c.Do(context.Background(), &Request{
+			Method:  "GET",
+			Path:    "/data",
+			Headers: http.Header{"X-Variant": []string{variant}},
+		})
+		if err != nil {
+			return "", err
+		}
+		return string(resp.Body), nil
+	}
+
+	if body, err := do("a"); err != nil || body != `{"variant":"a"}` {
+		t.Fatalf("prime variant a: body=%q err=%v", body, err)
+	}
+	type result struct {
+		body string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		body, err := do("a")
+		done <- result{body: body, err: err}
+	}()
+	<-started
+
+	// Same URL/key, different Vary value: this overwrites the single slot.
+	if body, err := do("b"); err != nil || body != `{"variant":"b"}` {
+		t.Fatalf("variant b: body=%q err=%v", body, err)
+	}
+	close(block)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("variant a conditional: %v", res.err)
+	}
+	if res.body != `{"variant":"a"}` {
+		t.Fatalf("variant a replayed %q — cross-variant leak", res.body)
+	}
+}
+
+// TestETagRequestNoStoreNotCached pins RFC 9111 §5.2.1.5 on the request
+// side: Cache-Control: no-store in the request forbids storing the response.
+func TestETagRequestNoStoreNotCached(t *testing.T) {
+	srv, _, conditional := newETagServer(`{"v":11}`, nil)
+	defer srv.Close()
+
+	c := NewClient(srv.URL, None{})
+	c.etag = NewETagCache(0)
+
+	for i := 1; i <= 2; i++ {
+		_, err := c.Do(t.Context(), &Request{
+			Method:  "GET",
+			Path:    "/data",
+			Headers: http.Header{"Cache-Control": []string{"no-store"}},
+		})
+		if err != nil {
+			t.Fatalf("GET %d: %v", i, err)
+		}
+	}
+	if got := c.etag.Len(); got != 0 {
+		t.Fatalf("request no-store response entered the cache (%d entries)", got)
 	}
 	if got := conditional.Load(); got != 0 {
 		t.Fatalf("server saw %d conditional requests, want 0", got)

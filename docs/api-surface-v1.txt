@@ -219,6 +219,8 @@ type Config struct {
 
 	ETagKeyScope	func(*http.Request) string
 
+	ETagKeyScopeID	string
+
 	TokenStyle	string
 
 	Logger	Logger
@@ -1226,6 +1228,7 @@ const EventTypeIssue = "issue."
 const EventTypePush = "push"
 const EventTypeTag = "tag."
 const MaxBatchConcurrency = 16
+const MaxWebhookBodySize = 10 << 20
 const OutcomeConflict MutationOutcome = "conflict"
 const OutcomeCreated MutationOutcome = "created"
 const OutcomeUnchanged MutationOutcome = "unchanged"

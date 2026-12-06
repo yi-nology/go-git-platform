@@ -1,6 +1,8 @@
 package githubapp
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -248,5 +250,88 @@ func TestInstallationTokenSource_TokenRestsObfuscated(t *testing.T) {
 	tokL, err := literal.Token(t.Context())
 	if err != nil || tokL == "" {
 		t.Fatalf("zero-value literal must stay usable: tok=%q err=%v", tokL, err)
+	}
+}
+
+// TestInstallationTokenSource_SharedFailureAtExpiry pins the collapsed
+// refresh on the failure path: concurrent callers hitting an expired cache
+// share one upstream attempt (and its error) instead of serializing N
+// times through a network timeout.
+func TestInstallationTokenSource_SharedFailureAtExpiry(t *testing.T) {
+	var fetches atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		time.Sleep(200 * time.Millisecond)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	src := NewInstallationTokenSource(srv.URL, 42, 7, testKeyPEM(t, false))
+
+	const callers = 8
+	errs := make([]error, callers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			_, errs[i] = src.Token(context.Background())
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("caller %d succeeded, want the shared failure", i)
+		}
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("upstream fetches = %d, want 1 (failure must be shared, not serialized)", got)
+	}
+}
+
+// TestInstallationTokenSource_WaiterCancellation pins that a waiter's ctx is
+// honored while a shared mint is in flight: it returns promptly instead of
+// blocking behind the refresher (previously the mutex was held across the
+// network fetch).
+func TestInstallationTokenSource_WaiterCancellation(t *testing.T) {
+	var fetches atomic.Int64
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"token":"ghs_1"}`)
+	}))
+	defer srv.Close()
+	src := NewInstallationTokenSource(srv.URL, 42, 7, testKeyPEM(t, false))
+
+	refresherDone := make(chan error, 1)
+	go func() {
+		_, err := src.Token(context.Background())
+		refresherDone <- err
+	}()
+	for fetches.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := src.Token(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiter err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("waiter blocked %v behind the refresher", elapsed)
+	}
+
+	close(release)
+	if err := <-refresherDone; err != nil {
+		t.Fatalf("refresher: %v", err)
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("upstream fetches = %d, want 1", got)
 	}
 }

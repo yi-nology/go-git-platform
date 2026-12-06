@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 
 	"github.com/oekit/pkg/container"
@@ -209,12 +210,28 @@ func walkErrorChain(err error, visit func(error) bool) {
 		return
 	}
 	seen := make(map[error]bool)
+	depth := 0
 	var walk func(error) bool
 	walk = func(cur error) bool {
-		if cur == nil || seen[cur] {
+		if cur == nil {
 			return false
 		}
-		seen[cur] = true
+		// An error's dynamic type is not guaranteed comparable (e.g. a
+		// slice-based error with a value receiver); using it as a map key
+		// would panic. stdlib errors.Is guards comparability for the same
+		// reason. Non-comparable nodes cannot be cycle-tracked, so they
+		// fall back to the depth cap below.
+		if t := reflect.TypeOf(cur); t != nil && t.Comparable() {
+			if seen[cur] {
+				return false
+			}
+			seen[cur] = true
+		} else {
+			depth++
+			if depth > 1000 {
+				return false // pathological non-comparable self-unwrapping chain
+			}
+		}
 		if visit(cur) {
 			return true
 		}

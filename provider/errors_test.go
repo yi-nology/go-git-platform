@@ -504,3 +504,22 @@ func TestWrap_NonStructError_DoesNotPanic(t *testing.T) {
 		t.Fatalf("expected *ProviderError for pointer form, got %T", got2)
 	}
 }
+
+type nonComparableErr []string
+
+func (e nonComparableErr) Error() string { return "non-comparable error: " + strings.Join(e, ",") }
+
+// TestWalkErrorChain_NonComparableDoesNotPanic pins the comparability guard:
+// an error whose dynamic type is not comparable (slice-backed, value
+// receiver) must never be used as a map key — Go panics with "hash of
+// unhashable type". Wrap() walks the chain for status/rate-limit extraction,
+// so it is the public entry point that previously panicked.
+func TestWalkErrorChain_NonComparableDoesNotPanic(t *testing.T) {
+	err := Wrap(model.PlatformGitHub, "NonComparable", nonComparableErr{"a", "b"})
+	if err == nil {
+		t.Fatal("Wrap returned nil")
+	}
+	if !strings.Contains(err.Error(), "non-comparable error") {
+		t.Fatalf("cause chain lost: %v", err)
+	}
+}

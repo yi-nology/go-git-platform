@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/yi-nology/go-git-platform/adapter/tencentcode"
+	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
 )
 
@@ -14,9 +15,11 @@ import (
 // touch is real.
 type fakeTC struct {
 	tencentcode.TencentCodeExtras
-	issueSubscribed bool
-	submitEvent     tencentcode.ReviewerEvent
-	created         tencentcode.CreateCodeReviewOptions
+	issueSubscribed  bool
+	submitEvent      tencentcode.ReviewerEvent
+	created          tencentcode.CreateCodeReviewOptions
+	userIssuesOpts   tencentcode.ListUserIssuesOptions
+	milestonePerPage int
 }
 
 func (f *fakeTC) ListCodeReviews(ctx context.Context, owner, repo string, opts tencentcode.ListCodeReviewsOptions) ([]*tencentcode.CodeReview, error) {
@@ -31,6 +34,16 @@ func (f *fakeTC) CreateCodeReview(ctx context.Context, owner, repo string, opts 
 func (f *fakeTC) SubmitCodeReview(ctx context.Context, owner, repo string, reviewID int, opts tencentcode.SubmitReviewOptions) error {
 	f.submitEvent = opts.Event
 	return nil
+}
+
+func (f *fakeTC) ListUserIssues(ctx context.Context, opts tencentcode.ListUserIssuesOptions) ([]*model.Issue, error) {
+	f.userIssuesOpts = opts
+	return nil, nil
+}
+
+func (f *fakeTC) ListMilestoneIssues(ctx context.Context, owner, repo string, milestoneID, page, perPage int) ([]*model.Issue, error) {
+	f.milestonePerPage = perPage
+	return nil, nil
 }
 
 func (f *fakeTC) GetIssueSubscription(ctx context.Context, owner, repo string, issueID int) (bool, error) {
@@ -156,5 +169,37 @@ func TestTencentCodeReadOnlyDropsMutations(t *testing.T) {
 		if !names[want] {
 			t.Errorf("read tool %q missing in read-only mode", want)
 		}
+	}
+}
+
+// TestTencentCodePaginationClamped pins the tool-boundary clamp: the extras
+// list calls bypass the adapter's NormalizePageOpts, so the MCP layer must
+// apply the same 1-100 bound every other list tool enforces.
+func TestTencentCodePaginationClamped(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+
+	if _, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "list_user_issues",
+		Arguments: map[string]any{"per_page": 1_000_000, "page": 2},
+	}); err != nil {
+		t.Fatalf("list_user_issues: %v", err)
+	}
+	if ftc.userIssuesOpts.PerPage != provider.MaxPerPage {
+		t.Fatalf("list_user_issues per_page = %d, want clamp to %d", ftc.userIssuesOpts.PerPage, provider.MaxPerPage)
+	}
+
+	if _, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "list_milestone_issues",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "milestone_id": 1, "per_page": 9999},
+	}); err != nil {
+		t.Fatalf("list_milestone_issues: %v", err)
+	}
+	if ftc.milestonePerPage != provider.MaxPerPage {
+		t.Fatalf("list_milestone_issues per_page = %d, want clamp to %d", ftc.milestonePerPage, provider.MaxPerPage)
 	}
 }

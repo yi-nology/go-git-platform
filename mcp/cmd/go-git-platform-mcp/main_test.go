@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"testing"
+	"time"
+)
 
 func TestResolveListenAddr(t *testing.T) {
 	cases := []struct {
@@ -130,5 +136,56 @@ func TestResolveHTTPMode(t *testing.T) {
 	// remote with no token from either source: refused.
 	if _, _, _, err := resolveHTTPMode("0.0.0.0:8080", "", "", &ro, false); err == nil {
 		t.Fatal("remote bind without any bearer token must be refused")
+	}
+}
+
+// TestHTTPServerTimeoutsConfigured pins the pre-auth DoS bounds: dynamic
+// readers (no ReadTimeout) and idle keep-alive (no IdleTimeout) must stay
+// bounded, and streamable sessions must expire.
+func TestHTTPServerTimeoutsConfigured(t *testing.T) {
+	srv := newHTTPServer("127.0.0.1:0", http.NotFoundHandler())
+	if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.IdleTimeout <= 0 {
+		t.Fatalf("timeouts must all be bounded: header=%v read=%v idle=%v",
+			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout)
+	}
+	if mcpSessionTimeout <= 0 {
+		t.Fatalf("mcpSessionTimeout = %v, want > 0 (SDK zero means sessions never close)", mcpSessionTimeout)
+	}
+}
+
+// TestHTTPServerReadTimeoutBoundsSlowBody is the behavioral pin: a request
+// whose headers declare a body that never arrives must not pin the handler
+// goroutine. The handler rejects without reading the body (the bearer
+// middleware path); net/http's post-handler drain would block forever without
+// ReadTimeout.
+func TestHTTPServerReadTimeoutBoundsSlowBody(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	})
+	srv := newHTTPServerWithReadTimeout(ln.Addr().String(), handler, 200*time.Millisecond)
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 100000\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	start := time.Now()
+	buf := make([]byte, 1)
+	_, err = conn.Read(buf)
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatalf("slow-body connection still open after %v: ReadTimeout is not bounding the drain", time.Since(start))
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("slow-body connection lingered %v", elapsed)
 	}
 }

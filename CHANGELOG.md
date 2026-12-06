@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.4.1] - 2026-12-06
 
 ### Changed
 
@@ -18,6 +18,67 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `mcp/go.mod` 的 SDK require → 打 `mcp/vX.Y.Z` 标签；workflow 校验
   require 与标签版本一致，未对齐直接失败。本次 `mcp/go.mod` 已抬到
   `v1.4.0`（首个独立版本 `mcp/v1.4.0` 随本提交打标）。
+
+### Security
+
+- **ETag 304 回放补接收侧校验（深挖轮 P1）**——`applyConditional` 注入的
+  校验器现在记录在请求 context；接收 304 时仅当"本次 304 由缓存注入的
+  validator 引起、条目的 etag 与之一致、当前请求仍匹配条目的 Vary 快照"
+  时才回放缓存体。此前接收路径只按 key 取条目：并发/重试窗口里条目被另一
+  Vary 变体覆盖时会回放错变体；调用方自带的 `If-None-Match` 的 304 也会
+  被吞成缓存体。现在调用方的条件请求原样返回 304，缓存自愈只作用于自己
+  注入的 validator。
+- **`RetryConfig.Do` 不再让查询凭据进日志/错误文本**——网络错误多为
+  `*url.Error`（URL 含 query），此前 `retryLoop` 原样记录/返回。现在整条
+  错误链上的 `*url.Error` 都在 hooks/日志/返回前用 `redactURL` 改写
+  （`sanitizeURLError`），类型与 `errors.Is/As` 保持不变。
+- **Webhook 助手拒绝 `SkipValidationSecret` 作为 HMAC 密钥**——哨兵是公开
+  常量，作为密钥等于公开签名算法；`ValidateWebhookWithRegistry` 现在直接
+  返回校验错误，parse-only 只能走 `WebhookEnvelope.Read`。
+- **Webhook body 上限 10 MiB（`MaxWebhookBodySize`）**——签名校验前不再
+  无界缓冲 chunked body，超限按校验错误拒绝。
+
+### Fixed
+
+- **`RetryConfig.Do` 无重试路径的 `resp.Body` 已关闭（文档契约修复）**
+  ——`readAndClose` 关闭上游体后未回填；现在与重试路径一致地重新挂上缓冲
+  读取器。同时该方法的 ctx 现在真正约束 HTTP 交换（不再只约束退避 sleep）。
+- **ETag 缓存尊重请求侧 `Cache-Control: no-store`**（RFC 9111 §5.2.1.5）。
+- **`provider.walkErrorChain` 对不可比较错误值不再 panic**——slice-backed
+  等动态类型此前会被用作 map 键（`hash of unhashable type`）；现在按
+  reflect 可比较性剪环，不可比较节点退化为深度上限。
+- **`provider.CountDiffLines` 改 hunk 感知计数**——新增/删除行内容本身以
+  `++`/`--` 开头（渲染成 `+++`/`---`）不再被误判为文件头而漏计；多文件/
+  多 hunk 全部按 `@@ -a,b +c,d @@` 计数。
+- **`runtime.Manager` 身份键加固**——新增 `provider.Config.ETagKeyScopeID`：
+  函数值无法按闭包身份比较（同一字面量的两个闭包共享代码指针），带
+  scope 但未给 ID 的配置不再进入缓存（每次 Get 新建，方向安全）；值类型
+  `TokenSource` 的键改用 reflect 规范化值（不再走 `String()`/`Format()`，
+  防止脱敏 Stringer 把不同凭据哈希成同一键）。
+- **`InstallationTokenSource` 单飞刷新**——令牌端点刷新不再持锁跨网络：
+  waiters 在自己的 ctx 上等待同一飞；一次失败被共享（不再 N×timeout 串行
+  重试）；刷新本身脱离首个调用方取消，独立 30s 上限。
+- **janitor 竞态**——`cleanup` 回调在 `NewManager` 构造期绑定，重复
+  `StartJanitor` 不再与运行中的循环读取产生 data race。
+- **ttlcache 失效窗口**——flight 记录创建时的世代，等待者在 Remove/Purge
+  推进世代后重试而非消费旧世代结果；flight 先删除后 close(done)，避免
+  Remove 后的新查找并入已完成的旧 flight。
+- **PageIter 值语义快照**——无进展判定改用 JSON 指纹（不可序列化时退回
+  浅拷贝+DeepEqual），fetch 复用指针/嵌套缓冲并原地改写不再造成第 2 页
+  静默截断。
+
+### Changed
+
+- **MCP HTTP 加固（深挖轮）**——`http.Server` 增加 `ReadTimeout`（预认证
+  慢 body 不再钉住 goroutine；此前只有 ReadHeader/IdleTimeout）；
+  streamable session 设 30 分钟空闲超时（SDK 缺省 0 = 永不关闭，重连会
+  单调增长 session/goroutine）；`wait_for_status` 的 `timeout_seconds`
+  上界 86400（此前的巨大正值会让 `time.Duration` 乘法溢出成负值，被语义
+  当成"无预算"无限轮询）；TencentCode 两个列表工具补 `perPage` 钳制；
+  `--http-token` 的 argv 暴露警告改为只要使用了该 flag 就提示（此前仅在
+  同时配置环境变量 token 时提示，恰好漏掉真正危险的形态）。
+- v1 金样新增 `provider.Config.ETagKeyScopeID` 与 `runtime.MaxWebhookBodySize`
+  （均为加字段/加常量，非 breaking）。
 
 ## [v1.4.0] - 2026-12-06
 

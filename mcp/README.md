@@ -51,6 +51,10 @@ go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@v1.4
 每个 `mcp/vX.Y.Z` 都有独立 Release（6 平台二进制 + CycloneDX SBOM +
 checksums + build provenance）；仓库的 Latest 徽标始终留给 SDK 主线。
 
+> 刚发布后首次安装若报 `module ... found, but does not contain package ...`，
+> 通常是模块代理对新标签的传播延迟（不是包缺失）——等待数十秒重试即可；
+> MCP Release 流水线内置同样的重试校验。
+
 ### 本地构建
 
 ```bash

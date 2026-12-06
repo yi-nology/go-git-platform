@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -296,6 +297,10 @@ func (rc *RetryConfig) retryLoop(
 
 		resp, err := attempt()
 		if err != nil {
+			// The attempt is frequently client.Do, whose *url.Error embeds
+			// the raw URL (query included). Redact before logging or
+			// returning: query tokens must never reach logs or error text.
+			err = sanitizeURLError(err)
 			lastErr = err
 			logger.Warn("transport retry: network error",
 				"method", req.Method,
@@ -348,13 +353,28 @@ func (rc *RetryConfig) retryLoop(
 // This is the buffered-body adapter over retryLoop (the single engine shared
 // with the RoundTripper path).
 func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Request, logger Logger, maxBodySize int64) (*http.Response, []byte, error) {
+	if req == nil {
+		return nil, nil, fmt.Errorf("transport: nil request")
+	}
+	// The ctx bounds the HTTP exchange itself (attempts use req.Context()),
+	// not merely the backoff sleeps between attempts.
+	if ctx != nil {
+		req = req.WithContext(ctx)
+	}
 	if rc == nil || rc.MaxAttempts <= 0 {
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, sanitizeURLError(err)
 		}
 		body, readErr := readAndClose(resp, maxBodySize)
-		return resp, body, readErr
+		if readErr != nil {
+			return resp, body, readErr
+		}
+		// readAndClose closes the upstream body; re-attach the buffered copy
+		// so the documented "fresh body reader" contract holds on this path
+		// too (the retry paths already do this).
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		return resp, body, nil
 	}
 	if err := ensureReplayable(req); err != nil {
 		return nil, nil, err

@@ -368,17 +368,28 @@ func wrapValidation(err error) error {
 	return oekiterrors.Wrap(provider.ErrWebhookValidation, err.Error())
 }
 
+// MaxWebhookBodySize caps how much of a webhook body the helpers will buffer
+// before signature validation. Payloads are small JSON documents; an
+// unauthenticated peer must not be able to make the process buffer an
+// unbounded chunked body (10 MiB matches the transport layer's response cap).
+const MaxWebhookBodySize = 10 << 20
+
 // ReadAndRestoreBody reads the full body of r and replaces it with a fresh
 // NopCloser so that downstream readers (signature verification, JSON
 // decoding) can still consume it. Use it at the entry point of webhook
-// handlers that need to inspect the raw bytes.
+// handlers that need to inspect the raw bytes. Bodies larger than
+// MaxWebhookBodySize are rejected instead of buffered.
 func ReadAndRestoreBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxWebhookBodySize+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > MaxWebhookBodySize {
+		_ = r.Body.Close()
+		return nil, fmt.Errorf("webhook body exceeds %d bytes", MaxWebhookBodySize)
 	}
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -396,6 +407,14 @@ func ReadAndRestoreBody(r *http.Request) ([]byte, error) {
 // inline copy of their platform's crypto, which had already drifted from the
 // registry (empty-secret semantics) before v0.77.0.
 func ValidateWebhookWithRegistry(p model.Platform, r *http.Request, secret string) error {
+	if secret == SkipValidationSecret {
+		// The sentinel is public; using it as an HMAC key would let anyone
+		// forge a matching signature. It is honoured only by
+		// WebhookEnvelope.Read (parse-only); fail loudly instead of
+		// computing an attacker-known MAC.
+		return oekiterrors.Wrap(provider.ErrWebhookValidation,
+			"SkipValidationSecret is parse-only and cannot be used as a signing secret (use WebhookEnvelope.Read)")
+	}
 	body, err := ReadAndRestoreBody(r)
 	if err != nil {
 		return oekiterrors.Wrap(provider.ErrWebhookValidation, "read request body", "err", err)

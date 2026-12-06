@@ -50,6 +50,12 @@ func TestHostPortFromSSHURL(t *testing.T) {
 		{"blob:none", "", 0, false}, // --filter 的值不得误认成主机
 		{"file", "", 0, false},
 		{"", "", 0, false},
+		// 以 "-" 开头的 host 会被 ssh-keyscan 当成选项解析（-f/-O/-p…），
+		// remote URL 可来自不可信仓库——必须在解析层拒绝。
+		{"ssh://-f/etc/passwd.example/x.git", "", 0, false},
+		{"ssh://git@-evil.example/o/r.git", "", 0, false},
+		{"git@-evil.example:org/repo.git", "", 0, false},
+		{"-evil.example:repo", "", 0, false},
 	}
 	for _, c := range cases {
 		host, port, ok := hostPortFromSSHURL(c.raw)
@@ -293,4 +299,14 @@ func genHostKey() (ssh.Signer, error) {
 		return nil, err
 	}
 	return ssh.NewSignerFromKey(priv)
+}
+
+// TestKeyscanArgsTerminatesOptions pins the argv hardening: "--" must sit
+// immediately before the host so a hostile remote URL hostname can never be
+// reinterpreted as an ssh-keyscan flag (-f file / -O option / -p port).
+func TestKeyscanArgsTerminatesOptions(t *testing.T) {
+	args := keyscanArgs("-evil.example", 2222)
+	if got, want := strings.Join(args, " "), "-T 5 -p 2222 -- -evil.example"; got != want {
+		t.Fatalf("keyscanArgs = %q, want %q", got, want)
+	}
 }

@@ -41,6 +41,14 @@ type Config struct {
 	// needed for request-derived dimensions the server does not declare.
 	ETagKeyScope func(*http.Request) string
 
+	// ETagKeyScopeID is the stable identity of ETagKeyScope for
+	// runtime.Manager's provider cache. Function values cannot be compared
+	// by identity — two closures created from the same literal share a code
+	// pointer — so Manager refuses to cache a config whose ETagKeyScope is
+	// set but this ID is empty (each Get builds a fresh provider). Set a
+	// stable per-tenant value here to opt into provider sharing.
+	ETagKeyScopeID string
+
 	// TokenStyle overrides the default authentication header style.
 	// Supported values: "private" (PRIVATE-TOKEN, default for GitLab),
 	// "bearer" (Authorization: Bearer). Empty string uses platform default.

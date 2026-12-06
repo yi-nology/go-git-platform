@@ -1,6 +1,8 @@
 package runtime_test
 
 import (
+	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -179,5 +181,89 @@ func TestManager_Get_UnsupportedPlatform(t *testing.T) {
 	}
 	if m.Len() != 0 {
 		t.Errorf("expected 0 cached providers after error, got %d", m.Len())
+	}
+}
+
+// redactingTokenSource is a value-typed TokenSource whose String() hides the
+// credential (a common secret-wrapper pattern).
+type redactingTokenSource struct{ token string }
+
+func (s redactingTokenSource) Token(context.Context) (string, error) { return s.token, nil }
+func (s redactingTokenSource) String() string                        { return "***" }
+
+// TestManager_ValueTokenSourceIdentityIgnoresStringer pins issue #66 for
+// value-typed sources: cache identity must come from the value's fields, not
+// from String()/Format() — otherwise every redacting source hashes to "***"
+// and two different credentials share one provider.
+func TestManager_ValueTokenSourceIdentityIgnoresStringer(t *testing.T) {
+	m := runtime.NewManager(time.Minute)
+	cfg := func(tok string) provider.Config {
+		return provider.Config{Platform: model.PlatformGitHub, TokenSource: redactingTokenSource{token: tok}}
+	}
+	a, err := m.Get(cfg("token-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.Get(cfg("token-b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("different value TokenSources with a redacting Stringer shared a provider")
+	}
+	a2, err := m.Get(cfg("token-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != a2 {
+		t.Fatal("equal value TokenSources must share a provider")
+	}
+}
+
+// TestManager_ETagKeyScopeIdentity pins the scope-sharing rules: closures are
+// not comparable, so sharing is keyed by the explicit ETagKeyScopeID; a
+// scoped config without an ID is never cached (fresh provider per Get).
+func TestManager_ETagKeyScopeIdentity(t *testing.T) {
+	m := runtime.NewManager(time.Minute)
+	scope := func(id string) func(*http.Request) string {
+		return func(*http.Request) string { return id }
+	}
+	base := provider.Config{Platform: model.PlatformGitHub, Token: "shared", ConditionalRequests: true}
+
+	a := base
+	a.ETagKeyScope, a.ETagKeyScopeID = scope("a"), "tenant-a"
+	b := base
+	b.ETagKeyScope, b.ETagKeyScopeID = scope("b"), "tenant-b"
+	pa, err := m.Get(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := m.Get(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pa == pb {
+		t.Fatal("different ETagKeyScopeID values shared a provider")
+	}
+	if m.Len() != 2 {
+		t.Fatalf("cache size = %d, want 2", m.Len())
+	}
+
+	// No ID: never cached, even for repeated identical configs.
+	c := base
+	c.ETagKeyScope = scope("c")
+	pc1, err := m.Get(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc2, err := m.Get(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc1 == pc2 {
+		t.Fatal("scoped config without ETagKeyScopeID must not share a provider")
+	}
+	if m.Len() != 2 {
+		t.Fatalf("uncached scoped config polluted the cache (size %d)", m.Len())
 	}
 }

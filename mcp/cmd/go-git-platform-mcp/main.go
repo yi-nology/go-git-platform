@@ -158,6 +158,26 @@ func run() error {
 	return nil
 }
 
+// newHTTPServer builds the listener with the production bounds.
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return newHTTPServerWithReadTimeout(addr, handler, httpReadTimeout)
+}
+
+// newHTTPServerWithReadTimeout is newHTTPServer with an injectable read bound
+// (tests exercise the slow-body guard with a tiny timeout).
+func newHTTPServerWithReadTimeout(addr string, handler http.Handler, readTimeout time.Duration) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: httpReadHeaderTimeout, // Slowloris bound; MCP bodies are small JSON-RPC frames
+		ReadTimeout:       readTimeout,
+		// IdleTimeout 必设：缺省时空闲 keep-alive 连接永不超时，每条连接钉住
+		// 一个 goroutine+fd——认证在 header 之后才校验，匿名连接也可无限堆积
+		// 钉死 accept 环（预认证 DoS 面）。SSE 在途流算活跃请求不受影响。
+		IdleTimeout: httpIdleTimeout,
+	}
+}
+
 // resolveHTTPMode applies the HTTP listener policy in one place: it resolves
 // the bearer token without requiring it in argv, validates a non-loopback
 // bind against that token, and forces read-only on a remote listener unless
@@ -168,10 +188,10 @@ func resolveHTTPMode(addr, tokenFlag, tokenEnv string, readOnly *bool, explicit 
 	if addr == "" {
 		return "", "", bearer, nil
 	}
-	// The flag value is visible in the process argv; surface the exposure
-	// when both sources are present (the operator probably meant to use the
-	// environment only).
-	if tokenFlag != "" && tokenEnv != "" && os.Getenv(tokenEnv) != "" {
+	// Any flag-supplied bearer is visible in the process argv — warn on the
+	// configuration that actually exposes it (flag set, regardless of whether an
+	// environment fallback also exists).
+	if tokenFlag != "" {
 		logger.Warn("--http-token places the bearer token in the process argv; prefer --http-token-env or a secret injected as an environment variable")
 	}
 	listen, host, err = resolveListenAddr(addr, bearer != "")
@@ -242,13 +262,32 @@ func isLoopbackHost(host string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
+// HTTP listener bounds. ReadTimeout is the pre-auth slow-body guard: without
+// it net/http clears the read deadline after the headers, and a rejected
+// request's 401 write drains up to 256 KiB of a declared body — a client that
+// sends headers and then stalls pins the handler goroutine indefinitely
+// (IdleTimeout only starts after the handler returns).
+const (
+	httpReadHeaderTimeout = 10 * time.Second
+	httpReadTimeout       = 60 * time.Second
+	httpIdleTimeout       = 2 * time.Minute
+)
+
+// mcpSessionTimeout closes idle streamable-HTTP sessions. The SDK leaves
+// sessions open forever when this is zero; reconnects without DELETE would
+// otherwise grow the session map and its goroutines monotonically.
+const mcpSessionTimeout = 30 * time.Minute
+
 // serveHTTP runs the MCP endpoint as streamable HTTP at /mcp. The stateful
 // server instance is shared across sessions, matching the SDK's remote
 // deployment pattern. When bearer is non-empty, requests without a matching
 // Authorization header are rejected before any MCP traffic.
 func serveHTTP(addr, bearer string, srv *mcp.Server) error {
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
+		func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{SessionTimeout: mcpSessionTimeout},
+	))
 
 	var handler http.Handler = mux
 	if bearer != "" {
@@ -267,15 +306,7 @@ func serveHTTP(addr, bearer string, srv *mcp.Server) error {
 		"version", mcpserver.Version(),
 		"url", "http://"+addr+"/mcp",
 		"auth", map[bool]string{true: "bearer token", false: "NONE — set --http-token"}[bearer != ""])
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second, // Slowloris bound; MCP bodies are small JSON-RPC frames
-		// IdleTimeout 必设：缺省时空闲 keep-alive 连接永不超时，每条连接钉住
-		// 一个 goroutine+fd——认证在 header 之后才校验，匿名连接也可无限堆积
-		// 钉死 accept 环（预认证 DoS 面）。SSE 在途流算活跃请求不受影响。
-		IdleTimeout: 2 * time.Minute,
-	}
+	server := newHTTPServer(addr, handler)
 
 	// Graceful shutdown: SIGINT/SIGTERM stop accepting and give in-flight
 	// tool calls a grace window instead of dropping them mid-request.

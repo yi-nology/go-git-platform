@@ -58,6 +58,10 @@ type ttlFlight[V any] struct {
 	done chan struct{}
 	v    V
 	err  error
+	// gen is the cache generation the flight was created under. A waiter
+	// whose generation changed (Remove/Purge ran while it waited) must not
+	// consume this result — it predates the invalidation — and retries.
+	gen uint64
 }
 
 // newTTLCache 构建缓存（ttl <= 0 表示不过期；maxSize <= 0 表示不限容量）。
@@ -95,32 +99,53 @@ func newTTLCache[V any](ttl time.Duration, maxSize int) *ttlCache[V] {
 func (c *ttlCache[V]) getOrBuild(key string, build func() (V, error)) (V, error) {
 	ctx := context.Background()
 
-	// 快路径：命中即返（含值为 nil 的真值命中，照上游 #203 口径早退）。
-	// 未命中恰好计一次 miss；加载/等待路径不再触碰内层计数——一次查找恰好
-	// 计入命中或未命中之一（对外计数契约不变）。
-	value, hit, err := c.sf.Peek(ctx, key)
-	if err == nil && hit {
-		if value == nil {
-			var zero V
-			return zero, nil
+	for {
+		// 快路径：命中即返（含值为 nil 的真值命中，照上游 #203 口径早退）。
+		// 未命中恰好计一次 miss；加载/等待路径不再触碰内层计数——一次查找恰好
+		// 计入命中或未命中之一（对外计数契约不变）。
+		value, hit, err := c.sf.Peek(ctx, key)
+		if err == nil && hit {
+			if value == nil {
+				var zero V
+				return zero, nil
+			}
+			return *value, nil
 		}
-		return *value, nil
-	}
 
-	// 按 key 单飞：GetOrSet 原子收敛——不存在则写入新 flight 并当赢家，
-	// 已存在则取既有 flight 等 done（与旧「查+存持锁一步」逐点等价）。
-	f, loaded := c.flights.GetOrSet(key, &ttlFlight[V]{done: make(chan struct{})})
-	if loaded {
-		<-f.done
-		if f.err != nil {
-			var zero V
-			return zero, f.err
+		// 捕获起飞世代（issue #135）：build 执行期间 remove/purge 会推进世代。
+		// 同一个值既盖在 flight 上（等待者判断结果是否已过期），也用于回填前
+		// 复查——remove 之后的新查找不会消费旧世代的在途结果。
+		gen := c.gen.Load()
+
+		// 按 key 单飞：GetOrSet 原子收敛——不存在则写入新 flight 并当赢家，
+		// 已存在则取既有 flight 等 done（与旧「查+存持锁一步」逐点等价）。
+		f, loaded := c.flights.GetOrSet(key, &ttlFlight[V]{done: make(chan struct{}), gen: gen})
+		if loaded {
+			<-f.done
+			if c.gen.Load() != f.gen {
+				// The entry was removed/purged while we waited: the shared
+				// result belongs to the invalidated generation. Retry from
+				// the fast path instead of handing back a stale provider
+				// (issue #135 race window).
+				continue
+			}
+			if f.err != nil {
+				var zero V
+				return zero, f.err
+			}
+			return f.v, nil
 		}
-		return f.v, nil
-	}
 
-	// 赢家路径。build panic 时：等待者共享为错误、赢家自身照旧向上抛
-	// （recover 后重 panic，panic 值原样传递）。
+		return c.runFlight(ctx, key, gen, f, build)
+	}
+}
+
+// runFlight is the winner path: build under a per-flight defer that shares
+// panics/errors with waiters. Kept out of getOrBuild's loop so the defer is
+// not registered in a loop.
+func (c *ttlCache[V]) runFlight(ctx context.Context, key string, gen uint64, f *ttlFlight[V], build func() (V, error)) (V, error) {
+	// build panic 时：等待者共享为错误、赢家自身照旧向上抛（recover 后重
+	// panic，panic 值原样传递）。
 	defer func() {
 		r := recover()
 		if r != nil {
@@ -129,15 +154,15 @@ func (c *ttlCache[V]) getOrBuild(key string, build func() (V, error)) (V, error)
 			// ——手写双分支删除。
 			f.err = oekiterrors.Wrap(oekiterrors.Recovered(r), "provider: 回源构造 panic（同 key 等待者共享同一失败）")
 		}
-		close(f.done)
+		// Delete before close: a Get that misses after Remove/Purge must
+		// create a new flight, not join this (already finished) one. The
+		// generation check above still protects waiters that joined earlier.
 		c.flights.Delete(key)
+		close(f.done)
 		if r != nil {
 			panic(r)
 		}
 	}()
-
-	// 捕获起飞世代（issue #135）：build 执行期间 remove/purge 会推进世代。
-	gen := c.gen.Load()
 
 	f.v, f.err = build()
 	if f.err != nil {

@@ -1,14 +1,38 @@
 package transport
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
 	"github.com/oekit/concurrency/retry/httpx"
 	"github.com/oekit/pkg/stringx"
 )
+
+// sanitizeURLError rewrites every *url.Error in the chain with the redacted
+// URL so query credentials (access_token, private_token, ...) never surface
+// in log events or returned error strings. Nested *url.Error values are
+// common: http.Client wraps a RoundTripper's own *url.Error in another one,
+// so a single errors.As is not enough. net/http builds these per request, so
+// mutating the values in place is safe and preserves errors.Is/As and the
+// *url.Error type for callers that inspect it.
+func sanitizeURLError(err error) error {
+	cur := err
+	for depth := 0; cur != nil && depth < 10; depth++ {
+		var ue *url.Error
+		if !errors.As(cur, &ue) {
+			break
+		}
+		if u, perr := url.Parse(ue.URL); perr == nil {
+			ue.URL = redactURL(*u)
+		}
+		cur = ue.Err
+	}
+	return err
+}
 
 // NewStatusError builds an error for an HTTP response with status >= 400. The
 // returned error is an *Error with the request method, path, status code and

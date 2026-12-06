@@ -87,3 +87,53 @@ func containsStr(s, substr string) bool {
 	}
 	return false
 }
+
+// TestCountDiffLines_HunkContentStartingWithPlusMinus pins the hunk-aware
+// counter: an added line whose own text starts with "++" renders as
+// "+++content", and a removed line starting with "--" renders as "---content".
+// Both must be counted (the old prefix test treated them as file headers).
+func TestCountDiffLines_HunkContentStartingWithPlusMinus(t *testing.T) {
+	diff := `--- a/x.go
++++ b/x.go
+@@ -1,1 +1,2 @@
+ context
++++content
+`
+	if add, del := CountDiffLines(diff); add != 1 || del != 0 {
+		t.Fatalf("add=%d del=%d, want 1/0 (addition starting with ++)", add, del)
+	}
+	diff = `--- a/x.go
++++ b/x.go
+@@ -1,2 +1,1 @@
+-old
+---content
+`
+	if add, del := CountDiffLines(diff); add != 0 || del != 2 {
+		t.Fatalf("add=%d del=%d, want 0/2 (deletion starting with --)", add, del)
+	}
+}
+
+// TestCountDiffLines_MultipleFilesAndHunks pins that headers between hunks
+// and files never count, and that counts reset per hunk.
+func TestCountDiffLines_MultipleFilesAndHunks(t *testing.T) {
+	diff := `diff --git a/x b/x
+--- a/x
++++ b/x
+@@ -1 +1 @@
+-a
++b
+diff --git a/y b/y
+--- a/y
++++ b/y
+@@ -1,2 +1,3 @@
+ context
++c1
++c2
+@@ -10,1 +11,1 @@
+-d1
++d2
+`
+	if add, del := CountDiffLines(diff); add != 4 || del != 2 {
+		t.Fatalf("add=%d del=%d, want 4/2", add, del)
+	}
+}

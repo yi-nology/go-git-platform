@@ -99,11 +99,11 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	type listUserIssuesIn struct {
 		State   string `json:"state,omitempty" jsonschema:"open|closed; empty = all"`
 		Page    int    `json:"page,omitempty"`
-		PerPage int    `json:"per_page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	}
 	add(s, st, "list_user_issues", "List issues across projects", "List issues across all projects visible to the authenticated user (工蜂's global issue listing).", false, func(ctx context.Context, in listUserIssuesIn) ([]*model.Issue, error) {
 		return tc.ListUserIssues(ctx, tencentcode.ListUserIssuesOptions{
-			State: normalizeTCIssueState(in.State), Page: in.Page, PerPage: in.PerPage,
+			State: normalizeTCIssueState(in.State), Page: in.Page, PerPage: perPage(in.PerPage),
 		})
 	})
 
@@ -112,9 +112,9 @@ func registerTencentCode(s *mcp.Server, st *state) {
 		Repo        string `json:"repo"`
 		MilestoneID int    `json:"milestone_id"`
 		Page        int    `json:"page,omitempty"`
-		PerPage     int    `json:"per_page,omitempty"`
+		PerPage     int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	}) ([]*model.Issue, error) {
-		return tc.ListMilestoneIssues(ctx, in.Owner, in.Repo, in.MilestoneID, in.Page, in.PerPage)
+		return tc.ListMilestoneIssues(ctx, in.Owner, in.Repo, in.MilestoneID, in.Page, perPage(in.PerPage))
 	})
 
 	add(s, st, "get_issue_subscription", "Get issue subscription", "Report whether the authenticated user watches an issue.", false, func(ctx context.Context, in struct {

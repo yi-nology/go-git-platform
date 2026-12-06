@@ -557,3 +557,22 @@ func TestOperationForMethod(t *testing.T) {
 		t.Errorf("OperationForMethod(unknown) = (%q, true), want false", op)
 	}
 }
+
+// TestFieldScopedStubsAreNotOperations pins the operation-granularity rule:
+// methods whose ledger entries are field-scoped stubs only (UpdateIssue /
+// UpdateCR patch fields) must never be promoted to operations. IsStub is
+// Field-blind, so an op for such a method would report the whole method
+// Unsupported on platforms where only some fields are unavailable. The
+// contracttest guard enforces the converse (every method-scoped stub has an
+// op); this test enforces the exclusion side.
+func TestFieldScopedStubsAreNotOperations(t *testing.T) {
+	fieldScopedOnly := [][2]string{
+		{"IssueManager", "UpdateIssue"},
+		{"ChangeRequestManager", "UpdateCR"},
+	}
+	for _, pair := range fieldScopedOnly {
+		if op, ok := OperationForMethod(pair[0], pair[1]); ok {
+			t.Errorf("%s.%s has only field-scoped stubs but maps to operation %q; keep it method-level (IsStub is Field-blind)", pair[0], pair[1], op)
+		}
+	}
+}

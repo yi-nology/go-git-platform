@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 
@@ -72,16 +74,19 @@ func Each[T any](ctx context.Context, fetch PageFetch[T], fn func(T) error) erro
 // 分页的原因），截断风险仅出现在"忽略 page 但遵守 limit"的另一种服务器形态，
 // 此时返回首页数据也优于整体报错。
 //
-// 快照语义（issue #143）：上一页取 slices.Clone 快照再比较。旧实现
-// `prev = batch` 存的是切片头别名——fetch 复用同一底层数组（避免每页分配的
-// 常规写法）时，batch 与 prev 永远逐值相同，第 2 页就被判成无进展而静默
-// 收手：列表被截成第 1 页且 err 为 nil，违反"a public walk must not
-// truncate silently"的自身契约。
+// 快照语义（issue #143，v1.4.1 加固）：无进展判定比较的是**页内容的
+// 序列化指纹**（encoding/json），而不是 slices.Clone 后的浅拷贝。浅拷贝
+// 只复制切片头与元素值：fetch 复用 []*T / 含引用字段的 T 并原地改写元素时，
+// prev 与 batch 指向同一批被改写的对象，DeepEqual 永远相等，第 2 页就被判
+// 成无进展而静默收口（列表截断且 err=nil）。JSON 指纹在快照时刻固化值语义，
+// 指针/嵌套缓冲复用不再欺骗判定。T 不可 JSON 序列化时退回旧浅拷贝+DeepEqual
+// 的 best-effort（此类页无法做值快照）。
 func EachBounded[T any](ctx context.Context, fetch PageFetch[T], maxPages int, fn func(T) error) error {
 	if maxPages <= 0 {
 		maxPages = DefaultIterMaxPages
 	}
 	var prev []T
+	var prevFingerprint []byte
 	for page := 1; ; page++ {
 		if page > maxPages {
 			return oekiterrors.Wrap(ErrPageBudgetExceeded, "page budget exhausted", "max_pages", maxPages)
@@ -96,10 +101,16 @@ func EachBounded[T any](ctx context.Context, fetch PageFetch[T], maxPages int, f
 		if len(batch) == 0 {
 			return nil
 		}
-		if page > 1 && reflect.DeepEqual(batch, prev) {
+		fingerprint, fpErr := json.Marshal(batch)
+		if page > 1 && pageUnchanged(batch, prev, fingerprint, prevFingerprint, fpErr) {
 			return nil // 伪翻页：同页重复 = 列表已到尾（见函数文档）
 		}
 		prev = slices.Clone(batch)
+		if fpErr == nil {
+			prevFingerprint = fingerprint
+		} else {
+			prevFingerprint = nil
+		}
 		for _, item := range batch {
 			if err := fn(item); err != nil {
 				if oekiterrors.Is(err, ErrStopIteration) {
@@ -109,6 +120,16 @@ func EachBounded[T any](ctx context.Context, fetch PageFetch[T], maxPages int, f
 			}
 		}
 	}
+}
+
+// pageUnchanged reports whether batch repeats the previous page. The JSON
+// fingerprint captures value semantics at fetch time; when T is not
+// serializable it falls back to the shallow-clone DeepEqual best effort.
+func pageUnchanged[T any](batch, prev []T, fingerprint, prevFingerprint []byte, fingerprintErr error) bool {
+	if fingerprintErr == nil && prevFingerprint != nil {
+		return bytes.Equal(fingerprint, prevFingerprint)
+	}
+	return reflect.DeepEqual(batch, prev)
 }
 
 // Collect walks every page of a paginated list call and returns all items

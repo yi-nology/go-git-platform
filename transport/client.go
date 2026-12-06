@@ -775,6 +775,11 @@ func (rt *clientRoundTripper) RoundTrip(req *http.Request) (*http.Response, erro
 			duration += healAdded
 		}
 	}
+	if err != nil {
+		// Network errors arrive as *url.Error with the raw URL; redact query
+		// credentials before hooks, logs, or the caller ever see the text.
+		err = sanitizeURLError(err)
+	}
 	// req.Context() (not the ctx captured before the request hooks) so
 	// response hooks observe values injected by request hooks via WithContext.
 	rt.client.Hooks().ExecuteResponse(req.Context(), req, resp, duration, err)

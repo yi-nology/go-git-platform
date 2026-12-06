@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"math"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -72,6 +74,10 @@ func NewManager(ttl time.Duration, opts ...ManagerOption) *Manager {
 	for _, opt := range opts {
 		opt(m)
 	}
+	// Bind the cleanup callback once, under construction: StartJanitor must
+	// not write it later (a running loop reads it every tick — a second
+	// StartJanitor would race with that read).
+	m.jan.cleanup = m.Cleanup
 	return m
 }
 
@@ -112,12 +118,22 @@ func (m *Manager) GetByURL(cloneURL, token string) (provider.Provider, error) {
 // cache key is platform + baseURL + hash(token), so the same (platform,
 // baseURL) with a different token gets a distinct entry.
 func (m *Manager) Get(cfg provider.Config) (provider.Provider, error) {
+	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID == "" {
+		// Function values cannot be compared by identity: two closures from
+		// the same literal share a code pointer, so a shared cached provider
+		// could bind the wrong tenant's scope. Construct fresh; set
+		// ETagKeyScopeID to opt into sharing.
+		return provider.NewProvider(cfg)
+	}
 	key := m.buildKey(cfg)
 	return m.cache.getOrBuild(key, func() (provider.Provider, error) { return provider.NewProvider(cfg) })
 }
 
 // Remove removes a cached provider.Provider by config.
 func (m *Manager) Remove(cfg provider.Config) {
+	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID == "" {
+		return // never cached; see Get
+	}
 	m.cache.remove(m.buildKey(cfg))
 }
 
@@ -166,7 +182,8 @@ func (m *Manager) Cleanup() {
 // subsequent StartJanitor with a fresh ctx launches a new goroutine instead
 // of being mistaken for "already running".
 func (m *Manager) StartJanitor(ctx context.Context, interval time.Duration) {
-	m.jan.cleanup = m.Cleanup
+	// cleanup is bound in NewManager: writing it here would race with a
+	// running loop's read on a repeated StartJanitor call.
 	m.jan.start(ctx, interval)
 }
 
@@ -207,11 +224,16 @@ func (m *Manager) buildKey(cfg provider.Config) string {
 	if fp := retryConfigFingerprint(cfg.RetryConfig); fp != "" {
 		key += ":" + fp
 	}
+	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID != "" {
+		// Function identity is not comparable; the caller-supplied stable ID
+		// is the only correct sharing dimension (Get refuses to cache a
+		// scoped config without one).
+		key += ":etagscope=" + cfg.ETagKeyScopeID
+	}
 	for _, part := range []string{
 		identityPart(cfg.TokenSource, m.hasher),
 		identityPart(cfg.Hooks, m.hasher),
 		identityPart(cfg.Logger, m.hasher),
-		identityPart(cfg.ETagKeyScope, m.hasher),
 	} {
 		if part != "" {
 			key += ":" + part
@@ -230,7 +252,59 @@ func retryConfigFingerprint(cfg *provider.RetryConfig) string {
 	return fmt.Sprintf("retry=%d:%d:%d:%v", cfg.MaxRetries, cfg.BaseDelay, cfg.MaxDelay, cfg.RetryOn)
 }
 
-// identityPart keys a pointer-semantic config field by identity. Hasher is
+// canonicalValue renders a comparable value into a stable, Stringer-free
+// form for cache keying. fmt.Sprint would dispatch through String()/Format():
+// a secret-wrapping source with a redacting Stringer would hash every
+// credential to the same digest, letting two configs share one provider
+// (issue #66 class). Reflect reads avoid user-defined methods entirely; the
+// plaintext only exists transiently and goes straight into the hasher.
+func canonicalValue(rv reflect.Value) string {
+	var b strings.Builder
+	writeCanonicalValue(&b, rv)
+	return b.String()
+}
+
+func writeCanonicalValue(b *strings.Builder, rv reflect.Value) {
+	switch rv.Kind() {
+	case reflect.Bool:
+		fmt.Fprintf(b, "b:%t;", rv.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		fmt.Fprintf(b, "i:%d;", rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		fmt.Fprintf(b, "u:%d;", rv.Uint())
+	case reflect.Float32, reflect.Float64:
+		fmt.Fprintf(b, "f:%x;", math.Float64bits(rv.Float()))
+	case reflect.Complex64, reflect.Complex128:
+		fmt.Fprintf(b, "c:%v;", rv.Complex())
+	case reflect.String:
+		fmt.Fprintf(b, "s:%q;", rv.String())
+	case reflect.Chan, reflect.Pointer, reflect.UnsafePointer:
+		fmt.Fprintf(b, "p:%x;", rv.Pointer())
+	case reflect.Interface:
+		if rv.IsNil() {
+			b.WriteString("nil;")
+			return
+		}
+		writeCanonicalValue(b, rv.Elem())
+	case reflect.Array:
+		fmt.Fprintf(b, "a%d:[", rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			writeCanonicalValue(b, rv.Index(i))
+		}
+		b.WriteString("];")
+	case reflect.Struct:
+		fmt.Fprintf(b, "st:%s{", rv.Type().String())
+		for i := 0; i < rv.NumField(); i++ {
+			fmt.Fprintf(b, "%s=", rv.Type().Field(i).Name)
+			writeCanonicalValue(b, rv.Field(i))
+		}
+		b.WriteString("};")
+	default:
+		// Comparable kinds are exhaustive above.
+		fmt.Fprintf(b, "?%s;", rv.Kind())
+	}
+}
+
 // the same one the token goes through, so a comparable value source (e.g.
 // StaticTokenSource, whose content embeds the credential) never lands in the
 // key as plaintext.
@@ -248,7 +322,7 @@ func identityPart(v any, hasher func(string) string) string {
 		if rv.Comparable() {
 			// 值语义且可比较(StaticTokenSource 形态):等值共享缓存,
 			// 摘要走 token 同款 hasher,凭据不落键明文。
-			return fmt.Sprintf("%T#%s", v, hasher(fmt.Sprint(v)))
+			return fmt.Sprintf("%T#%s", v, hasher(canonicalValue(rv)))
 		}
 		// 不可比较的值形态无法判等 ⇒ 每个值发独立键(方向安全:
 		// 宁可不命中,不可错命中)。

@@ -291,3 +291,51 @@ func TestTTLCache_PurgeDuringFlightDoesNotResurrect(t *testing.T) {
 		t.Errorf("cache must stay empty after purge-during-flight, got %d entries", n)
 	}
 }
+
+// TestTTLCache_RemoveDuringInflightWaitRebuilds pins the generation guard on
+// the waiter path (issue #135 window): a lookup that joined a flight before
+// Remove/Purge must not consume the invalidated generation's result. The
+// waiter retries and rebuilds; the in-flight winner still receives its own
+// (pre-Remove) construction, matching the documented in-flight semantics.
+func TestTTLCache_RemoveDuringInflightWaitRebuilds(t *testing.T) {
+	c := newTTLCache[string](time.Minute, 0)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var builds atomic.Int64
+	//nolint:unparam // error 位恒 nil 是本用例的事实（回源成功路径）
+	build := func() (string, error) {
+		if builds.Add(1) == 1 {
+			close(started)
+			<-release
+			return "old", nil
+		}
+		return "new", nil
+	}
+
+	winnerDone := make(chan string, 1)
+	go func() {
+		v, _ := c.getOrBuild("k", build)
+		winnerDone <- v
+	}()
+	<-started
+
+	waiterDone := make(chan string, 1)
+	go func() {
+		v, _ := c.getOrBuild("k", build)
+		waiterDone <- v
+	}()
+	// Let the waiter join the in-flight flight before invalidating it.
+	time.Sleep(20 * time.Millisecond)
+	c.remove("k")
+	close(release)
+
+	if got := <-winnerDone; got != "old" {
+		t.Fatalf("in-flight winner = %q, want old (construction is not discarded)", got)
+	}
+	if got := <-waiterDone; got != "new" {
+		t.Fatalf("waiter = %q, want new (must not consume the invalidated generation)", got)
+	}
+	if got := builds.Load(); got != 2 {
+		t.Fatalf("builds = %d, want 2", got)
+	}
+}

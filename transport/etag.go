@@ -243,13 +243,32 @@ func (c *ETagCache) etagKey(req *http.Request) string {
 // exists for it. It must run after authentication (Authorization is part
 // of the cache key) and is a no-op when req already carries
 // If-None-Match. Safe on a nil cache.
+//
+// The injected validator is recorded in the request context: the receive
+// path may only replay a cached body for a 304 it caused. A caller-supplied
+// If-None-Match is the caller's own conditional request — its 304 is
+// returned untouched.
 func (c *ETagCache) applyConditional(req *http.Request) {
 	if c == nil || req.Method != http.MethodGet || req.Header.Get("If-None-Match") != "" {
 		return
 	}
 	if e, err := c.entries.Get(context.Background(), c.etagKey(req)); err == nil && e != nil && e.varyMatches(req) {
 		req.Header.Set("If-None-Match", e.etag)
+		markETagInjected(req, e.etag)
 	}
+}
+
+// etagInjectedKey carries the validator applyConditional injected into the
+// request context. Context values never reach the wire.
+type etagInjectedKey struct{}
+
+func markETagInjected(req *http.Request, validator string) {
+	*req = *req.WithContext(context.WithValue(req.Context(), etagInjectedKey{}, validator))
+}
+
+func injectedValidator(req *http.Request) (string, bool) {
+	v, ok := req.Context().Value(etagInjectedKey{}).(string)
+	return v, ok
 }
 
 // cacheable reports whether resp may be stored for this req. Requests that
@@ -269,6 +288,9 @@ func (c *ETagCache) cacheable(req *http.Request, resp *http.Response) bool {
 		req.Header.Get("Accept-Encoding") == "" &&
 		resp.Header.Get("Content-Encoding") == "" &&
 		!hasWildcardVary(resp.Header) &&
+		// RFC 9111 §5.2.1.5: a request carrying no-store forbids storing
+		// the response as well (checked on BOTH sides).
+		!hasNoStoreDirective(req.Header) &&
 		!hasNoStoreDirective(resp.Header)
 }
 
@@ -349,8 +371,20 @@ func (c *ETagCache) processRT(req *http.Request, resp *http.Response) (*http.Res
 		return resp, nil
 	}
 	if resp.StatusCode == http.StatusNotModified {
+		injected, ours := injectedValidator(req)
+		if !ours {
+			// The caller brought its own validator: the 304 is the answer,
+			// not a cache miss. Replaying a stored body here would ignore
+			// the caller's variant/validator entirely.
+			return resp, nil
+		}
 		e, err := c.entries.Get(context.Background(), c.etagKey(req))
-		if err != nil || e == nil {
+		if err != nil || e == nil || req.Method != http.MethodGet ||
+			e.etag != injected || !e.varyMatches(req) {
+			// The entry was evicted, overwritten by another variant, or the
+			// 304 confirms a validator this entry no longer holds. Replaying
+			// would cross variants/validators; surface the miss so the
+			// round-tripper can re-send unconditionally.
 			_ = resp.Body.Close()
 			return nil, fmt.Errorf("transport: conditional request for %s: %w", redactURL(*req.URL), ErrETagEntryGone)
 		}

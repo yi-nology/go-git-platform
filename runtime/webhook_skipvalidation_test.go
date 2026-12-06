@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"testing"
@@ -67,5 +70,35 @@ func TestValidateWebhookWithRegistry_SentinelDoesNotBypass(t *testing.T) {
 
 	if err := ValidateWebhookWithRegistry(model.PlatformGitLab, req, SkipValidationSecret); err == nil {
 		t.Fatal("sentinel must not bypass ValidateWebhookWithRegistry")
+	}
+}
+
+// TestValidateWebhookWithRegistry_SentinelIsNotAnHMACKey pins the HMAC
+// variant of the bypass: the sentinel is public, so keying the validator with
+// it would accept any payload an attacker signed with that known value. The
+// real-secret validator entry point must reject the sentinel outright.
+func TestValidateWebhookWithRegistry_SentinelIsNotAnHMACKey(t *testing.T) {
+	body := `{"zen":"attacker-controlled"}`
+	mac := hmac.New(sha256.New, []byte(SkipValidationSecret))
+	mac.Write([]byte(body))
+	req := newWebhookReq(body, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + hex.EncodeToString(mac.Sum(nil)),
+	})
+	if err := ValidateWebhookWithRegistry(model.PlatformGitHub, req, SkipValidationSecret); err == nil {
+		t.Fatal("payload signed with the public sentinel as HMAC key must be rejected")
+	}
+}
+
+// TestReadAndRestoreBody_CapsBodySize pins the OOM guard: signature
+// validation must never buffer an unbounded body. At-limit bodies still pass;
+// one byte over is rejected.
+func TestReadAndRestoreBody_CapsBodySize(t *testing.T) {
+	req := newWebhookReq(strings.Repeat("x", MaxWebhookBodySize), nil)
+	if _, err := ReadAndRestoreBody(req); err != nil {
+		t.Fatalf("at-limit body rejected: %v", err)
+	}
+	req = newWebhookReq(strings.Repeat("x", MaxWebhookBodySize+1), nil)
+	if _, err := ReadAndRestoreBody(req); err == nil {
+		t.Fatal("body over MaxWebhookBodySize must be rejected")
 	}
 }

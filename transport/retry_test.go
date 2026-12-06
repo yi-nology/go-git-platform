@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -759,5 +760,95 @@ func TestRetryLoop_NilLoggerNoPanic(t *testing.T) {
 	}
 	if attempts != 2 {
 		t.Fatalf("expected MaxAttempts attempts, got %d", attempts)
+	}
+}
+
+// TestRetryDo_DisabledPathReattachesBody pins the documented contract on the
+// no-retry fast path: the returned resp.Body must be readable (readAndClose
+// closes the upstream body, so it has to be re-attached from the buffer).
+func TestRetryDo_DisabledPathReattachesBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "hello-body")
+	}))
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rc *RetryConfig // nil config = retries disabled
+	resp, body, err := rc.Do(context.Background(), srv.Client(), req, nil, 1<<20)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if string(body) != "hello-body" {
+		t.Fatalf("body = %q", body)
+	}
+	got, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		t.Fatalf("documented fresh body is not readable: %v", readErr)
+	}
+	if string(got) != "hello-body" {
+		t.Fatalf("resp.Body = %q", got)
+	}
+}
+
+// TestRetryDo_ContextBoundsExchange pins that the ctx argument bounds the
+// HTTP exchange itself, not just backoff sleeps: an already-cancelled ctx
+// must not send a request.
+func TestRetryDo_ContextBoundsExchange(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rc := DefaultRetryConfig()
+	if _, _, err := rc.Do(ctx, srv.Client(), req, nil, 1<<20); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("cancelled ctx still sent %d request(s)", got)
+	}
+}
+
+// TestRetryDo_RedactsQueryCredentials pins that a network error's *url.Error
+// never carries query credentials into logs or the returned error string.
+func TestRetryDo_RedactsQueryCredentials(t *testing.T) {
+	const rawURL = "https://example.invalid/x?access_token=SECRET&page=2"
+	fake := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Get", URL: rawURL, Err: errors.New("boom")}
+	})
+	hc := &http.Client{Transport: fake}
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := &captureLogger{}
+	rc := &RetryConfig{MaxAttempts: 1}
+	_, _, err = rc.Do(context.Background(), hc, req, logger, 1<<20)
+	if err == nil {
+		t.Fatal("expected a network error")
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("returned error leaks query credential: %v", err)
+	}
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		t.Fatalf("error type changed, want *url.Error: %T", err)
+	}
+	events := logger.byLevel("WARN", "transport retry: network error")
+	if len(events) != 1 {
+		t.Fatalf("warn events = %d, want 1", len(events))
+	}
+	for i := 0; i+1 < len(events[0].kv); i += 2 {
+		if got := fmt.Sprint(events[0].kv[i+1]); strings.Contains(got, "SECRET") {
+			t.Fatalf("log kv %q leaks query credential: %s", events[0].kv[i], got)
+		}
 	}
 }
