@@ -359,7 +359,7 @@ action, hook, err := runtime.EnsureWebhook(ctx, p, provider.CreateWebhookOptions
 })
 ```
 
-`mcp/` 子模块(独立 go module)提供开箱即用的 MCP server: 七平台一套工具面, 八个 toolset(core/crs/issues/status/search/releases/protection/collaborators)按能力接口断言门控、`--read-only` 注册期丢弃写工具、列表工具支持 `fields` 投影与 `per_page` 分页参数、`--http` 可切换 streamable HTTP 远程部署(`/mcp` 端点 + `--http-token`/`--http-token-env` Bearer 门禁,非 loopback 监听默认只读)。详见 [mcp/README.md](mcp/README.md)。
+`mcp/` 子模块(独立 go module)提供开箱即用的 MCP server: 七平台一套工具面, 八个 toolset(core/crs/issues/status/search/releases/protection/collaborators)按能力接口断言门控、`--read-only` 注册期丢弃写工具、列表工具支持 `fields` 投影与 `per_page` 分页参数、`--http` 可切换 streamable HTTP 远程部署(`/mcp` 端点 + `--http-token`/`--http-token-env` Bearer 门禁,非 loopback 监听默认只读)。MCP 走独立版本线(`mcp/vX.Y.Z` 标签 + 独立 Release,`go install .../mcp/cmd/go-git-platform-mcp@vX.Y.Z`)。详见 [mcp/README.md](mcp/README.md)。
 
 ### 仓库元数据与部分克隆
 

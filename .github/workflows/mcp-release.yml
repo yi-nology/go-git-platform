@@ -1,0 +1,144 @@
+# MCP 独立模块发布（评审 2026-12-06 P2）。
+#
+# 嵌套模块 github.com/yi-nology/go-git-platform/mcp 走自己的版本线
+# （mcp/vX.Y.Z 标签），外部消费方可以确定性安装/回滚，不必依赖父仓
+# 伪版本。发布编排（AGENTS.md 规则三）：
+#
+#   1. 父仓 vX.Y.Z 先由 Release workflow 发布；
+#   2. 后续提交把 mcp/go.mod 的 SDK require 抬到 vX.Y.Z 并入库；
+#   3. 给该提交打 mcp/vX.Y.Z 标签并 push —— 本 workflow 构建/发布 MCP
+#      资产（6 二进制 + SBOM + checksums + provenance）。
+#
+# 第 2 步若跳过，下面的 require 校验会直接失败：mcp 版本必须针对同号 SDK
+# 发布物构建，而不是悄悄回落到旧版本。
+name: MCP Release
+
+on:
+  push:
+    tags:
+      - 'mcp/v*'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Ship-time dependency graph = the released SDK pinned in mcp/go.mod,
+      # not the workspace-local tree.
+      GOWORK: 'off'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: mcp/go.sum
+
+      - name: Resolve version
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"          # mcp/v1.4.0
+          ver="${tag#mcp/}"                 # v1.4.0
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      # An mcp release must build against its matching SDK release. A
+      # mismatch is a process slip (step 2 skipped), not a warning.
+      - name: Verify mcp require matches the release
+        run: |
+          want="${{ steps.version.outputs.version }}"
+          got="$(awk '$1=="github.com/yi-nology/go-git-platform"{print $2; exit}' mcp/go.mod)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::mcp/go.mod requires the SDK at ${got:-<none>}, want ${want} — bump the require and commit before tagging"
+            exit 1
+          fi
+
+      - name: Tidy check
+        working-directory: mcp
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Vet
+        working-directory: mcp
+        run: go vet ./...
+
+      - name: Test
+        working-directory: mcp
+        run: go test -race -count=1 ./...
+
+      - name: Build 6 targets
+        run: |
+          mkdir -p dist
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${t%%/*}"; arch="${t##*/}"
+            out="dist/go-git-platform-mcp_${os}_${arch}"
+            [ "$os" = "windows" ] && out="${out}.exe"
+            (cd mcp && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "../$out" ./cmd/go-git-platform-mcp)
+          done
+
+      - name: SBOM (CycloneDX over built binaries)
+        uses: anchore/sbom-action@v0
+        with:
+          path: dist
+          format: cyclonedx-json
+          output-file: dist/go-git-platform-mcp-sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Checksums
+        run: cd dist && sha256sum -- * > ../checksums.txt && mv ../checksums.txt .
+
+      # The module tag must be resolvable through the proxy before the
+      # release is published; propagation can lag seconds after the tag
+      # push, so retry like the root mcp-install CI job.
+      - name: Verify go install @version
+        run: |
+          ver="${{ steps.version.outputs.version }}"
+          for i in 1 2 3 4 5; do
+            if go install "github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@${ver}"; then
+              "$(go env GOPATH)/bin/go-git-platform-mcp" --help >/dev/null && exit 0
+            fi
+            echo "::warning::mcp@${ver} proxy propagation race (attempt $i/5), retrying in 20s"
+            sleep 20
+          done
+          echo "::error::go install @${ver} failed after 5 attempts (proxy propagation window exceeded)"
+          exit 1
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*
+
+      # --latest=false: the repository's "Latest" release stays the SDK
+      # line (vX.Y.Z); the MCP module has its own version axis.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          ver="${{ steps.version.outputs.version }}"
+          cat > release-notes.md <<EOF
+          MCP 独立模块发布 ${tag}。
+
+          模块路径：\`github.com/yi-nology/go-git-platform/mcp\`
+          SDK 依赖：\`github.com/yi-nology/go-git-platform ${ver}\`
+
+          安装：\`go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@${ver}\`
+
+          资产：6 平台二进制（linux/darwin/windows × amd64/arm64）、CycloneDX SBOM、checksums；构建 provenance 已附着。
+          EOF
+          gh release create "$tag" dist/* \
+            --title "MCP ${ver}" \
+            --latest=false \
+            --notes-file release-notes.md

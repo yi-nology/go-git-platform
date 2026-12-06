@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`mcp/` 独立版本线（评审 2026-12-06 P2）**——嵌套模块
+  `github.com/yi-nology/go-git-platform/mcp` 现在拥有独立标签
+  `mcp/vX.Y.Z` 与专用 Release 流水线（6 平台二进制 + CycloneDX SBOM +
+  checksums + build provenance，`--latest=false` 不抢 SDK 主线的 Latest
+  徽标）。外部消费方可用
+  `go install .../mcp/cmd/go-git-platform-mcp@vX.Y.Z` 确定性安装/回滚，
+  不再依赖父仓伪版本。发布编排：父仓 `vX.Y.Z` 先发布 → 提交抬
+  `mcp/go.mod` 的 SDK require → 打 `mcp/vX.Y.Z` 标签；workflow 校验
+  require 与标签版本一致，未对齐直接失败。本次 `mcp/go.mod` 已抬到
+  `v1.4.0`（首个独立版本 `mcp/v1.4.0` 随本提交打标）。
+
 ## [v1.4.0] - 2026-12-06
 
 ### Added
