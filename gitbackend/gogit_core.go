@@ -117,7 +117,14 @@ func collectFetchRefs(repo *git.Repository, remote string, target map[string]plu
 	})
 }
 
+// SupportsAtomicPush gogit 无跨 ref 事务,不支持 --atomic。
+func (b *GoGitBackend) SupportsAtomicPush() bool { return false }
+
 func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
+	if opts.Atomic {
+		// go-git 没有跨 ref 事务:fail-closed,不静默退化成部分成功。
+		return nil, ErrAtomicPushUnsupported
+	}
 	repo, err := openRepo("Push", opts.RepoPath)
 	if err != nil {
 		return nil, err

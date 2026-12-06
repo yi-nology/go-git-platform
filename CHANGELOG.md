@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.6.0] - 2026-12-06
+
+### Added
+
+- **原子推送（`PushOptions.Atomic`）**：native 后端映射 `git push --atomic`，
+  一次请求里的多个 ref 全成功或全失败，避免「A 分支已更新、B 分支被拒」的
+  部分成功；gogit 后端无跨 ref 事务，请求 `Atomic` 时 fail-fast 返回
+  `ErrAtomicPushUnsupported`（不静默降级为逐条更新）。
+- **能力探测**：`NativeGitBackend.SupportsAtomicPush()` /
+  `GoGitBackend.SupportsAtomicPush()`（可选接口，不扩 `GitBackend` 契约），
+  调用方据此决定是否请求原子推送。
+
+### Tests
+
+- 实测三态：非原子推送部分成功（可快进 ref 落地、非快进被拒）/ 原子推送
+  全拒绝（远端无任何 ref 变化）/ 原子 + force 全成功。
+
 ## [Unreleased]
 
 ### Changed

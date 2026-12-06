@@ -123,6 +123,9 @@ func (b *NativeGitBackend) snapshotFetchRefs(ctx context.Context, repoPath, remo
 	return refs, nil
 }
 
+// SupportsAtomicPush native 后端支持 git push --atomic。
+func (b *NativeGitBackend) SupportsAtomicPush() bool { return true }
+
 func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
 	if err := checkNameArg("Push", opts.Remote); err != nil {
 		return nil, err
@@ -130,13 +133,17 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	if err := checkNameArgs("Push", opts.RefSpecs...); err != nil {
 		return nil, err
 	}
-	args := []string{"push", opts.Remote}
+	args := []string{"push"}
 	if opts.Force {
 		args = append(args, "--force")
 	}
+	if opts.Atomic {
+		args = append(args, "--atomic")
+	}
 	if opts.Mirror {
-		args = []string{"push", "--mirror", opts.Remote}
+		args = append(args, "--mirror", opts.Remote)
 	} else {
+		args = append(args, opts.Remote)
 		args = append(args, opts.RefSpecs...)
 	}
 
