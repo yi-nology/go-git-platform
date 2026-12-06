@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.5.1] - 2026-12-06
+
+### Fixed
+
+- **`v1.5.0` 发布物缺 `v1.4.1` 深挖修复（发布补全）**——`v1.5.0` 标签打在
+  分支保护特性分支（`ddf1d18`，基于 `c439a60`）上，未包含 `v1.4.1` 的
+  21 处修复。本版本把 `v1.5.0` 的分支保护契约补齐与 `v1.4.1` 合流
+  （`fd43e36`）后重发：API/行为与 `v1.5.0` 一致，另含 `v1.4.1` 全部
+  transport/provider/runtime/auth/mcp 修复。`docs/api-surface-v1.txt` 与
+  `docs/divergence-ledger.md` 按合流后的源码重新生成。消费方应使用
+  `v1.5.1` 及以后。
+
 ## [v1.5.0] - 2026-12-06
 
 ### Added
