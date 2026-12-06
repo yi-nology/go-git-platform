@@ -4294,6 +4294,7 @@ func (b *GoGitBackend) StashDrop(ctx context.Context, repoPath string, stashIdx 
 func (b *GoGitBackend) StashList(ctx context.Context, repoPath string) ([]StashEntry, error)
 func (b *GoGitBackend) StashPop(ctx context.Context, repoPath string, stashIdx int) error
 func (b *GoGitBackend) StashSave(ctx context.Context, repoPath, message string) error
+func (b *GoGitBackend) SupportsAtomicPush() bool
 func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth AuthConfig) error
 func (b *NativeGitBackend) Add(ctx context.Context, repoPath string, files []string) error
 func (b *NativeGitBackend) AddRemote(ctx context.Context, repoPath, name, url string) error
@@ -4350,6 +4351,7 @@ func (b *NativeGitBackend) StashDrop(ctx context.Context, repoPath string, index
 func (b *NativeGitBackend) StashList(ctx context.Context, repoPath string) ([]StashEntry, error)
 func (b *NativeGitBackend) StashPop(ctx context.Context, repoPath string, index int) error
 func (b *NativeGitBackend) StashSave(ctx context.Context, repoPath, message string) error
+func (b *NativeGitBackend) SupportsAtomicPush() bool
 func (b *NativeGitBackend) TestConnection(ctx context.Context, url string, auth AuthConfig) error
 func (e *GitError) Error() string
 func (e *GitError) Is(target error) bool
@@ -4641,6 +4643,8 @@ type PushOptions struct {
 
 	Force	bool
 
+	Atomic	bool
+
 	Mirror		bool
 	InsecureSkipTLS	bool
 	Auth		AuthConfig
@@ -4735,6 +4739,7 @@ type TreeEntry struct {
 }
 type TreeEntryType string
 var ErrAlreadyUpToDate = ...
+var ErrAtomicPushUnsupported = ...
 var ErrAuthFailed = ...
 var ErrBranchExists = ...
 var ErrBranchInUse = ...
