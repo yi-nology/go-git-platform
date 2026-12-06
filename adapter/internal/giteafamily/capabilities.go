@@ -278,6 +278,8 @@ func Divergences(displayName string) []provider.Divergence {
 			Reason: fmt.Sprintf("%s's issue-list endpoint takes no sort/direction; the filters are accepted but ignored (incremental backups must fall back themselves).", displayName)},
 		{Capability: "CommitManager", Method: "ListCommits", Field: "opts.Since, opts.Until (valid values)", Kind: provider.DivergenceIgnore,
 			Reason: "The family SDK's commit-list options carry no time filters (the platform wire has none either); values are validated against RFC3339 (issue #52 — unparsable input fails the call with ErrInvalidInput) but valid filters cannot be applied — incremental syncs must filter client-side."},
+		{Capability: "DiffManager", Method: "CreateDiscussion", Field: "opts.FilePath, opts.NewLine, opts.OldLine, opts.StartNewLine, opts.HeadSHA, opts.BaseSHA, opts.StartSHA", Kind: provider.DivergenceMapping,
+			Reason: fmt.Sprintf("%s has no structured line-comment surface through this port: FilePath/NewLine/OldLine/StartNewLine collapse into a `path:line` (or `path:start-end`) prefix on the comment body; the three commit-anchor SHAs are dropped because a top-level comment has no position to attach them to.", displayName)},
 		{Capability: "RepoStatsManager", Method: "ListContributors", Kind: provider.DivergenceStub,
 			Reason: "The family SDK exposes no contributors list endpoint; the stub carries ErrNotImplemented (issue #56)."},
 		{Capability: "RepoManager", Method: "ListRepos", Field: "opts.Owner", Kind: provider.DivergenceMapping,

@@ -139,6 +139,9 @@ func convertHook(h *gitlab.ProjectHook) *model.PlatformWebhook {
 	if h.PushEvents {
 		events = append(events, "push")
 	}
+	if h.IssuesEvents {
+		events = append(events, "issues")
+	}
 	if h.MergeRequestsEvents {
 		events = append(events, "merge_request")
 	}

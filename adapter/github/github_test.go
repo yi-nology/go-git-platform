@@ -296,6 +296,9 @@ func TestParseWebhookEvent_PullRequest(t *testing.T) {
 	if ne.Type != "cr.opened" {
 		t.Errorf("expected cr.opened, got %s", ne.Type)
 	}
+	if ne.Action != "opened" {
+		t.Errorf("expected action opened on the normalized event, got %q", ne.Action)
+	}
 	if ne.CR == nil || ne.CR.Number != "1" {
 		t.Errorf("expected PR with number 1, got %+v", ne.CR)
 	}

@@ -52,6 +52,14 @@ var forgejoDivergences = append(giteafamily.Divergences("Forgejo"),
 		Capability: "ChangeRequestManager", Method: "CreateCR", Field: "opts.Draft", Kind: provider.DivergenceMapping,
 		Reason: "forgejo-sdk v3 CreatePullRequestOption 无 draft 参数——Draft=true 返回 provider.ErrDraftNotSupported（绝不静默产出非 draft PR）；Draft=false 现行为不变（issue #160，行为钉在 contracttest Create_DraftWire）。",
 	},
+	provider.Divergence{
+		Capability: "ChangeRequestManager", Method: "GetCR", Field: "Draft", Kind: provider.DivergenceIgnore,
+		Reason: "The forgejo SDK's PullRequest model (and the platform wire it models) has no draft flag, so reads always report false; the gitea sibling maps the field.",
+	},
+	provider.Divergence{
+		Capability: "ChangeRequestManager", Method: "ListCRs", Field: "Draft", Kind: provider.DivergenceIgnore,
+		Reason: "See GetCR (draft is not on the forgejo wire model).",
+	},
 )
 
 // sdkPorts adapts the forgejo SDK to the family engine's ports. The Forgejo
@@ -792,7 +800,7 @@ func (s sdkPorts) GetFile(ctx context.Context, owner, repo, ref, path string) ([
 func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
 	_ = ctx
 	resp, _, err := s.c.CreateFile(owner, repo, path, forgejo.CreateFileOptions{
-		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: forgejo.Identity{Name: opt.Author, Email: opt.Email}},
 		Content:     opt.Content,
 	})
 	return familyFileResult(resp, err)
@@ -801,7 +809,7 @@ func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt 
 func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
 	_ = ctx
 	resp, _, err := s.c.UpdateFile(owner, repo, path, forgejo.UpdateFileOptions{
-		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: forgejo.Identity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 		Content:     opt.Content,
 	})
@@ -811,7 +819,7 @@ func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt 
 func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
 	_ = ctx
 	resp, err := s.c.DeleteFile(owner, repo, path, forgejo.DeleteFileOptions{
-		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: forgejo.Identity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 	})
 	status := 0

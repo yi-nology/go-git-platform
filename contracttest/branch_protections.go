@@ -114,32 +114,11 @@ func RunBranchProtectionsSuite(t *testing.T, h BranchProtectionsHarness) {
 	}
 
 	t.Run("ListBranchProtections", func(t *testing.T) {
-		if h.ListUnsupported {
-			t.Skipf("%s has no list endpoint (DivergenceStub)", h.Name)
-		}
-		bpm := newBPM(t)
-		protections, err := bpm.ListBranchProtections(context.Background(), "owner", "repo")
-		if err != nil {
-			t.Skipf("ListBranchProtections not supported: %v", err)
-		}
-		if len(protections) == 0 {
-			t.Skip("no branch protections returned (platform may not support listing)")
-		}
+		assertBPList(t, h, newBPM(t))
 	})
 
 	t.Run("CreateBranchProtection", func(t *testing.T) {
-		bpm := newBPM(t)
-		bp, err := bpm.CreateBranchProtection(context.Background(), "owner", "repo", provider.CreateBranchProtectionOptions{
-			BranchName: "main",
-		})
-		if err != nil {
-			// Some backends' create needs a more complex mock (e.g. GitHub
-			// reads current state before updating). Skip on error.
-			t.Skipf("CreateBranchProtection: %v", err)
-		}
-		if bp == nil {
-			t.Fatal("expected a branch protection, got nil")
-		}
+		assertBPCreate(t, newBPM(t))
 	})
 
 	t.Run("DeleteBranchProtection", func(t *testing.T) {
@@ -260,9 +239,48 @@ func assertBPGetExtendedFields(t *testing.T, h BranchProtectionsHarness) {
 	}
 }
 
-// mutation and returns a protection (platform-limitation errors skip).
+// assertBPList pins the list contract: only a documented DivergenceStub may
+// skip. A wired fixture must yield at least one row — the old
+// error-then-skip path was green while asserting nothing.
+func assertBPList(t *testing.T, h BranchProtectionsHarness, bpm provider.BranchProtectionManager) {
+	t.Helper()
+	if h.ListUnsupported {
+		t.Skipf("%s has no list endpoint (DivergenceStub)", h.Name)
+	}
+	protections, err := bpm.ListBranchProtections(context.Background(), "owner", "repo")
+	if err != nil {
+		if errors.Is(err, provider.ErrNotImplemented) {
+			t.Skipf("%s has no list endpoint (DivergenceStub)", h.Name)
+		}
+		t.Fatalf("ListBranchProtections: %v (a declared capability must not fail with a transport/fixture error)", err)
+	}
+	if len(protections) == 0 {
+		t.Fatal("ListBranchProtections returned zero rows from a wired fixture — the suite would assert nothing")
+	}
+}
+
+// assertBPCreate pins the create contract: only a documented DivergenceStub
+// may skip; any other error is a failure.
+func assertBPCreate(t *testing.T, bpm provider.BranchProtectionManager) {
+	t.Helper()
+	bp, err := bpm.CreateBranchProtection(context.Background(), "owner", "repo", provider.CreateBranchProtectionOptions{
+		BranchName: "main",
+	})
+	if err != nil {
+		if errors.Is(err, provider.ErrNotImplemented) {
+			t.Skipf("CreateBranchProtection: %v (DivergenceStub)", err)
+		}
+		t.Fatalf("CreateBranchProtection: %v", err)
+	}
+	if bp == nil {
+		t.Fatal("expected a branch protection, got nil")
+	}
+}
+
 // assertBPUpdateAcceptsMutation asserts UpdateBranchProtection accepts a
-// mutation and returns a protection (platform-limitation errors skip).
+// mutation and returns a protection. Only a documented DivergenceStub
+// (ErrNotImplemented) may skip; any other error fails the suite instead of
+// passing it silently.
 func assertBPUpdateAcceptsMutation(t *testing.T, bpm provider.BranchProtectionManager) {
 	t.Helper()
 	two := 2
@@ -270,7 +288,10 @@ func assertBPUpdateAcceptsMutation(t *testing.T, bpm provider.BranchProtectionMa
 		RequiredApprovingReviews: &two,
 	})
 	if err != nil {
-		t.Skipf("UpdateBranchProtection: %v", err)
+		if errors.Is(err, provider.ErrNotImplemented) {
+			t.Skipf("UpdateBranchProtection: %v (DivergenceStub)", err)
+		}
+		t.Fatalf("UpdateBranchProtection: %v", err)
 	}
 	if bp == nil {
 		t.Fatal("expected a branch protection, got nil")

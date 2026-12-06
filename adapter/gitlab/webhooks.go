@@ -31,7 +31,13 @@ func (p *Provider) CreateWebhook(ctx context.Context, opts provider.CreateWebhoo
 		}
 		if v, ok := em["push"]; ok {
 			hookOpts.PushEvents = new(v)
+		} else {
+			// Events 列表是全集替换语义：未列出的家族必须显式关闭，否则
+			// AddProjectHook 的服务端缺省（push 默认开）会让「只订阅 note」
+			// 的调用方静默收到 push 事件。
+			hookOpts.PushEvents = new(false)
 		}
+		hookOpts.IssuesEvents = new(em["issues"] || em["issue"])
 		hookOpts.MergeRequestsEvents = new(em["merge_request"] || em["merge_requests"] || em["pull_request"] || em["cr"])
 		hookOpts.TagPushEvents = new(em["tag_push"] || em["tag"])
 		hookOpts.NoteEvents = new(em["note"] || em["comment"] || em["issue_comment"])
@@ -71,6 +77,7 @@ func (p *Provider) UpdateWebhook(ctx context.Context, owner, repo string, webhoo
 			em[e] = true
 		}
 		hookOpts.PushEvents = new(em["push"])
+		hookOpts.IssuesEvents = new(em["issues"] || em["issue"])
 		hookOpts.MergeRequestsEvents = new(em["merge_request"] || em["merge_requests"] || em["pull_request"] || em["cr"])
 		hookOpts.TagPushEvents = new(em["tag_push"] || em["tag"])
 		// The note family joins the explicit-replacement set: a non-nil
@@ -173,6 +180,7 @@ func (p *Provider) ParseWebhookEvent(r *http.Request, secret string) (*model.Nor
 			SHA       string    `json:"sha"`
 			Status    string    `json:"status"`
 			// Note hook: object_attributes is the note itself.
+			ID           int64  `json:"id"`
 			Note         string `json:"note"`
 			NoteableType string `json:"noteable_type"` //nolint:misspell // 平台 webhook 原始字段名
 		} `json:"object_attributes"`
@@ -290,14 +298,23 @@ func (p *Provider) ParseWebhookEvent(r *http.Request, secret string) (*model.Nor
 	case "note":
 		// Note hook: object_attributes is the note; the referenced target
 		// rides along as a top-level issue or merge_request object. The
-		// canonical type is comment.created regardless of the target —
-		// consumers branch on which of CR/Issue is populated.
-		event.Type = runtime.EventTypeComment + runtime.CommentActionCreated
-		event.Action = runtime.CommentActionCreated
-		// GitLab note hooks carry no comment timestamps; leave them zero
-		// rather than fabricating the parse time.
+		// canonical type is comment.<created|edited> — consumers branch on
+		// which of CR/Issue is populated. GitLab note hooks carry
+		// object_attributes.action ("create"/"update") and the note's own
+		// id/created_at/updated_at; an absent action is a create (older
+		// GitLab versions omit it).
+		action := runtime.CommentActionCreated
+		if strings.EqualFold(pl.ObjectAttributes.Action, "update") {
+			action = runtime.CommentActionEdited
+		}
+		event.Type = runtime.EventTypeComment + action
+		event.Action = action
 		event.Comment = &model.IssueComment{
-			Body: pl.ObjectAttributes.Note, Author: actor,
+			ID:        pl.ObjectAttributes.ID,
+			Body:      pl.ObjectAttributes.Note,
+			Author:    actor,
+			CreatedAt: pl.ObjectAttributes.CreatedAt,
+			UpdatedAt: pl.ObjectAttributes.UpdatedAt,
 		}
 		if pl.MergeRequest.IID != 0 {
 			event.CR = &model.ChangeRequest{

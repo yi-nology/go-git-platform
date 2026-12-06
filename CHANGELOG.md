@@ -4,6 +4,55 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [v1.6.1] - 2026-12-07
+
+### Fixed
+
+- **深挖第二轮 15 条 P2 全部清零**（GitLab/GitHub/giteafamily/GitCode/
+  Gitee/TencentCode/contracttest）：
+  - **GitLab**：`CreateReview` 行内评论的 diff hunk 定位改全页行走
+    （>100 个变更文件不再只看第一页）；note webhook 补齐评论
+    `id`/`created_at`/`updated_at`，`action=update` 归一为
+    `comment.edited`（缺省仍 `comment.created`）；`CreateWebhook` 在非空
+    Events 下显式关闭未列出的 push（不再被平台默认订阅泄漏）并接入
+    `issues` 族（create/update/读回三向）；`CreateRepo` 指定 owner 时
+    namespace 查找失败或空结果不再静默落到 token 用户（失败返回错误，
+    空结果归 `ErrNotFound`）。
+  - **GitHub**：PR webhook 归一事件补 `Action`（此前只填 Type）；
+    `RequireSignedCommits` 读写落线——读侧取 `required_signatures`
+    子对象，create/update 经 `/protection/required_signatures` 的
+    POST/DELETE（update 显式 false 可关闭），台账移除 ignore 登记。
+  - **giteafamily**：文件 create/update/delete 把 Author/Email 落到
+    SDK `author` 身份（此前家族层转发后被端口丢弃）；评论写路径用端口
+    status 走 `familyError` 分类（404/403/422 不再退化为裸错误）；
+    `CreateDiscussion` 的行锚点折叠进正文 `` `path:line` `` /
+    `` `path:start-end` `` 前缀并登记台账（此前注释声称折叠、实现却
+    丢弃）；Forgejo `Draft` 读侧恒 false 登记 `GetCR`/`ListCRs`
+    DivergenceIgnore。
+  - **GitCode**：CR 转换补 `HeadSHA`/`BaseSHA`（`base.sha` 同时作
+    `StartSHA`，平台无 merge base，台账登记）；webhook golden 同步。
+  - **Gitee**：`ListStargazers` 改全页行走（per_page=100），不再截断
+    多页 star。
+  - **TencentCode**：`UpdateRelease` 台账补 `opts.Name`（更新端点只吃
+    description）。
+  - **contracttest**：分支保护 suite 的 List/Create/Update 与 Users
+    `GetUser` 仅在 `ErrNotImplemented`（DivergenceStub）时跳过，其余
+    错误 fail-loud；List 空结果不再空转通过。
+- **v1.6.0 发布事故承接**：v1.6.0 标签打在 `0c4dac3`（API 金样未重
+  生成），Release 因 `TestGoldenSurfaceMatches` 失败、零资产；金样修复
+  在 `9a7fbc1`。v1.6.1 包含 v1.6.0 全部内容（原子推送）与本批修复并
+  成功出包，消费方请使用 v1.6.1 及以后。
+
+### Changed
+
+- **测试**：新增各修复的 wire/单元回归钉子（GitLab 分页/note/namespace、
+  GitHub signed-commits/PR action、gitea/forgejo 文件 author、family
+  评论分类与锚点折叠、GitCode SHA、Gitee stargazers 翻页）；
+  GitHub/GitCode webhook golden 按修复后的归一语义重生成（旧 golden 把
+  `action` 缺失、CR SHA 为空钉成了契约）。
+
 ## [v1.6.0] - 2026-12-06
 
 ### Added
@@ -20,12 +69,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - 实测三态：非原子推送部分成功（可快进 ref 落地、非快进被拒）/ 原子推送
   全拒绝（远端无任何 ref 变化）/ 原子 + force 全成功。
-
-## [Unreleased]
-
-### Changed
-
-- **`mcp/go.mod` require 抬到 `v1.5.3`**——MCP 模块独立版本收尾为 `mcp/v1.5.3`（含 v1.5.3 的 oekit 底座同升与 retry/cache/convert 三收编）。
 
 ## [v1.5.3] - 2026-12-06
 
@@ -50,6 +93,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`runtime/ttlcache.go` 清理路径改走 `SingleFlightCache.Sweep`**（pkg
   v0.56.0 起装饰器转发能力），并修正「装饰器不提供 Sweep」的过期注释；
   `inner` 仅保留 `Clear`/`Size` 两项未转发能力。
+- **`mcp/go.mod` require 抬到 `v1.5.3`**——MCP 模块独立版本收尾为
+  `mcp/v1.5.3`（含 v1.5.3 的 oekit 底座同升与 retry/cache/convert 三收编）。
 
 ### Fixed
 

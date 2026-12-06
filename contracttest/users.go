@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -69,7 +70,10 @@ func RunUsersSuite(t *testing.T, h UsersHarness) {
 		um := newUM(t)
 		user, err := um.GetUser(context.Background(), "dev")
 		if err != nil {
-			t.Skipf("GetUser not supported or failed: %v", err)
+			if errors.Is(err, provider.ErrNotImplemented) {
+				t.Skipf("GetUser: %v (DivergenceStub)", err)
+			}
+			t.Fatalf("GetUser: %v (a declared Users capability must not fail with a transport/fixture error)", err)
 		}
 		if user == nil {
 			t.Fatal("expected a user, got nil")

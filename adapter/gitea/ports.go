@@ -709,7 +709,7 @@ func (s sdkPorts) GetFile(ctx context.Context, owner, repo, ref, path string) ([
 
 func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
 	resp, _, err := s.c.Repositories.CreateFile(ctx, owner, repo, path, gitea.CreateFileOptions{
-		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: gitea.GitIdentity{Name: opt.Author, Email: opt.Email}},
 		Content:     opt.Content,
 	})
 	return familyFileResult(resp, err)
@@ -717,7 +717,7 @@ func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt 
 
 func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
 	resp, _, err := s.c.Repositories.UpdateFile(ctx, owner, repo, path, gitea.UpdateFileOptions{
-		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: gitea.GitIdentity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 		Content:     opt.Content,
 	})
@@ -726,7 +726,7 @@ func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt 
 
 func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
 	resp, err := s.c.Repositories.DeleteFile(ctx, owner, repo, path, gitea.DeleteFileOptions{
-		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch},
+		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: gitea.GitIdentity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 	})
 	status := 0

@@ -64,7 +64,19 @@ func (p *Provider) CreateBranchProtection(ctx context.Context, owner, repo strin
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "CreateBranchProtection", err)
 	}
-	return convertProtection(opts.BranchName, protection), nil
+	// Signed commits live on a separate sub-resource
+	// (/protection/required_signatures), not in the protection PUT body.
+	// A true request is written through; false leaves the platform default
+	// (a fresh protection has signatures optional). Update carries explicit
+	// false through OptionalSignatures, so disabling stays expressible.
+	if opts.RequireSignedCommits {
+		if _, _, err := p.client.Repositories.RequireSignaturesOnProtectedBranch(ctx, owner, repo, opts.BranchName); err != nil {
+			return nil, provider.Wrap(model.PlatformGitHub, "CreateBranchProtection", err)
+		}
+	}
+	bp := convertProtection(opts.BranchName, protection)
+	bp.RequireSignedCommits = opts.RequireSignedCommits
+	return bp, nil
 }
 
 // UpdateBranchProtection implements provider.BranchProtectionManager.
@@ -127,7 +139,25 @@ func (p *Provider) UpdateBranchProtection(ctx context.Context, owner, repo, bran
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "UpdateBranchProtection", err)
 	}
-	return convertProtection(branch, protection), nil
+	// Signed commits are a separate sub-resource: nil keeps the current
+	// state, non-nil writes the requested state through Require/Optional
+	// (Optional is a DELETE, which is what makes an explicit false
+	// expressible).
+	if opts.RequireSignedCommits != nil {
+		if *opts.RequireSignedCommits {
+			_, _, err = p.client.Repositories.RequireSignaturesOnProtectedBranch(ctx, owner, repo, branch)
+		} else {
+			_, err = p.client.Repositories.OptionalSignaturesOnProtectedBranch(ctx, owner, repo, branch)
+		}
+		if err != nil {
+			return nil, provider.Wrap(model.PlatformGitHub, "UpdateBranchProtection", err)
+		}
+	}
+	bp := convertProtection(branch, protection)
+	if opts.RequireSignedCommits != nil {
+		bp.RequireSignedCommits = *opts.RequireSignedCommits
+	}
+	return bp, nil
 }
 
 // DeleteBranchProtection implements provider.BranchProtectionManager.
@@ -252,6 +282,11 @@ func convertProtection(branch string, p *github.Protection) *model.BranchProtect
 	}
 	if p.AllowDeletions != nil {
 		bp.AllowDeletions = p.AllowDeletions.Enabled
+	}
+	// Signed commits ride the protection GET response's required_signatures
+	// sub-object when the token may read it; absent means "not reported".
+	if p.RequiredSignatures != nil {
+		bp.RequireSignedCommits = p.RequiredSignatures.GetEnabled()
 	}
 	return bp
 }

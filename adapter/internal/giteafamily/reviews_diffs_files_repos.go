@@ -3,6 +3,7 @@ package giteafamily
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -380,17 +381,38 @@ func DeleteNote(ctx context.Context, f Family, c DiffPort, owner, repo, number, 
 
 // CreateDiscussion creates a top-level comment on a change request. The
 // family has no threaded line comments, so a discussion collapses to one
-// comment whose body carries the line reference inline (file/line prefixed).
+// comment whose body carries the line reference inline (`path:line` prefix,
+// registered in the divergence ledger). The commit-anchor SHAs are dropped:
+// a top-level comment has no position to attach them to.
 func CreateDiscussion(ctx context.Context, f Family, c DiffPort, owner, repo, number string, opts provider.DiscussionOptions) (string, error) {
 	n, err := backendutil.ParsePRNumber64(f.Platform, "CreateDiscussion", number)
 	if err != nil {
 		return "", err
 	}
-	comment, _, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: opts.Body})
+	comment, _, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: discussionBody(opts)})
 	if err != nil {
 		return "", provider.Wrap(f.Platform, "CreateDiscussion", err)
 	}
 	return strconv.FormatInt(comment.ID, 10), nil
+}
+
+// discussionBody folds a structured line anchor into the comment body. The
+// family port has no position-bearing comment surface, so path/line is the
+// only anchor information that survives.
+func discussionBody(opts provider.DiscussionOptions) string {
+	if opts.FilePath == "" {
+		return opts.Body
+	}
+	loc := opts.FilePath
+	switch {
+	case opts.NewLine > 0 && opts.StartNewLine > 0 && opts.StartNewLine != opts.NewLine:
+		loc = fmt.Sprintf("%s:%d-%d", loc, opts.StartNewLine, opts.NewLine)
+	case opts.NewLine > 0:
+		loc = fmt.Sprintf("%s:%d", loc, opts.NewLine)
+	case opts.OldLine > 0:
+		loc = fmt.Sprintf("%s:%d", loc, opts.OldLine)
+	}
+	return fmt.Sprintf("%#q — %s", loc, opts.Body)
 }
 
 // --- files ---

@@ -167,10 +167,15 @@ type mrDiffHunk struct {
 
 // mrDiffHunks 拉 MR 全部文件 diff 并解析 hunk 行映射（一次调用，供本任务
 // 全部行内评论共用）。解析失败返回空 map——调用方对未知文件走 skip 分支。
+// diff 列表按页穷尽（issue: >100 个变更文件时旧实现只看第一页，后续文件的
+// 行内评论全部退化为 file 级/跳过）。
 func (p *Provider) mrDiffHunks(ctx context.Context, owner, repo string, iid int64) map[string]mrDiffHunk {
 	out := map[string]mrDiffHunk{}
-	diffs, _, err := p.client.MergeRequests.ListMergeRequestDiffs(pidOf(owner, repo), iid,
-		&gitlab.ListMergeRequestDiffsOptions{ListOptions: gitlab.ListOptions{PerPage: 100}}, gitlab.WithContext(ctx))
+	diffs, err := backendutil.AllPages(func(page int) ([]*gitlab.MergeRequestDiff, error) {
+		list, _, err := p.client.MergeRequests.ListMergeRequestDiffs(pidOf(owner, repo), iid,
+			&gitlab.ListMergeRequestDiffsOptions{ListOptions: gitlab.ListOptions{Page: int64(page), PerPage: 100}}, gitlab.WithContext(ctx))
+		return list, err
+	})
 	if err != nil {
 		p.logger.Warn("gitlab.CreateReview: 拉取 MR diffs 失败，行内定位退化为保守模式",
 			"error", err.Error())

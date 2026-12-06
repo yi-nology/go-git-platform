@@ -267,3 +267,101 @@ func TestParseWebhookEvent_BranchDeletionNormalized(t *testing.T) {
 		t.Fatalf("全零 before+after 不得硬归为删除, got type=%q", ne.Type)
 	}
 }
+
+// TestWebhooks_CreateWire_IssueFamily pins the issues family and the
+// non-push default leak: a non-empty Events list is a full replacement, so
+// an unlisted push subscriber must be sent push_events=false (GitLab's
+// AddProjectHook defaults push on), and the "issues"/"issue" aliases must
+// reach issues_events.
+func TestWebhooks_CreateWire_IssueFamily(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		writeJSON(w, map[string]any{"id": 42, "url": "https://example.com/hook"})
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	if _, err := p.CreateWebhook(context.Background(), provider.CreateWebhookOptions{
+		Owner: "owner", Repo: "repo", URL: "https://example.com/hook",
+		Events: []string{"note"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.CreateWebhook(context.Background(), provider.CreateWebhookOptions{
+		Owner: "owner", Repo: "repo", URL: "https://example.com/hook",
+		Events: []string{"issue"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 recorded bodies, got %d", len(bodies))
+	}
+	if bodies[0]["push_events"] != false {
+		t.Errorf("events without push must turn push_events off explicitly: got %v", bodies[0])
+	}
+	if bodies[0]["note_events"] != true || bodies[0]["issues_events"] != false {
+		t.Errorf("note-only subscription leaked families: got %v", bodies[0])
+	}
+	if bodies[1]["issues_events"] != true || bodies[1]["push_events"] != false {
+		t.Errorf("issue alias must map onto issues_events: got %v", bodies[1])
+	}
+}
+
+// TestParseWebhookEvent_NoteCarriesIDTimestampsAndUpdateAction pins the note
+// hook's own fields: object_attributes.id/created_at/updated_at belong to
+// the comment (previously dropped) and action=update must normalize to
+// comment.edited rather than always comment.created.
+func TestParseWebhookEvent_NoteCarriesIDTimestampsAndUpdateAction(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	mk := func(action string) *http.Request {
+		body := `{"object_kind":"note","user":{"id":1,"username":"dev","name":"Dev"},"project":{"id":99,"path_with_namespace":"owner/repo"},"merge_request":{"iid":7},"object_attributes":{"id":555,"note":"edited body","noteable_type":"MergeRequest","created_at":"2024-01-01T00:00:00Z","updated_at":"2024-01-02T00:00:00Z"` //nolint:misspell // GitLab 原始字段名
+		if action != "" {
+			body += `,"action":"` + action + `"`
+		}
+		body += `}}`
+		r, _ := http.NewRequest(http.MethodPost, "/hook", strings.NewReader(body))
+		r.Header.Set("X-Gitlab-Token", "corpus-secret")
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+
+	ne, err := p.ParseWebhookEvent(mk("update"), "corpus-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ne.Type != "comment.edited" || ne.Action != "edited" {
+		t.Fatalf("action=update must normalize to comment.edited, got type=%q action=%q", ne.Type, ne.Action)
+	}
+	if ne.Comment == nil || ne.Comment.ID != 555 {
+		t.Fatalf("note id must land on the comment: %+v", ne.Comment)
+	}
+	if ne.Comment.CreatedAt.IsZero() || ne.Comment.UpdatedAt.IsZero() {
+		t.Fatalf("note timestamps must land on the comment: %+v", ne.Comment)
+	}
+	if ne.CR == nil || ne.CR.Number != "7" {
+		t.Fatalf("note target must still resolve to the MR: %+v", ne.CR)
+	}
+
+	// Older GitLab versions omit action: default to created, never edited.
+	ne, err = p.ParseWebhookEvent(mk(""), "corpus-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ne.Type != "comment.created" || ne.Action != "created" {
+		t.Fatalf("absent action must default to comment.created, got type=%q action=%q", ne.Type, ne.Action)
+	}
+}

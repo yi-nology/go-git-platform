@@ -149,7 +149,9 @@ func (p *Provider) ParseWebhookEvent(r *http.Request, secret string) (*model.Nor
 
 	switch e := event.(type) {
 	case *github.PullRequestEvent:
-		ne.Type = runtime.EventTypeCR + runtime.NormalizeCRAction(e.GetAction(), e.GetPullRequest().GetMerged())
+		action := runtime.NormalizeCRAction(e.GetAction(), e.GetPullRequest().GetMerged())
+		ne.Type = runtime.EventTypeCR + action
+		ne.Action = action
 		ne.Actor = convertUser(e.GetSender())
 		if e.GetRepo() != nil {
 			ne.Repo = runtime.BuildEventRepo(e.GetRepo().GetFullName())

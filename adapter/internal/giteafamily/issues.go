@@ -344,9 +344,13 @@ func CreateIssueComment(ctx context.Context, f Family, c DiffPort, owner, repo, 
 	if err != nil {
 		return nil, err
 	}
-	comment, _, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: body})
+	comment, status, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: body})
 	if err != nil {
-		return nil, provider.Wrap(f.Platform, "CreateIssueComment", err)
+		// The family SDK error type does not carry the HTTP status; the
+		// port's status return is the only classification source. Dropping
+		// it made 404/403/422 comment failures indistinguishable from
+		// transport errors.
+		return nil, familyError(f, "CreateIssueComment", status, err)
 	}
 	return convertIssueComment(comment), nil
 }

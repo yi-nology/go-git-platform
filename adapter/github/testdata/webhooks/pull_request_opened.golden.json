@@ -41,5 +41,6 @@
     "updated_at": "0001-01-01T00:00:00Z"
   },
   "commit_sha": "abc123",
+  "action": "opened",
   "raw_payload": null
 }

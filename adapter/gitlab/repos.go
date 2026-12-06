@@ -63,15 +63,25 @@ func (p *Provider) CreateRepo(ctx context.Context, owner string, opts provider.C
 		createOpts.DefaultBranch = new(opts.DefaultBranch)
 	}
 	if owner != "" {
-		// Create under a namespace (group) by looking up the namespace ID from the owner path.
+		// Create under a namespace (group) by looking up the namespace ID from
+		// the owner path. A failed or empty lookup must not fall through to
+		// CreateProject's default (the token user's namespace) — that would
+		// silently create the repository under the wrong owner.
 		namespaces, _, nsErr := p.client.Namespaces.SearchNamespace(owner, gitlab.WithContext(ctx))
-		if nsErr == nil {
-			for _, ns := range namespaces {
-				if ns.Path == owner || ns.FullPath == owner {
-					createOpts.NamespaceID = new(ns.ID)
-					break
-				}
+		if nsErr != nil {
+			return nil, provider.Wrap(model.PlatformGitLab, "CreateRepo", nsErr)
+		}
+		found := false
+		for _, ns := range namespaces {
+			if ns.Path == owner || ns.FullPath == owner {
+				createOpts.NamespaceID = new(ns.ID)
+				found = true
+				break
 			}
+		}
+		if !found {
+			return nil, provider.Wrapf(model.PlatformGitLab, "CreateRepo",
+				"%w: namespace %q", provider.ErrNotFound, owner)
 		}
 	}
 	proj, _, err := p.client.Projects.CreateProject(createOpts, gitlab.WithContext(ctx))

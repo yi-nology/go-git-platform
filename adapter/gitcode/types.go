@@ -103,9 +103,14 @@ func convertPullRequest(pr *gitcode.PullRequest) *model.ChangeRequest {
 	}
 	if pr.Head != nil {
 		cr.SourceBranch = pr.Head.Ref
+		cr.HeadSHA = pr.Head.SHA
 	}
 	if pr.Base != nil {
 		cr.TargetBranch = pr.Base.Ref
+		cr.BaseSHA = pr.Base.SHA
+		// GitCode exposes no merge base: base.sha is the target-branch tip
+		// and serves as both BaseSHA and StartSHA (model/cr.go contract).
+		cr.StartSHA = pr.Base.SHA
 	}
 	if pr.Author != nil {
 		authorID, _ := strconv.ParseInt(string(pr.Author.ID), 10, 64)
