@@ -44,6 +44,11 @@ var divergences = []provider.Divergence{
 		Reason: "Write-only, see CreateBranchProtection."},
 	{Capability: "BranchProtectionManager", Method: "GetBranchProtection", Field: "Contexts, RequireCodeOwnerReviews, EnforceAdmins", Kind: provider.DivergenceIgnore,
 		Reason: "The protection detail payload exposes no status-check contexts, code-owner-review, or enforce-admins faces; reads leave the three fields nil (issue #171)."},
+	// 2026-12-06 扩展批次：The protect PUT carries only access levels and the force-push flag; the extended push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped.
+	{Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "The protect PUT carries only access levels and the force-push flag; the extended push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped."},
+	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection."},
 	{Capability: "BranchProtectionManager", Method: "GetBranchProtection", Field: "RequiredApprovingReviews", Kind: provider.DivergenceMapping,
 		Reason: "Mapped verbatim from the platform's approver_rule (-1 = all members must approve, 1 = single, N = N approvals); the provider has no all-members sentinel."},
 	{Capability: "CollaboratorManager", Method: "AddCollaborator", Field: "opts.Permission", Kind: provider.DivergenceMapping,

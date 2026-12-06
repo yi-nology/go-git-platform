@@ -1197,24 +1197,47 @@ func (s sdkPorts) GetBranchProtection(ctx context.Context, owner, repo, branch s
 }
 
 func (s sdkPorts) CreateBranchProtection(ctx context.Context, owner, repo string, opt giteafamily.FamilyCreateBranchProtectionOption) (*giteafamily.FamilyBranchProtection, error) {
+	// 2026-12-06 扩展批次：直推/白名单/上下文/签名/文件模式都是 gitea wire
+	// 的真实键（gitea.dev/sdk v1.5.1 建模），逐个直通；EnforceAdmins 落到
+	// block_admin_merge_override（语义最接近的 admin 不可绕过开关）。
 	bp, resp, err := s.c.Repositories.CreateBranchProtection(ctx, owner, repo, gitea.CreateBranchProtectionOption{
-		BranchName:        opt.BranchName,
-		RequiredApprovals: opt.RequiredApprovals,
-		EnableStatusCheck: opt.EnableStatusCheck,
+		BranchName:          opt.BranchName,
+		RuleName:            opt.RuleName,
+		RequiredApprovals:   opt.RequiredApprovals,
+		EnableStatusCheck:   opt.EnableStatusCheck,
+		StatusCheckContexts: opt.StatusCheckContexts,
 		// 真键映射（issue #130）：gitea wire 的 enable_force_push 是
 		// force-push 的语义开关（SDK v1.5.1 建模），AllowForcePushes 映到它；
 		// 旧映射骑 enable_push（允许任意直推）是另一个开关。
-		EnableForcePush: opt.ForcePushes,
+		EnableForcePush:         opt.ForcePushes,
+		EnablePush:              opt.EnablePush,
+		EnablePushWhitelist:     opt.EnablePushWhitelist,
+		PushWhitelistUsernames:  opt.PushWhitelistUsernames,
+		PushWhitelistTeams:      opt.PushWhitelistTeams,
+		PushWhitelistDeployKeys: opt.PushWhitelistDeployKeys,
+		RequireSignedCommits:    opt.RequireSignedCommits,
+		ProtectedFilePatterns:   opt.ProtectedFilePatterns,
+		BlockAdminMergeOverride: opt.EnforceAdmins != nil && *opt.EnforceAdmins,
 	})
 	return familyBranchProtection(bp), withStatus(err, resp)
 }
 
 func (s sdkPorts) EditBranchProtection(ctx context.Context, owner, repo, branch string, opt giteafamily.FamilyEditBranchProtectionOption) (*giteafamily.FamilyBranchProtection, error) {
-	bp, resp, err := s.c.Repositories.EditBranchProtection(ctx, owner, repo, branch, gitea.EditBranchProtectionOption{
-		RequiredApprovals: opt.RequiredApprovals,
-		EnableStatusCheck: opt.EnableStatusCheck,
-		EnableForcePush:   opt.ForcePushes,
-	})
+	edit := gitea.EditBranchProtectionOption{
+		RequiredApprovals:       opt.RequiredApprovals,
+		EnableStatusCheck:       opt.EnableStatusCheck,
+		EnableForcePush:         opt.ForcePushes,
+		StatusCheckContexts:     opt.StatusCheckContexts,
+		EnablePush:              opt.EnablePush,
+		EnablePushWhitelist:     opt.EnablePushWhitelist,
+		PushWhitelistUsernames:  opt.PushWhitelistUsernames,
+		PushWhitelistTeams:      opt.PushWhitelistTeams,
+		PushWhitelistDeployKeys: opt.PushWhitelistDeployKeys,
+		RequireSignedCommits:    opt.RequireSignedCommits,
+		ProtectedFilePatterns:   opt.ProtectedFilePatterns,
+		BlockAdminMergeOverride: opt.EnforceAdmins,
+	}
+	bp, resp, err := s.c.Repositories.EditBranchProtection(ctx, owner, repo, branch, edit)
 	return familyBranchProtection(bp), withStatus(err, resp)
 }
 
@@ -1228,10 +1251,22 @@ func familyBranchProtection(bp *gitea.BranchProtection) *giteafamily.FamilyBranc
 		return nil
 	}
 	return &giteafamily.FamilyBranchProtection{
-		BranchName:        bp.BranchName,
-		RequiredApprovals: bp.RequiredApprovals,
-		EnableStatusCheck: bp.EnableStatusCheck,
-		ForcePushes:       bp.EnableForcePush,
+		BranchName:              bp.BranchName,
+		RuleName:                bp.RuleName,
+		RequiredApprovals:       bp.RequiredApprovals,
+		EnableStatusCheck:       bp.EnableStatusCheck,
+		StatusCheckContexts:     bp.StatusCheckContexts,
+		ForcePushes:             bp.EnableForcePush,
+		EnablePush:              bp.EnablePush,
+		EnablePushWhitelist:     bp.EnablePushWhitelist,
+		PushWhitelistUsernames:  bp.PushWhitelistUsernames,
+		PushWhitelistTeams:      bp.PushWhitelistTeams,
+		PushWhitelistDeployKeys: bp.PushWhitelistDeployKeys,
+		RequireSignedCommits:    bp.RequireSignedCommits,
+		ProtectedFilePatterns:   bp.ProtectedFilePatterns,
+		EnforceAdmins:           &bp.BlockAdminMergeOverride,
+		Created:                 bp.Created,
+		Updated:                 bp.Updated,
 	}
 }
 

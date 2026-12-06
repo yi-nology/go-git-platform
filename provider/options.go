@@ -512,16 +512,32 @@ type MarkNotificationsOptions struct {
 // (启用并按 contexts 落线,不报错);RequireCodeOwnerReviews / EnforceAdmins
 // 为 nil 时取平台缺省,非 nil 按显式值落线。
 type CreateBranchProtectionOptions struct {
-	BranchName               string `json:"branch_name"`
+	BranchName string `json:"branch_name"`
+	// RuleName 通配规则的身份(release/*). 留空 = 按 BranchName 建字面分支规则.
+	RuleName                 string `json:"rule_name,omitempty"`
 	RequiredApprovingReviews int    `json:"required_approving_reviews,omitempty"`
 	RequiredStatusChecks     bool   `json:"required_status_checks,omitempty"`
 	AllowForcePushes         bool   `json:"allow_force_pushes,omitempty"`
 	AllowDeletions           bool   `json:"allow_deletions,omitempty"`
 	// Contexts 非空蕴含启用 required_status_checks(见类型注释)。
+	// gitea/forgejo 侧落到平台的 status_check_contexts.
 	Contexts []string `json:"contexts,omitempty"`
 	// RequireCodeOwnerReviews / EnforceAdmins 指针语义:nil = 平台缺省。
+	// EnforceAdmins 在 gitea 侧落到 block_admin_merge_override; forgejo
+	// SDK 无该字段(登记 DivergenceIgnore).
 	RequireCodeOwnerReviews *bool `json:"require_code_owner_reviews,omitempty"`
 	EnforceAdmins           *bool `json:"enforce_admins,omitempty"`
+	// EnablePush 允许具备写权限的用户直推; 零值 false = 除白名单外禁推
+	// (gitea/forgejo enable_push 的默认语义, 建规则时务必显式确认).
+	EnablePush              bool     `json:"enable_push,omitempty"`
+	EnablePushWhitelist     bool     `json:"enable_push_whitelist,omitempty"`
+	PushWhitelistUsernames  []string `json:"push_whitelist_usernames,omitempty"`
+	PushWhitelistTeams      []string `json:"push_whitelist_teams,omitempty"`
+	PushWhitelistDeployKeys bool     `json:"push_whitelist_deploy_keys,omitempty"`
+	// RequireSignedCommits 要求进入受保护分支的提交必须签名。
+	RequireSignedCommits bool `json:"require_signed_commits,omitempty"`
+	// ProtectedFilePatterns 受保护文件路径模式(平台原生串).
+	ProtectedFilePatterns string `json:"protected_file_patterns,omitempty"`
 }
 
 // UpdateBranchProtectionOptions contains options for updating a branch
@@ -538,10 +554,23 @@ type UpdateBranchProtectionOptions struct {
 	AllowForcePushes         *bool `json:"allow_force_pushes,omitempty"`
 	AllowDeletions           *bool `json:"allow_deletions,omitempty"`
 	// Contexts nil = 不动;显式空切片 = 清空;非空 = 覆盖(蕴含启用)。
+	// gitea/forgejo 侧落到平台的 status_check_contexts.
 	Contexts *[]string `json:"contexts,omitempty"`
 	// RequireCodeOwnerReviews / EnforceAdmins nil = 不动,显式 false 落线。
+	// EnforceAdmins 在 gitea 侧落到 block_admin_merge_override; forgejo
+	// SDK 无该字段(登记 DivergenceIgnore).
 	RequireCodeOwnerReviews *bool `json:"require_code_owner_reviews,omitempty"`
 	EnforceAdmins           *bool `json:"enforce_admins,omitempty"`
+	// EnablePush nil = 不动;显式 false = 禁止直推。
+	EnablePush          *bool `json:"enable_push,omitempty"`
+	EnablePushWhitelist *bool `json:"enable_push_whitelist,omitempty"`
+	// 名单 nil = 不动(平台侧 null 即不变);显式空切片 = 清空。
+	PushWhitelistUsernames  []string `json:"push_whitelist_usernames,omitempty"`
+	PushWhitelistTeams      []string `json:"push_whitelist_teams,omitempty"`
+	PushWhitelistDeployKeys *bool    `json:"push_whitelist_deploy_keys,omitempty"`
+	RequireSignedCommits    *bool    `json:"require_signed_commits,omitempty"`
+	// ProtectedFilePatterns nil = 不动;指向空串 = 清空。
+	ProtectedFilePatterns *string `json:"protected_file_patterns,omitempty"`
 }
 
 // --- Collaborators ---

@@ -54,6 +54,11 @@ var divergences = []provider.Divergence{
 		Reason: "See CreateBranchProtection (issue #171)."},
 	{Capability: "BranchProtectionManager", Method: "GetBranchProtection", Field: "Contexts, RequireCodeOwnerReviews, EnforceAdmins", Kind: provider.DivergenceIgnore,
 		Reason: "GitLab's protected-branch payload exposes no such faces; reads leave the three fields nil (issue #171)."},
+	// 2026-12-06 扩展批次：GitLab's protect-branch options carry only access levels and force-push; direct-push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped.
+	{Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "GitLab's protect-branch options carry only access levels and force-push; direct-push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped."},
+	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection."},
 	{Capability: "ChangeRequestManager", Method: "CreateCR", Field: "opts.Draft", Kind: provider.DivergenceMapping,
 		Reason: "GitLab 创建面无 draft 参数（go-gitlab CreateMergeRequestOptions 无该字段，与官方 API 文档一致）——draft 语义在 GitLab 是标题 Draft: 前缀。Draft=true 返回 provider.ErrDraftNotSupported（绝不静默产出非 draft MR）；Draft=false 现行为不变（issue #160，行为钉在 contracttest Create_DraftWire；标题前缀映射若要做另立单）。"},
 }

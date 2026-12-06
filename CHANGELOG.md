@@ -4,11 +4,25 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.5.0] - 2026-12-06
 
-### Changed
+### Added
 
-- **`mcp/go.mod` require 抬到 `v1.4.1`**——随根仓 `v1.4.1` 发布，MCP 模块独立版本收尾为 `mcp/v1.4.1`（与本提交同打标）。
+- **分支保护契约补齐 Gitea/Forgejo 真实保护面（2026-12-06）**——统一契约新增
+  `RuleName`（通配规则 `release/*`）、`EnablePush` + 直推白名单
+  （`EnablePushWhitelist`/`PushWhitelistUsernames`/`PushWhitelistTeams`/
+  `PushWhitelistDeployKeys`）、`RequireSignedCommits`、
+  `ProtectedFilePatterns`、`CreatedAt`/`UpdatedAt`（审计面）。
+  既有 `Contexts` 从「家族层 ignore」改为真实映射到 `status_check_contexts`，
+  `EnforceAdmins` 映射到 gitea 的 `block_admin_merge_override`（forgejo
+  SDK 无该字段，登记 `DivergenceIgnore`；`RequireCodeOwnerReviews` 两平台
+  都没有 CODEOWNERS，保持 ignore）。写侧 `contexts` 非空蕴含
+  `enable_status_check=true`；update 的名单字段 nil=不动、显式空切片=清空
+  （`cloneStrings` 保持空非 nil 语义，避免「清空」被序列化成 null 后静默失效）。
+  其他平台（github/gitlab/gitee/tencentcode）按字段登记 ignore 并重生成
+  `docs/divergence-ledger.md`；`docs/api-surface-v1.txt` 同步重生成。
+  行为钉在 `adapter/gitea/branch_protection_wire_test.go` 的
+  `TestGitea_BranchProtectionExtendedWire`。
 
 ## [v1.4.1] - 2026-12-06
 
@@ -23,7 +37,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   不再依赖父仓伪版本。发布编排：父仓 `vX.Y.Z` 先发布 → 提交抬
   `mcp/go.mod` 的 SDK require → 打 `mcp/vX.Y.Z` 标签；workflow 校验
   require 与标签版本一致，未对齐直接失败。本次 `mcp/go.mod` 已抬到
-  `v1.4.0`（首个独立版本 `mcp/v1.4.0` 随本提交打标）。
+  `v1.4.0`（首个独立版本 `mcp/v1.4.0` 随本提交打标）。后随 `abce70a` 把
+  `mcp/go.mod` 的 require 抬到 `v1.4.1`，MCP 独立版本收尾为
+  `mcp/v1.4.1`。
 
 ### Security
 
@@ -85,7 +101,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   同时配置环境变量 token 时提示，恰好漏掉真正危险的形态）。
 - v1 金样新增 `provider.Config.ETagKeyScopeID` 与 `runtime.MaxWebhookBodySize`
   （均为加字段/加常量，非 breaking）。
-
 ## [v1.4.0] - 2026-12-06
 
 ### Added

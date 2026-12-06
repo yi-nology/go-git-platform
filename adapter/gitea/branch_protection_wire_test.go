@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -131,4 +132,183 @@ func TestGitea_BranchProtectionWire(t *testing.T) {
 			t.Errorf("read conversion drifted: %+v", bp)
 		}
 	})
+}
+
+// TestGitea_BranchProtectionExtendedWire 钉住 2026-12-06 扩展批次的真实
+// wire 键：直推/白名单/上下文/签名/文件模式/管理员不可绕过必须逐个落到
+// gitea 的原生字段，且 contexts 非空必须同时打开 enable_status_check
+// （否则平台忽略 contexts，配置静默失效）。
+func TestGitea_BranchProtectionExtendedWire(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	record := func(r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		m := map[string]any{}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &m)
+		}
+		mu.Lock()
+		bodies = append(bodies, m)
+		mu.Unlock()
+	}
+	readFixture := map[string]any{
+		"branch_name":                "",
+		"rule_name":                  "release/*",
+		"required_approvals":         2,
+		"enable_status_check":        true,
+		"status_check_contexts":      []string{"ci/build", "ci/test"},
+		"enable_push":                true,
+		"enable_push_whitelist":      true,
+		"push_whitelist_usernames":   []string{"fuxi-ci"},
+		"push_whitelist_teams":       []string{"release"},
+		"push_whitelist_deploy_keys": true,
+		"require_signed_commits":     true,
+		"protected_file_patterns":    "deploy/**\nMakefile",
+		"block_admin_merge_override": true,
+		"enable_force_push":          false,
+		"created_at":                 "2026-12-06T10:00:00Z",
+		"updated_at":                 "2026-12-06T11:00:00Z",
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/repos/owner/repo/branch_protections", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		writeJSON(w, readFixture)
+	})
+	mux.HandleFunc("/api/v1/repos/owner/repo/branch_protections/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			record(r)
+		}
+		writeJSON(w, readFixture)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	p := newTestProvider(t, srv)
+	var bpm provider.BranchProtectionManager = p
+	on := true
+
+	t.Run("create_maps_extended_keys", func(t *testing.T) {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+		if _, err := bpm.CreateBranchProtection(context.Background(), "owner", "repo", provider.CreateBranchProtectionOptions{
+			BranchName:               "release/1.0",
+			RuleName:                 "release/*",
+			RequiredApprovingReviews: 2,
+			Contexts:                 []string{"ci/build"},
+			EnablePush:               true,
+			EnablePushWhitelist:      true,
+			PushWhitelistUsernames:   []string{"fuxi-ci"},
+			PushWhitelistTeams:       []string{"release"},
+			PushWhitelistDeployKeys:  true,
+			RequireSignedCommits:     true,
+			ProtectedFilePatterns:    "deploy/**",
+			EnforceAdmins:            &on,
+		}); err != nil {
+			t.Fatalf("CreateBranchProtection: %v", err)
+		}
+		mu.Lock()
+		body := bodies[0]
+		mu.Unlock()
+
+		if got := body["rule_name"]; got != "release/*" {
+			t.Errorf("rule_name = %v, want release/*", got)
+		}
+		if got, ok := body["enable_status_check"].(bool); !ok || !got {
+			t.Errorf("contexts 非空必须蕴含 enable_status_check=true, got %v", body["enable_status_check"])
+		}
+		if got := body["status_check_contexts"]; !sameStrings(got, []string{"ci/build"}) {
+			t.Errorf("status_check_contexts = %v, want [ci/build]", got)
+		}
+		if got, ok := body["enable_push"].(bool); !ok || !got {
+			t.Errorf("enable_push = %v, want true", body["enable_push"])
+		}
+		if got, ok := body["push_whitelist_deploy_keys"].(bool); !ok || !got {
+			t.Errorf("push_whitelist_deploy_keys = %v, want true", body["push_whitelist_deploy_keys"])
+		}
+		if got := body["push_whitelist_usernames"]; !sameStrings(got, []string{"fuxi-ci"}) {
+			t.Errorf("push_whitelist_usernames = %v", got)
+		}
+		if got, ok := body["require_signed_commits"].(bool); !ok || !got {
+			t.Errorf("require_signed_commits = %v, want true", body["require_signed_commits"])
+		}
+		if got := body["protected_file_patterns"]; got != "deploy/**" {
+			t.Errorf("protected_file_patterns = %v", got)
+		}
+		if got, ok := body["block_admin_merge_override"].(bool); !ok || !got {
+			t.Errorf("block_admin_merge_override = %v, want true (EnforceAdmins 的 gitea 落点)", body["block_admin_merge_override"])
+		}
+	})
+
+	t.Run("update_passes_pointers_through", func(t *testing.T) {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+		off := false
+		empty := []string{}
+		if _, err := bpm.UpdateBranchProtection(context.Background(), "owner", "repo", "release/*", provider.UpdateBranchProtectionOptions{
+			EnablePush:    &off,
+			Contexts:      &empty,
+			EnforceAdmins: &on,
+		}); err != nil {
+			t.Fatalf("UpdateBranchProtection: %v", err)
+		}
+		mu.Lock()
+		body := bodies[0]
+		mu.Unlock()
+		if got, ok := body["enable_push"].(bool); !ok || got {
+			t.Errorf("enable_push = %v, want explicit false", body["enable_push"])
+		}
+		if got, ok := body["status_check_contexts"].([]any); !ok || len(got) != 0 {
+			t.Errorf("status_check_contexts = %v, want empty array (清空语义)", body["status_check_contexts"])
+		}
+		if got, ok := body["block_admin_merge_override"].(bool); !ok || !got {
+			t.Errorf("block_admin_merge_override = %v, want true", body["block_admin_merge_override"])
+		}
+	})
+
+	t.Run("read_maps_extended_fields_back", func(t *testing.T) {
+		bp, err := bpm.GetBranchProtection(context.Background(), "owner", "repo", "release/*")
+		if err != nil {
+			t.Fatalf("GetBranchProtection: %v", err)
+		}
+		if bp.RuleName != "release/*" {
+			t.Errorf("RuleName = %q", bp.RuleName)
+		}
+		if !bp.EnablePush || !bp.EnablePushWhitelist || !bp.PushWhitelistDeployKeys {
+			t.Errorf("push switches not mapped back: %+v", bp)
+		}
+		if !slices.Equal(bp.PushWhitelistUsernames, []string{"fuxi-ci"}) || !slices.Equal(bp.PushWhitelistTeams, []string{"release"}) {
+			t.Errorf("whitelists not mapped back: %+v", bp)
+		}
+		if !slices.Equal(bp.Contexts, []string{"ci/build", "ci/test"}) {
+			t.Errorf("Contexts = %v", bp.Contexts)
+		}
+		if !bp.RequireSignedCommits || bp.ProtectedFilePatterns != "deploy/**\nMakefile" {
+			t.Errorf("signed/file patterns not mapped back: %+v", bp)
+		}
+		if bp.EnforceAdmins == nil || !*bp.EnforceAdmins {
+			t.Errorf("EnforceAdmins = %v, want true from block_admin_merge_override", bp.EnforceAdmins)
+		}
+		if bp.CreatedAt.IsZero() || bp.UpdatedAt.IsZero() {
+			t.Errorf("timestamps must be mapped back, got %v / %v", bp.CreatedAt, bp.UpdatedAt)
+		}
+	})
+}
+
+func sameStrings(got any, want []string) bool {
+	arr, ok := got.([]any)
+	if !ok {
+		return false
+	}
+	if len(arr) != len(want) {
+		return false
+	}
+	for i, v := range arr {
+		s, _ := v.(string)
+		if s != want[i] {
+			return false
+		}
+	}
+	return true
 }

@@ -40,6 +40,11 @@ var divergences = []provider.Divergence{
 		Reason: "Gitee's SetBranchProtection call carries no protection parameters at all (issue #171): the three extended fields are accepted but dropped."},
 	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.Contexts, opts.RequireCodeOwnerReviews, opts.EnforceAdmins", Kind: provider.DivergenceIgnore,
 		Reason: "See CreateBranchProtection (issue #171)."},
+	// 2026-12-06 扩展批次：Gitee's SetBranchProtection call carries no protection parameters at all, so the extended push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped.
+	{Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "Gitee's SetBranchProtection call carries no protection parameters at all, so the extended push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped."},
+	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection."},
 	{Capability: "NotificationManager", Method: "MarkNotificationsRead", Field: "opts.LastReadAt (valid values)", Kind: provider.DivergenceIgnore,
 		Reason: "go-gitee's mark-read surface carries only ids — the wire has no last_read_at parameter (API v5 doc and SDK model agree), so valid timestamps are dropped and every call degenerates to mark-ALL (irreversible); malformed values still fail the call with ErrInvalidInput (issue #129, the #52/#75/#97 family contract)."},
 	{Capability: "NotificationManager", Method: "MarkRepoNotificationsRead", Field: "opts.LastReadAt (valid values)", Kind: provider.DivergenceIgnore,

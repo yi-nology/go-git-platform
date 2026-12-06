@@ -230,7 +230,9 @@ type Config struct {
 	Hooks	*Hooks
 }
 type CreateBranchProtectionOptions struct {
-	BranchName			string	`json:"branch_name"`
+	BranchName	string	`json:"branch_name"`
+
+	RuleName			string	`json:"rule_name,omitempty"`
 	RequiredApprovingReviews	int	`json:"required_approving_reviews,omitempty"`
 	RequiredStatusChecks		bool	`json:"required_status_checks,omitempty"`
 	AllowForcePushes		bool	`json:"allow_force_pushes,omitempty"`
@@ -240,6 +242,16 @@ type CreateBranchProtectionOptions struct {
 
 	RequireCodeOwnerReviews	*bool	`json:"require_code_owner_reviews,omitempty"`
 	EnforceAdmins		*bool	`json:"enforce_admins,omitempty"`
+
+	EnablePush		bool		`json:"enable_push,omitempty"`
+	EnablePushWhitelist	bool		`json:"enable_push_whitelist,omitempty"`
+	PushWhitelistUsernames	[]string	`json:"push_whitelist_usernames,omitempty"`
+	PushWhitelistTeams	[]string	`json:"push_whitelist_teams,omitempty"`
+	PushWhitelistDeployKeys	bool		`json:"push_whitelist_deploy_keys,omitempty"`
+
+	RequireSignedCommits	bool	`json:"require_signed_commits,omitempty"`
+
+	ProtectedFilePatterns	string	`json:"protected_file_patterns,omitempty"`
 }
 type CreateCROptions struct {
 	Owner			string		`json:"owner"`
@@ -699,6 +711,16 @@ type UpdateBranchProtectionOptions struct {
 
 	RequireCodeOwnerReviews	*bool	`json:"require_code_owner_reviews,omitempty"`
 	EnforceAdmins		*bool	`json:"enforce_admins,omitempty"`
+
+	EnablePush		*bool	`json:"enable_push,omitempty"`
+	EnablePushWhitelist	*bool	`json:"enable_push_whitelist,omitempty"`
+
+	PushWhitelistUsernames	[]string	`json:"push_whitelist_usernames,omitempty"`
+	PushWhitelistTeams	[]string	`json:"push_whitelist_teams,omitempty"`
+	PushWhitelistDeployKeys	*bool		`json:"push_whitelist_deploy_keys,omitempty"`
+	RequireSignedCommits	*bool		`json:"require_signed_commits,omitempty"`
+
+	ProtectedFilePatterns	*string	`json:"protected_file_patterns,omitempty"`
 }
 type UpdateCROptions struct {
 	Title	string	`json:"title,omitempty"`
@@ -836,11 +858,27 @@ func CombineCommitStatusStates(states []CommitStatusState) CommitStatusState
 func ExtractMentions(body string) []string
 func NormalizeCommitStatusState(state string) CommitStatusState
 type BranchProtection struct {
-	BranchName			string	`json:"branch_name"`
+	BranchName	string	`json:"branch_name"`
+
+	RuleName			string	`json:"rule_name,omitempty"`
 	RequiredApprovingReviews	int	`json:"required_approving_reviews"`
 	RequiredStatusChecks		bool	`json:"required_status_checks"`
 	AllowForcePushes		bool	`json:"allow_force_pushes"`
 	AllowDeletions			bool	`json:"allow_deletions"`
+
+	EnablePush	bool	`json:"enable_push"`
+
+	EnablePushWhitelist	bool		`json:"enable_push_whitelist"`
+	PushWhitelistUsernames	[]string	`json:"push_whitelist_usernames,omitempty"`
+	PushWhitelistTeams	[]string	`json:"push_whitelist_teams,omitempty"`
+	PushWhitelistDeployKeys	bool		`json:"push_whitelist_deploy_keys"`
+
+	RequireSignedCommits	bool	`json:"require_signed_commits"`
+
+	ProtectedFilePatterns	string	`json:"protected_file_patterns,omitempty"`
+
+	CreatedAt	time.Time	`json:"created_at,omitempty"`
+	UpdatedAt	time.Time	`json:"updated_at,omitempty"`
 
 	Contexts	[]string	`json:"contexts,omitempty"`
 
@@ -2919,6 +2957,19 @@ type FamilyBranchProtection struct {
 	EnableStatusCheck	bool
 
 	ForcePushes	bool
+
+	RuleName		string
+	EnablePush		bool
+	EnablePushWhitelist	bool
+	PushWhitelistUsernames	[]string
+	PushWhitelistTeams	[]string
+	PushWhitelistDeployKeys	bool
+	StatusCheckContexts	[]string
+	RequireSignedCommits	bool
+	ProtectedFilePatterns	string
+	EnforceAdmins		*bool
+	Created			time.Time
+	Updated			time.Time
 }
 type FamilyChangedFile struct {
 	Filename		string
@@ -2936,9 +2987,19 @@ type FamilyComment struct {
 }
 type FamilyCreateBranchProtectionOption struct {
 	BranchName		string
+	RuleName		string
 	RequiredApprovals	int64
 	EnableStatusCheck	bool
+	StatusCheckContexts	[]string
 	ForcePushes		bool
+	EnablePush		bool
+	EnablePushWhitelist	bool
+	PushWhitelistUsernames	[]string
+	PushWhitelistTeams	[]string
+	PushWhitelistDeployKeys	bool
+	RequireSignedCommits	bool
+	ProtectedFilePatterns	string
+	EnforceAdmins		*bool
 }
 type FamilyCreateIssueOption struct {
 	Title		string
@@ -2972,6 +3033,16 @@ type FamilyEditBranchProtectionOption struct {
 	RequiredApprovals	*int64
 	EnableStatusCheck	*bool
 	ForcePushes		*bool
+
+	StatusCheckContexts	[]string
+	EnablePush		*bool
+	EnablePushWhitelist	*bool
+	PushWhitelistUsernames	[]string
+	PushWhitelistTeams	[]string
+	PushWhitelistDeployKeys	*bool
+	RequireSignedCommits	*bool
+	ProtectedFilePatterns	*string
+	EnforceAdmins		*bool
 }
 type FamilyEditIssueOption struct {
 	Title		string
