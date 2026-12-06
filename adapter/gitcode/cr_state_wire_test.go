@@ -2,6 +2,7 @@ package gitcode_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -118,5 +119,58 @@ func TestGitCode_ListCRs_MergedPostFilterExact(t *testing.T) {
 	}
 	if total != nil {
 		t.Errorf("total 应保持不上报（nil）, got %d", *total)
+	}
+}
+
+// TestGitCode_ListCRs_MergedPagingFillsPage pins the merged-page contract:
+// the closed superset can contain whole pages of non-merged rows, so a plain
+// post-filter returns a short/empty page while later source pages still hold
+// merged rows — callers stop on short pages and silently lose data. The
+// backend must fill the requested merged page from the filtered stream.
+func TestGitCode_ListCRs_MergedPagingFillsPage(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
+		if r.URL.Query().Get("state") != "closed" {
+			t.Errorf("merged scan must use state=closed, got %q", r.URL.Query().Get("state"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch page {
+		case "1":
+			rows := make([]map[string]any, 0, 100)
+			for i := 1; i <= 100; i++ {
+				rows = append(rows, map[string]any{
+					"id": i, "number": i, "title": "closed", "state": "closed", "merged": false,
+					"head": map[string]any{"ref": "a", "sha": "aaa"},
+					"base": map[string]any{"ref": "main", "sha": "bbb"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(rows)
+		case "2":
+			_, _ = w.Write([]byte(`[{"id":101,"number":101,"title":"merged","state":"closed","merged":true,"head":{"ref":"b","sha":"ccc"},"base":{"ref":"main","sha":"bbb"}}]`))
+		default:
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer srv.Close()
+
+	p, err := provider.NewProvider(provider.Config{Platform: model.PlatformGitCode, BaseURL: srv.URL, Token: "t"})
+	if err != nil {
+		t.Fatalf("NewProvider: %v", err)
+	}
+	cm := p.(provider.ChangeRequestManager)
+
+	crs, _, err := cm.ListCRs(context.Background(), provider.ListCROptions{
+		Owner: "o", Repo: "r", State: model.CRStateMerged, Page: 1, PerPage: 1,
+	})
+	if err != nil {
+		t.Fatalf("ListCRs(merged page 1): %v", err)
+	}
+	if len(crs) != 1 || crs[0].Number != "101" {
+		t.Fatalf("page 1 of merged stream = %+v, want CR 101 (pages=%v)", crs, pages)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("source pages scanned = %v, want [1 2]", pages)
 	}
 }

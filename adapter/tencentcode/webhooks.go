@@ -46,6 +46,11 @@ func (p *Provider) CreateWebhook(ctx context.Context, opts provider.CreateWebhoo
 	addOpts := &gongfeng.AddWebhookOptions{
 		URL: gongfeng.Ptr(opts.URL),
 	}
+	if opts.Secret != "" {
+		// The create path used to drop the secret while update mapped it —
+		// hooks were created unauthenticated at the platform.
+		addOpts.Token = gongfeng.Ptr(opts.Secret)
+	}
 	events := opts.Events
 	if len(events) == 0 {
 		// historical default: a push subscription

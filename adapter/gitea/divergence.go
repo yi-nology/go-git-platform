@@ -40,6 +40,10 @@ var giteaDivergences = append(giteafamily.Divergences("Gitea"),
 		Capability: "ChangeRequestManager", Method: "CreateCR", Field: "opts.Draft", Kind: provider.DivergenceMapping,
 		Reason: "gitea.dev/sdk v1.5.1 的 CreatePullRequestOption 无 draft 参数——Draft=true 返回 provider.ErrDraftNotSupported（绝不静默产出非 draft PR）；Draft=false 现行为不变（issue #160，行为钉在 contracttest Create_DraftWire）。",
 	},
+	provider.Divergence{
+		Capability: "ChangeRequestManager", Method: "ListCRs", Field: "opts.SourceBranch, opts.TargetBranch", Kind: provider.DivergenceMapping,
+		Reason: "The family list endpoint has no head-ref filter: both filters are applied client-side to the served page (a filtered page can be short while later pages still match), same shape as GitHub's SourceBranch post-filter (issue #78).",
+	},
 )
 
 // Divergences returns the registered divergence ledger for the Gitea backend.

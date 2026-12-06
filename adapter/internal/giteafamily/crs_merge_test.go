@@ -12,6 +12,7 @@ type fakePRPort struct {
 	mergeStatus int
 	mergeErr    error
 	pr          *FamilyPullRequest
+	list        []*FamilyPullRequest
 	editOpts    FamilyEditPullRequestOption
 }
 
@@ -22,7 +23,7 @@ func (f *fakePRPort) GetPullRequest(context.Context, string, string, int64) (*Fa
 	return f.pr, nil
 }
 func (f *fakePRPort) ListPullRequests(context.Context, string, string, FamilyListPullRequestsOptions) ([]*FamilyPullRequest, int, error) {
-	return nil, 0, nil
+	return f.list, len(f.list), nil
 }
 func (f *fakePRPort) MergePullRequest(context.Context, string, string, int64, FamilyMergePullRequestOption) (int, error) {
 	return f.mergeStatus, f.mergeErr
@@ -100,5 +101,55 @@ func TestUpdateCR_AssigneesPassThrough(t *testing.T) {
 	}
 	if len(port.editOpts.Assignees) > 0 {
 		t.Fatalf("empty opts.Assignees must not reach the port, got %v", port.editOpts.Assignees)
+	}
+}
+
+// TestListCRs_PostFiltersBranches pins the unified branch filters: the family
+// list endpoint has no head-ref filter, and the adapter used to ignore both
+// options entirely, silently widening the caller's scope.
+func TestListCRs_PostFiltersBranches(t *testing.T) {
+	fam := &Family{Platform: model.PlatformGitea}
+	port := &fakePRPort{list: []*FamilyPullRequest{
+		{Index: 1, State: "open", Head: &FamilyPRBranchInfo{Ref: "feature"}, Base: &FamilyPRBranchInfo{Ref: "main"}},
+		{Index: 2, State: "open", Head: &FamilyPRBranchInfo{Ref: "other"}, Base: &FamilyPRBranchInfo{Ref: "main"}},
+		{Index: 3, State: "open", Head: &FamilyPRBranchInfo{Ref: "feature"}, Base: &FamilyPRBranchInfo{Ref: "dev"}},
+	}}
+
+	numbers := func(crs []*model.ChangeRequest) []string {
+		out := make([]string, 0, len(crs))
+		for _, cr := range crs {
+			out = append(out, cr.Number)
+		}
+		return out
+	}
+
+	crs, _, err := ListCRs(context.Background(), *fam, port, provider.ListCROptions{
+		Owner: "o", Repo: "r", SourceBranch: "feature",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := numbers(crs); len(got) != 2 || got[0] != "1" || got[1] != "3" {
+		t.Fatalf("SourceBranch=feature -> %v, want [1 3]", got)
+	}
+
+	crs, _, err = ListCRs(context.Background(), *fam, port, provider.ListCROptions{
+		Owner: "o", Repo: "r", TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := numbers(crs); len(got) != 2 || got[0] != "1" || got[1] != "2" {
+		t.Fatalf("TargetBranch=main -> %v, want [1 2]", got)
+	}
+
+	crs, _, err = ListCRs(context.Background(), *fam, port, provider.ListCROptions{
+		Owner: "o", Repo: "r", SourceBranch: "feature", TargetBranch: "main",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := numbers(crs); len(got) != 1 || got[0] != "1" {
+		t.Fatalf("Source+Target -> %v, want [1]", got)
 	}
 }

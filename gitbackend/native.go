@@ -439,12 +439,16 @@ func credentialHostsFor(args []string, repoPath string) []string {
 
 	remoteURLs := repoRemoteURLs(repoPath)
 
+	// Skip the leading `-c key=value` pairs runGitEnv may prepend
+	// (withInsecureArgs adds `-c http.sslVerify=false`): the config value is
+	// not a positional, and treating it as the subcommand silently starves
+	// the credential helper for remote-name invocations (fetch origin).
+	start := skipGitConfigPairs(args)
+
 	candidate := ""
 	sawPositional := false
-	for i, arg := range args {
-		if i == 0 {
-			continue // args[0] 是子命令
-		}
+	for i := start + 1; i < len(args); i++ {
+		arg := args[i]
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
@@ -478,6 +482,16 @@ func credentialHostsFor(args []string, repoPath string) []string {
 		}
 	}
 	return hosts
+}
+
+// skipGitConfigPairs returns the index of the subcommand after any leading
+// `-c key=value` pairs (withInsecureArgs prepends one).
+func skipGitConfigPairs(args []string) int {
+	i := 0
+	for i+1 < len(args) && args[i] == "-c" {
+		i += 2
+	}
+	return i
 }
 
 // repoRemoteURLs 从仓库 config 读取 remote 名 → URL 列表。只做尽力而为的

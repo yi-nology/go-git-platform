@@ -199,3 +199,25 @@ func TestWebhooks_EmptyEventsDefaultsToPush(t *testing.T) {
 		t.Errorf("non-push flags must be explicit false, got %v", body)
 	}
 }
+
+// TestCreateWebhook_MapsSecret pins the create-side secret mapping: update
+// mapped Secret to the platform token field, create silently dropped it, so
+// hooks were created unauthenticated at the platform.
+func TestCreateWebhook_MapsSecret(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		writeJSON(w, map[string]any{"id": 42, "url": "https://example.com/hook"})
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	if _, err := p.CreateWebhook(context.Background(), provider.CreateWebhookOptions{
+		Owner: "owner", Repo: "repo", URL: "https://example.com/hook", Secret: "s3cret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if body["token"] != "s3cret" {
+		t.Fatalf("create body token = %v, want s3cret: %v", body["token"], body)
+	}
+}

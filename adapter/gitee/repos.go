@@ -111,6 +111,11 @@ func (p *Provider) ForkRepo(ctx context.Context, owner, repo string, opts provid
 	if opts.Organization != "" {
 		forkOpts.Organization = gitee.String(opts.Organization)
 	}
+	if opts.Name != "" {
+		// The SDK exposes Name/Path; the unified contract's Name used to be
+		// dropped silently (same defect class as GitCode, issue #87).
+		forkOpts.Name = gitee.String(opts.Name)
+	}
 	r, _, err := p.client.Repositories.CreateFork(ctx, backendutil.Esc(owner), backendutil.Esc(repo), forkOpts)
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitee, "ForkRepo", err)

@@ -266,3 +266,58 @@ func TestGoGit_GetBranchSyncInfo_UnrelatedHistories(t *testing.T) {
 	assert.NotZero(t, ahead+behind,
 		"两侧历史无关时不能报 (0,0) —— 那会让上层误判成\"已同步\",漂移再也检测不到")
 }
+
+// TestGoGit_Rebase_DirtyWorktree_Refused pins the rebase guard: the gogit
+// implementation hard-resets the worktree to `onto`, so uncommitted edits
+// would be silently discarded. Native `git rebase` refuses; this backend must
+// too (same contract as CherryPick/Checkout).
+func TestGoGit_Rebase_DirtyWorktree_Refused(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	repo := createTestRepo(t)
+	commitFile(t, repo, "a.txt", "base", "base")
+	gitOutput(t, repo, "checkout", "-b", "feature")
+	commitFile(t, repo, "f.txt", "feature", "feature")
+	gitOutput(t, repo, "checkout", "-")
+	commitFile(t, repo, "m.txt", "main", "main")
+
+	before := currentBranch(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Rebase(context.Background(), repo, "feature"); !errors.Is(err, ErrDirtyWorktree) {
+		t.Fatalf("err = %v, want ErrDirtyWorktree", err)
+	}
+	if got := currentBranch(t, repo); got != before {
+		t.Errorf("HEAD moved on a refused rebase: %q -> %q", before, got)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "a.txt")); err != nil || string(data) != "dirty" {
+		t.Fatalf("uncommitted work lost: data=%q err=%v", data, err)
+	}
+}
+
+// TestGoGit_Merge_NonFF_DirtyWorktree_Refused pins the non-fast-forward
+// merge guard: applyChangesToWorktree overwrites paths wholesale, so
+// uncommitted edits would be discarded. Native `git merge` refuses.
+func TestGoGit_Merge_NonFF_DirtyWorktree_Refused(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	repo := createTestRepo(t)
+	commitFile(t, repo, "a.txt", "base", "base")
+	gitOutput(t, repo, "checkout", "-b", "feature")
+	commitFile(t, repo, "f.txt", "feature", "feature")
+	gitOutput(t, repo, "checkout", "-")
+	commitFile(t, repo, "m.txt", "main", "main")
+
+	before := currentBranch(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Merge(context.Background(), repo, "feature", MergeOptions{}); !errors.Is(err, ErrDirtyWorktree) {
+		t.Fatalf("err = %v, want ErrDirtyWorktree", err)
+	}
+	if got := currentBranch(t, repo); got != before {
+		t.Errorf("HEAD moved on a refused merge: %q -> %q", before, got)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "a.txt")); err != nil || string(data) != "dirty" {
+		t.Fatalf("uncommitted work lost: data=%q err=%v", data, err)
+	}
+}

@@ -99,6 +99,9 @@ func testCILogsFailed(t *testing.T, h Harness) {
 	if err != nil {
 		t.Fatalf("ListFailedJobLogs on failed commit: %v", err)
 	}
+	if len(logs) == 0 {
+		t.Fatal("ListFailedJobLogs returned zero logs for a fixture containing a failed job — converter drift or vacuous success")
+	}
 	for _, l := range logs {
 		if l.Name == "" {
 			t.Errorf("JobLog.Name must be non-empty: %+v", l)

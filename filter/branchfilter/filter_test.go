@@ -260,3 +260,20 @@ func TestMatch_StarDoesNotCrossSlash_PathSemantics(t *testing.T) {
 		t.Error("`feature/*/*` must match two levels")
 	}
 }
+
+// TestPatterns_ReturnsCopy pins encapsulation: mutating the returned slice
+// must not change the filter's matching behavior.
+func TestPatterns_ReturnsCopy(t *testing.T) {
+	f := mustNew(t, "main,release-*")
+	got := f.Patterns()
+	if len(got) != 2 {
+		t.Fatalf("Patterns() = %v", got)
+	}
+	got[0] = "definitely-not-main"
+	if !f.Match("main") {
+		t.Fatal("mutating Patterns() output changed matching behavior")
+	}
+	if f.Match("definitely-not-main") {
+		t.Fatal("mutating Patterns() output injected a pattern")
+	}
+}

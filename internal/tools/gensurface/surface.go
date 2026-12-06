@@ -194,6 +194,11 @@ type listedPkg struct {
 	ImportPath string
 	Dir        string
 	GoFiles    []string
+	// Host-dependent sources must fail loudly: the golden is compared on
+	// every OS in CI, and silently omitting OS/build-tagged files would make
+	// the extracted surface host-dependent (the guard's exact opposite).
+	IgnoredGoFiles []string
+	CgoFiles       []string
 }
 
 // listPackages runs one batched `go list -json` over the given import paths
@@ -235,11 +240,21 @@ func listPackages(dir string, importPaths []string) (map[string]listedPkg, error
 	return out, nil
 }
 
+// hasHostDependentSources reports whether the listed package contains files
+// excluded on this host (OS/build tags) or cgo sources.
+func hasHostDependentSources(pkg listedPkg) bool {
+	return len(pkg.IgnoredGoFiles) > 0 || len(pkg.CgoFiles) > 0
+}
+
 // parsePackage extracts the exported surface of one listed package: parse
 // each GoFile, keep exported declarations, render, sort. This is the only
 // per-file extraction path in the repo — both tool and guard reach it via
 // ExtractPackages.
 func parsePackage(pkg listedPkg) ([]string, error) {
+	if hasHostDependentSources(pkg) {
+		return nil, fmt.Errorf("package %s has host-dependent sources (ignored=%v cgo=%v): the v1 golden must be host-independent",
+			pkg.ImportPath, pkg.IgnoredGoFiles, pkg.CgoFiles)
+	}
 	fset := token.NewFileSet()
 	var out []string
 	for _, f := range pkg.GoFiles {
@@ -285,12 +300,27 @@ func unexportedReceiver(d *ast.FuncDecl) bool {
 	if d.Recv == nil || len(d.Recv.List) == 0 {
 		return false
 	}
-	t := d.Recv.List[0].Type
-	if star, ok := t.(*ast.StarExpr); ok {
-		t = star.X
+	return unexportedReceiverType(d.Recv.List[0].Type)
+}
+
+// unexportedReceiverType unwraps pointer and generic-instantiation layers
+// (hidden[T], *hidden[T]) before checking the receiver type's first
+// identifier. Generic receivers are legal Go; missing them would leak the
+// exported methods of unexported generic types into the golden.
+func unexportedReceiverType(expr ast.Expr) bool {
+	for {
+		switch t := expr.(type) {
+		case *ast.StarExpr:
+			expr = t.X
+		case *ast.IndexExpr:
+			expr = t.X
+		case *ast.IndexListExpr:
+			expr = t.X
+		default:
+			id, ok := expr.(*ast.Ident)
+			return ok && !id.IsExported()
+		}
 	}
-	id, ok := t.(*ast.Ident)
-	return ok && !id.IsExported()
 }
 
 // stripUnexportedMembers removes unexported fields (struct) and unexported

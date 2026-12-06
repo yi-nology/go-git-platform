@@ -270,6 +270,8 @@ func Divergences(displayName string) []provider.Divergence {
 			Reason: fmt.Sprintf("%s payloads expose no merge base; BaseSHA carries the target-branch tip instead (StartSHA equals BaseSHA), as does every other method returning a change request.", displayName)},
 		{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "BaseSHA", Kind: provider.DivergenceMapping,
 			Reason: "See GetCR."},
+		{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "opts.SourceBranch, opts.TargetBranch", Kind: provider.DivergenceMapping,
+			Reason: "The family list endpoint has no head-ref filter: both filters are applied client-side to the served page (a filtered page can be short while later pages still match), same shape as GitHub's SourceBranch post-filter (issue #78)."},
 		{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "State (merged)", Kind: provider.DivergenceMapping,
 			Reason: "The family's list filter has no merged vocabulary: State=merged fetches the closed superset (closed+merged mixed) and no post-filter narrows it — consumers disambiguate via the returned CR's State (ConvertPR maps the merged flag). GetCR stays exact. Registered here instead of living in a code comment only (issue #59); GitCode post-filters the superset into the precise merged set instead."},
 		{Capability: "IssueManager", Method: "ListIssues", Field: "opts.Sort, opts.Direction", Kind: provider.DivergenceIgnore,

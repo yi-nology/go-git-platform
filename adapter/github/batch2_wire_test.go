@@ -449,3 +449,51 @@ func TestGetArchive_CrossHostRedirect_NoCredentialLeak(t *testing.T) {
 	assert.Empty(t, objectStoreAuth, "第二跳(跨 host 对象存储)不得带 Authorization")
 	assert.NotContains(t, objectStoreQuery, "token", "第二跳 query 不得带令牌参数")
 }
+
+// TestUpdateBranchProtection_PreservesAppChecks pins the modern checks-array
+// preservation: an explicit RequiredStatusChecks=true must keep the current
+// app-bound `checks` list. Rebuilding the object with only Contexts dropped
+// every check (or made GitHub reject the PUT with neither field populated).
+func TestUpdateBranchProtection_PreservesAppChecks(t *testing.T) {
+	rec := &wireRecorder{}
+	current := currentProtectionResponse()
+	current.RequiredStatusChecks.Checks = &[]*sdkgithub.RequiredStatusCheck{
+		{Context: "ci/build", AppID: new(int64(1))},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v3/repos/owner/repo/branches/main/protection", func(w http.ResponseWriter, r *http.Request) {
+		body := readAllBody(t, r)
+		rec.record(r, body)
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(current)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(putProtectionResponse())
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p := newTestProvider(t, srv.URL)
+
+	enabled := true
+	_, err := p.UpdateBranchProtection(context.Background(), "owner", "repo", "main",
+		provider.UpdateBranchProtectionOptions{RequiredStatusChecks: &enabled})
+	require.NoError(t, err)
+
+	var putBody string
+	for _, req := range rec.all() {
+		if req.Method == http.MethodPut {
+			putBody = req.Body
+		}
+	}
+	require.NotEmpty(t, putBody, "expected a protection PUT")
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal([]byte(putBody), &body))
+	sc, _ := body["required_status_checks"].(map[string]any)
+	require.NotNil(t, sc)
+	checks, _ := sc["checks"].([]any)
+	require.Len(t, checks, 1, "app-bound checks must survive an explicit enable (body=%s)", putBody)
+	first, _ := checks[0].(map[string]any)
+	assert.Equal(t, "ci/build", first["context"])
+	assert.InEpsilon(t, 1, first["app_id"], 0)
+}

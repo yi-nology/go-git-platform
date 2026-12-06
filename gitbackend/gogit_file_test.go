@@ -299,3 +299,55 @@ func TestGoGit_CheckoutFiles_SymlinkRecreatedAsLink(t *testing.T) {
 		t.Errorf("expected link target a.txt, got %q (%v)", target, err)
 	}
 }
+
+// TestGoGit_CheckoutFiles_DoesNotWriteThroughSymlink pins the symlink-swap
+// safety: restoring a regular-file entry over a worktree symlink must replace
+// the link, never follow it to its target (a commit that turns a tracked
+// symlink into a file would otherwise be an arbitrary-file-write primitive).
+func TestGoGit_CheckoutFiles_DoesNotWriteThroughSymlink(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	repo := createTestRepo(t)
+
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victim, []byte("SAFE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, repo, "a.txt", "target", "add a")
+	if err := os.Symlink(victim, filepath.Join(repo, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	gitOutput(t, repo, "add", "link")
+	gitOutput(t, repo, "commit", "-m", "add link")
+	linkCommit := headHash(t, repo)
+
+	// Commit a version where "link" is a regular file...
+	if err := os.Remove(filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	fileCommit := commitFile(t, repo, "link", "pwned", "replace link with file")
+
+	// ...then put the symlink back in the worktree and check out the file
+	// version over it.
+	gitOutput(t, repo, "checkout", linkCommit, "--", "link")
+	if fi, err := os.Lstat(filepath.Join(repo, "link")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("setup: expected a symlink, got %v (%v)", fi, err)
+	}
+
+	if err := b.CheckoutFiles(context.Background(), repo, fileCommit, []string{"link"}); err != nil {
+		t.Fatalf("CheckoutFiles: %v", err)
+	}
+	if data, err := os.ReadFile(victim); err != nil || string(data) != "SAFE" {
+		t.Fatalf("symlink target was written through: content=%q err=%v", data, err)
+	}
+	fi, err := os.Lstat(filepath.Join(repo, "link"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("link entry should have been replaced by a regular file")
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "link")); err != nil || string(data) != "pwned" {
+		t.Fatalf("worktree file = %q (%v), want pwned", data, err)
+	}
+}

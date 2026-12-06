@@ -287,25 +287,34 @@ func worktreeFilePatch(repo *git.Repository, headTree *object.Tree, repoPath, pa
 	fullPath := filepath.Join(repoPath, path)
 	newContent := ""
 	exists := false
-	if data, rerr := os.ReadFile(fullPath); rerr == nil { //nolint:gosec // 受控仓库路径
-		newContent = string(data)
+	toMode := filemode.Regular
+	if fi, lerr := os.Lstat(fullPath); lerr == nil { //nolint:gosec // 受控仓库路径
 		exists = true
+		switch {
+		case fi.Mode()&os.ModeSymlink != 0:
+			// A symlink's diff content is its target STRING, not the target
+			// file's bytes: os.ReadFile would follow the link (which also
+			// made the old ModeSymlink branch dead, since os.Stat follows)
+			// and leak readable local file contents into the patch.
+			toMode = filemode.Symlink
+			if target, rerr := os.Readlink(fullPath); rerr == nil {
+				newContent = target
+			}
+		case fi.Mode()&0o111 != 0:
+			toMode = filemode.Executable
+			if data, rerr := os.ReadFile(fullPath); rerr == nil {
+				newContent = string(data)
+			}
+		default:
+			if data, rerr := os.ReadFile(fullPath); rerr == nil {
+				newContent = string(data)
+			}
+		}
 	}
 	if !tracked {
 		// index 不跟踪：按删除呈现（磁盘上的未跟踪同名文件不参与 diff）
 		newContent = ""
 		exists = false
-	}
-
-	toMode := filemode.Regular
-	if exists {
-		if st, serr := os.Stat(fullPath); serr == nil {
-			if st.Mode()&os.ModeSymlink != 0 {
-				toMode = filemode.Symlink
-			} else if st.Mode()&0o111 != 0 {
-				toMode = filemode.Executable
-			}
-		}
 	}
 
 	fp := &simpleFilePatch{

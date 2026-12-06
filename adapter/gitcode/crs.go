@@ -2,6 +2,7 @@ package gitcode
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -49,32 +50,32 @@ func (p *Provider) GetCR(ctx context.Context, owner, repo, number string) (*mode
 // 短页判断分页终点，语义不受影响）。
 func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]*model.ChangeRequest, *int, error) {
 	opts.Page, opts.PerPage = provider.NormalizePageOpts(opts.Page, opts.PerPage)
-	// **未指定状态(零值)⇒ 不过滤**(平台上不加 state = 全部)。
-	// 以前默认 "open" ⇒ closed/merged 的 PR **静默丢失**。
-	var state gitcode.PullRequestState
-	switch opts.State {
-	case model.CRStateClosed:
-		state = gitcode.PullRequestStateClosed
-	case model.CRStateMerged:
-		state = gitcode.PullRequestStateClosed
-	case model.CRStateOpened:
-		state = gitcode.PullRequestStateOpen
+	var prs []*gitcode.PullRequest
+	var err error
+	if opts.State == model.CRStateMerged {
+		// The merged filter is a client-side refinement over the closed
+		// superset. Fill the caller's page from the filtered stream: a plain
+		// post-filter would return short/empty pages while later source
+		// pages still hold merged rows, and callers stop on short pages
+		// (silent data loss).
+		prs, err = p.listMergedCRPage(ctx, opts.Owner, opts.Repo, opts.Page, opts.PerPage)
+	} else {
+		// **未指定状态(零值)⇒ 不过滤**(平台上不加 state = 全部)。
+		// 以前默认 "open" ⇒ closed/merged 的 PR **静默丢失**。
+		var state gitcode.PullRequestState
+		switch opts.State {
+		case model.CRStateClosed:
+			state = gitcode.PullRequestStateClosed
+		case model.CRStateOpened:
+			state = gitcode.PullRequestStateOpen
+		}
+		prs, err = p.client.ListPullRequests(ctx, opts.Owner, opts.Repo, gitcode.ListPullRequestsOptions{
+			ListOptions: gitcode.ListOptions{Page: opts.Page, PerPage: opts.PerPage},
+			State:       state,
+		})
 	}
-	prs, err := p.client.ListPullRequests(ctx, opts.Owner, opts.Repo, gitcode.ListPullRequestsOptions{
-		ListOptions: gitcode.ListOptions{Page: opts.Page, PerPage: opts.PerPage},
-		State:       state,
-	})
 	if err != nil {
 		return nil, nil, provider.Wrap(model.PlatformGitCode, "ListCRs", err)
-	}
-	if opts.State == model.CRStateMerged {
-		merged := make([]*gitcode.PullRequest, 0, len(prs))
-		for _, pr := range prs {
-			if pr != nil && pr.Merged {
-				merged = append(merged, pr)
-			}
-		}
-		prs = merged
 	}
 	result := make([]*model.ChangeRequest, 0, len(prs))
 	for _, pr := range prs {
@@ -84,6 +85,46 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 	// is reported as unknown (nil) instead of being faked from the page
 	// length.
 	return result, nil, nil
+}
+
+// mergedScanMaxSourcePages bounds the closed-superset scan behind a merged
+// page request. Exceeding it fails loudly rather than truncating silently.
+const mergedScanMaxSourcePages = 100
+
+// listMergedCRPage returns the page-th page of the merged-filtered stream,
+// reading as many closed-superset pages as needed.
+func (p *Provider) listMergedCRPage(ctx context.Context, owner, repo string, page, perPage int) ([]*gitcode.PullRequest, error) {
+	skip := (page - 1) * perPage
+	out := make([]*gitcode.PullRequest, 0, perPage)
+	seen := 0
+	for srcPage := 1; srcPage <= mergedScanMaxSourcePages; srcPage++ {
+		batch, err := p.client.ListPullRequests(ctx, owner, repo, gitcode.ListPullRequestsOptions{
+			ListOptions: gitcode.ListOptions{Page: srcPage, PerPage: provider.MaxPerPage},
+			State:       gitcode.PullRequestStateClosed,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, pr := range batch {
+			if pr == nil || !pr.Merged {
+				continue
+			}
+			if seen >= skip && len(out) < perPage {
+				out = append(out, pr)
+			}
+			seen++
+			if len(out) == perPage {
+				return out, nil
+			}
+		}
+		if len(batch) < provider.MaxPerPage {
+			return out, nil // superset exhausted
+		}
+	}
+	if len(out) < perPage {
+		return nil, fmt.Errorf("merged CR scan exceeded %d source pages (page=%d perPage=%d)", mergedScanMaxSourcePages, page, perPage)
+	}
+	return out, nil
 }
 
 // MergeCR implements provider.ChangeRequestManager.

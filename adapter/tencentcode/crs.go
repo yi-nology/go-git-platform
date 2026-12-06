@@ -2,6 +2,7 @@ package tencentcode
 
 import (
 	"context"
+	"strings"
 
 	gongfeng "github.com/yi-nology/go-gongfeng"
 
@@ -26,6 +27,11 @@ func (p *Provider) CreateCR(ctx context.Context, opts provider.CreateCROptions) 
 	}
 	if opts.Description != "" {
 		createOpts.Description = gongfeng.Ptr(opts.Description)
+	}
+	if len(opts.Labels) > 0 {
+		// The SDK carries Labels as a comma-joined string; the create path
+		// used to drop the field entirely.
+		createOpts.Labels = gongfeng.Ptr(strings.Join(opts.Labels, ","))
 	}
 	mr, _, err := p.client.MergeRequests.CreateMergeRequest(ctx, pid, createOpts)
 	if err != nil {

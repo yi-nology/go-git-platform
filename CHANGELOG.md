@@ -4,11 +4,75 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.5.2] - 2026-12-06
+
+### Security
+
+- **TencentCode TLS 证书校验曾被无条件关闭（P0）**——`tencentTLS12Transport`
+  对所有请求硬编码 `InsecureSkipVerify: true`，与 `cfg.SkipTLS` 无关，令牌
+  与负载可被 MITM。现在校验默认开启，仅 `SkipTLS` 显式开启时关闭（回归
+  测试钉住默认值）。
+- **GitHub job-log 第二跳不再携带平台令牌**——预签名日志地址在外部主机且
+  无需认证；原实现走认证 SDK client，令牌会被发到日志主机。现在与
+  archive/release-asset 第二跳一致走无认证 `followClient`（端到端钉子断言
+  第二跳无 Authorization）。
+- **GitLab 分支保护 code-owner 门禁真实落线**——`RequireCodeOwnerReviews`
+  此前在 create/update 被静默丢弃、读侧恒 nil，尽管 SDK/wire 有
+  `code_owner_approval_required`；现已三向映射并删除错误的 ignore 台账。
+
+### Fixed
+
+- **gitea/forgejo `CreateCommitStatus` 不再把 `failure` 写成 `pending`**
+  ——写侧映射缺 `"failure"` 键（统一模型值），失败门禁被报成进行中；补键
+  并保留 `"failed"` 别名。
+- **gitea/forgejo `ListCRs` 兑现 SourceBranch/TargetBranch 过滤**——此前
+  两个统一过滤参数被完全忽略；现在按服务页客户端过滤，并登记 mapping
+  台账（短页形态与 GitHub #78 同型）。
+- **GitHub `CreateDiscussion` 补必填 `commit_id` 与多行锚点**——
+  go-github 的 `commit_id` 无 omitempty，旧实现发空串导致 422；现在
+  `HeadSHA` → commit_id、`StartNewLine` → start_line/start_side，并登记
+  BaseSHA/StartSHA 的 mapping 台账。
+- **GitHub `UpdateBranchProtection` 保留 App-bound checks**——显式启用
+  `RequiredStatusChecks` 时只回填 contexts 会清空现代 `checks` 数组；
+  现在一并保留。
+- **TencentCode `CreateWebhook` 映射 secret**——创建路径此前丢弃
+  `opts.Secret`（更新路径已映射），钩子在平台侧无签名密钥。
+- **TencentCode `CreateCR` 映射 labels**——SDK `Labels *string` 支持，
+  旧实现静默丢弃。
+- **Gitee `ForkRepo` 映射 Name**——`CreateForkOptions.Name` 可用，旧实现
+  只传 Organization，重命名 fork 静默失效（GitCode #87 同类）。
+- **Gitee `ListWebhooks` 全量翻页**——旧实现单次默认页请求，超过平台页
+  大小的钩子静默丢失。
+- **Gitee issue 读写状态归一**——REST 读路径曾把 `progressing`/
+  `rejected` 等平台词表原样透出；现在与 webhook 解析共用归一规则
+  （closed/reject* → closed，其余 → open）。
+- **GitCode `ListCRs State=merged` 分页填充**——旧实现页内后过滤可能返回
+  空/短页而后续源页仍有 merged 行，调用方按短页停止导致静默丢数据；现在
+  从 closed 超集流中填满请求页（扫描上限 100 源页，超限报错不截断），并
+  登记 mapping 台账。
+- **gitbackend 符号链接写穿与脏工作区丢失（深挖 P1）**——worktree 写入
+  普通文件前先移除既有符号链接（防任意文件写）；gogit `Rebase` 与非快进
+  `Merge` 增加脏工作区预检（`ErrDirtyWorktree`，与 CherryPick/Checkout
+  对齐）；`Diff` 读侧改用 Lstat/Readlink（符号链接内容为 target 字符串，
+  不再泄漏目标文件字节）。
+- **gitbackend insecure 模式的凭证主机推导**——`-c http.sslVerify=false`
+  前缀被当成 positional，remote 名调用拿不到主机白名单；现已跳过前置
+  `-c` 对。
+- **gitbackend native `DeleteBranch` 分类**——当前分支删除不再误报
+  `ErrBranchNotFound`（rev-parse 预检 → `ErrBranchInUse`），other-worktree
+  的 checked-out 形态也归 `ErrBranchInUse`。
+- **contracttest 空断言收口**——CI 失败日志套件要求至少一条失败作业；
+  label 分页断言钉住请求的 page=1/per-page=10；suite 覆盖矩阵改为解析
+  `Run()` 的 AST（删一个 `t.Run` 即红，不再依赖手抄清单）。
+- **gensurface 守卫加固**——冻结包出现 OS/build-tag 或 cgo 文件时
+  fail-loud（金样必须 host-independent）；泛型接收者的未导出类型识别
+  补全。
+- **branchfilter `Patterns()` 返回副本**——调用方改返回切片不再能改变
+  匹配行为（`NewPatterns` 已对入参做防御拷贝）。
 
 ### Changed
 
-- **`mcp/go.mod` require 抬到 `v1.5.1`**——MCP 模块独立版本收尾为 `mcp/v1.5.1`（与合流后的 SDK 同号）。
+- **`mcp/go.mod` require 抬到 `v1.5.1`**——MCP 模块独立版本收尾为 `mcp/v1.5.1`；本版本随后抬到 `v1.5.2` 并发布 `mcp/v1.5.2`。
 
 ## [v1.5.1] - 2026-12-06
 

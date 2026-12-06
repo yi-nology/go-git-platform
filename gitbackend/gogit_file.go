@@ -293,6 +293,16 @@ func writeWorktreeFile(repoPath, relPath string, blob *object.Blob, mode filemod
 	}
 
 	perm := worktreeFileMode(mode)
+	// Replace an existing symlink instead of following it: a tracked link
+	// being restored as a regular file must not write through to its target
+	// (git checkout swaps the entry). Without this, a malicious commit that
+	// turns a symlink into a file becomes an arbitrary-file-write primitive
+	// over whatever the link points at.
+	if fi, lerr := os.Lstat(fullPath); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if rerr := os.Remove(fullPath); rerr != nil {
+			return oekiterrors.Wrap(rerr, "remove old symlink", "path", relPath)
+		}
+	}
 	// os.OpenFile with the final permission bits so freshly created files
 	// never sit at the wrong mode mid-write.
 	f, err := os.OpenFile(fullPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)

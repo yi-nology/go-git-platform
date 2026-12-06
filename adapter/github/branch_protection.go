@@ -198,6 +198,10 @@ func applyProtectionOverrides(req *github.ProtectionRequest, current *github.Pro
 			req.RequiredStatusChecks = &github.RequiredStatusChecks{Strict: strict}
 			if current.RequiredStatusChecks != nil {
 				req.RequiredStatusChecks.Contexts = current.RequiredStatusChecks.Contexts
+				// App-bound checks live in the modern `checks` array; dropping
+				// them on a mere enable silently clears the gate (or fails
+				// validation with neither contexts nor checks populated).
+				req.RequiredStatusChecks.Checks = current.RequiredStatusChecks.Checks
 			}
 		} else {
 			req.RequiredStatusChecks = nil

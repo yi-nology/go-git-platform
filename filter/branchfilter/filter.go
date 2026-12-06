@@ -131,7 +131,10 @@ func (f *BranchFilter) IsEmpty() bool {
 	return len(f.patterns) == 0
 }
 
-// Patterns returns the raw glob patterns that were used to create this filter.
+// Patterns returns a copy of the raw glob patterns that were used to create
+// this filter. The copy keeps the filter immutable from the outside: mutating
+// the returned slice must not change matching behavior (NewPatterns already
+// copies its input for the same reason).
 func (f *BranchFilter) Patterns() []string {
-	return f.patterns
+	return append([]string(nil), f.patterns...)
 }

@@ -1152,3 +1152,57 @@ func TestDownloadReleaseAsset_CrossHostRedirect_NoCredentialLeak(t *testing.T) {
 		t.Errorf("第二跳 query 不得带令牌参数,实际=%q", assetQuery)
 	}
 }
+
+// TestListFailedJobLogs_NoCredentialLeakOnPresignedHost pins the second-hop
+// auth boundary: the presigned log URL lives on another host and needs no
+// credentials, so the fetch must go through the token-less followClient.
+// Using the authenticated SDK client leaks the repo token to that host.
+func TestListFailedJobLogs_NoCredentialLeakOnPresignedHost(t *testing.T) {
+	logAuth := ""
+	logSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("log line\n"))
+	}))
+	defer logSrv.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			t.Error("first hop must carry platform credentials")
+		}
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/actions/runs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"workflow_runs": []any{map[string]any{
+					"id": 201, "name": "ci", "workflow_id": 11, "head_sha": "abc",
+				}},
+			})
+		case strings.HasSuffix(path, "/actions/runs/201/jobs"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"total_count": 1,
+				"jobs": []any{map[string]any{
+					"id": 9001, "name": "build", "conclusion": "failure",
+					"html_url": "https://example.com/jobs/9001",
+				}},
+			})
+		case strings.HasSuffix(path, "/actions/jobs/9001/logs"):
+			http.Redirect(w, r, logSrv.URL+"/raw", http.StatusFound)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		}
+	}))
+	defer srv.Close()
+
+	p := newTestProvider(t, srv.URL)
+	logs, err := p.ListFailedJobLogs(context.Background(), "owner", "repo", "abc")
+	if err != nil {
+		t.Fatalf("ListFailedJobLogs: %v", err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("want 1 failed job, got %d", len(logs))
+	}
+	if logAuth != "" {
+		t.Fatalf("presigned log host received Authorization %q — token leaked on the second hop", logAuth)
+	}
+}

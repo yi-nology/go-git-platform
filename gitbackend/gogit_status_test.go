@@ -3,6 +3,8 @@ package gitbackend
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -70,5 +72,45 @@ func TestGoGit_MergeBase_UnresolvableRev(t *testing.T) {
 	_, err := b.MergeBase(context.Background(), repo, "no-such-branch", currentBranch(t, repo))
 	if err == nil || !errors.Is(err, errCannotResolveRev) {
 		t.Fatalf("expected a cannot-resolve error, got %v", err)
+	}
+}
+
+// TestGoGit_Diff_SymlinkUsesTargetString pins the symlink diff semantics: a
+// symlink's content is its target string. os.Stat/os.ReadFile followed the
+// link, so the old ModeSymlink branch was dead and the patch leaked the
+// target file's bytes instead of the link target text (native git shows the
+// target string).
+func TestGoGit_Diff_SymlinkUsesTargetString(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	repo := createTestRepo(t)
+
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOPSECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(repo, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	gitOutput(t, repo, "add", "link")
+	gitOutput(t, repo, "commit", "-m", "add link")
+
+	// Change the link target without committing.
+	if err := os.Remove(filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("new-target", filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	diff, err := b.Diff(context.Background(), repo, DiffOptions{})
+	if err != nil {
+		t.Fatalf("Diff: %v", err)
+	}
+	if strings.Contains(diff, "TOPSECRET") {
+		t.Fatalf("diff leaked the symlink target file's contents:\n%s", diff)
+	}
+	if !strings.Contains(diff, "new-target") {
+		t.Fatalf("diff does not carry the link target string:\n%s", diff)
 	}
 }

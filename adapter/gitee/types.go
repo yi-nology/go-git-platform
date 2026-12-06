@@ -413,6 +413,17 @@ func convertLabel(l *gitee.Label) *model.Label {
 	}
 }
 
+// normalizeIssueState maps Gitee's wider vocabulary (open/progressing/
+// rejected/closed…) onto the unified two-value enum. Anything closed/reject*
+// is closed, everything else open — the same rule the webhook parser already
+// applies; REST reads used to leak values like "rejected" verbatim.
+func normalizeIssueState(state string) model.IssueState {
+	if strings.HasPrefix(state, "closed") || strings.HasPrefix(state, "reject") {
+		return model.IssueStateClosed
+	}
+	return model.IssueStateOpen
+}
+
 // convertIssue maps the SDK Issue model to a model.Issue. Gitee issue
 // numbers are alphanumeric strings, carried as-is.
 func convertIssue(i *gitee.Issue) *model.Issue {
@@ -423,7 +434,7 @@ func convertIssue(i *gitee.Issue) *model.Issue {
 		Number:    deref(i.Number),
 		Title:     deref(i.Title),
 		Body:      deref(i.Body),
-		State:     model.IssueState(deref(i.State)),
+		State:     normalizeIssueState(deref(i.State)),
 		WebURL:    deref(i.HTMLURL),
 		CreatedAt: parseGiteeTime(i.CreatedAt),
 		UpdatedAt: parseGiteeTime(i.UpdatedAt),

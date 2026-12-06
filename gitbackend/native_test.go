@@ -627,3 +627,20 @@ func TestNative_GetCommitsBetween_EmptyFrom(t *testing.T) {
 		t.Fatalf("newest-first violated: first = %q", commits[0].Message)
 	}
 }
+
+// TestNative_DeleteBranch_Classification pins the checked-out-branch
+// classification: git's "Cannot delete branch 'x' checked out at ..." must
+// be ErrBranchInUse, not ErrBranchNotFound (the old stderr classifier matched
+// the word "branch" and mislabelled every delete failure).
+func TestNative_DeleteBranch_Classification(t *testing.T) {
+	b := newTestNativeBackend(t)
+	repo := createTestRepo(t)
+	cur := currentBranch(t, repo)
+
+	if err := b.DeleteBranch(context.Background(), repo, cur); !errors.Is(err, ErrBranchInUse) {
+		t.Fatalf("delete current branch: err = %v, want ErrBranchInUse", err)
+	}
+	if err := b.DeleteBranch(context.Background(), repo, "definitely-missing"); !errors.Is(err, ErrBranchNotFound) {
+		t.Fatalf("delete missing branch: err = %v, want ErrBranchNotFound", err)
+	}
+}

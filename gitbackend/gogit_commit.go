@@ -353,6 +353,13 @@ func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts 
 	if err != nil {
 		return newGitError("Merge", repoPath, "", err)
 	}
+	// Dirty worktree refuses the merge: applyChangesToWorktree overwrites
+	// paths wholesale, so uncommitted edits would be silently discarded —
+	// native `git merge` refuses with "Your local changes ... would be
+	// overwritten" instead (same guard as CherryPick/Checkout).
+	if st, serr := wt.Status(); serr == nil && !st.IsClean() {
+		return newGitError("Merge", repoPath, "", ErrDirtyWorktree)
+	}
 	if err := b.applyChangesToWorktree(repoPath, baseTree, branchTree, wt); err != nil {
 		return newGitError("Merge", repoPath, "", err)
 	}
@@ -542,6 +549,17 @@ func (b *GoGitBackend) Rebase(ctx context.Context, repoPath, onto string) error 
 	slices.Reverse(commits)
 
 	// Save rebase state
+	// Dirty worktree refuses the rebase before any state/ref mutation:
+	// Rebase hard-resets the worktree to `onto`, so uncommitted edits would
+	// vanish — native `git rebase` refuses the same way.
+	wt, err := repo.Worktree()
+	if err != nil {
+		return newGitError("Rebase", repoPath, "", err)
+	}
+	if st, serr := wt.Status(); serr == nil && !st.IsClean() {
+		return newGitError("Rebase", repoPath, "", ErrDirtyWorktree)
+	}
+
 	dir := rebaseStateDir(repoPath)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return oekiterrors.Wrap(err, "mkdir rebase state dir", "path", dir)
@@ -564,10 +582,6 @@ func (b *GoGitBackend) Rebase(ctx context.Context, repoPath, onto string) error 
 	// branch checkout (whose index would leak pre-rebase files into every
 	// replayed commit).
 	if err := repo.Storer.SetReference(plumbing.NewHashReference(head.Name(), ontoHash)); err != nil {
-		return newGitError("Rebase", repoPath, "", err)
-	}
-	wt, err := repo.Worktree()
-	if err != nil {
 		return newGitError("Rebase", repoPath, "", err)
 	}
 	if err := wt.Reset(&git.ResetOptions{Commit: ontoHash, Mode: git.HardReset}); err != nil {

@@ -78,7 +78,7 @@ func (p *Provider) SearchIssues(ctx context.Context, opts provider.SearchIssuesO
 			Number:    deref(issue.Number),
 			Title:     deref(issue.Title),
 			Body:      deref(issue.Body),
-			State:     model.IssueState(deref(issue.State)),
+			State:     normalizeIssueState(deref(issue.State)),
 			WebURL:    deref(issue.HTMLURL),
 			Labels:    labels,
 			Comments:  deref(issue.Comments),

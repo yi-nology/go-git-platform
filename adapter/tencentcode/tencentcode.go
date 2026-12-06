@@ -72,7 +72,7 @@ func New(cfg provider.Config) (provider.Provider, error) {
 	// rather than backendutil.HTTPTransport (which only flips
 	// InsecureSkipVerify).
 	transportClient := backendutil.NewTransportClient(cfg, baseURL+"/api/v3", transport.AuthStylePrivate,
-		transport.WithTransport(tencentTLS12Transport()))
+		transport.WithTransport(tencentTLS12Transport(cfg.SkipTLS)))
 
 	// The gongfeng SDK client points straight at the retrying round tripper:
 	// the pinned TLS transport lives inside the transport.Client, so the
@@ -116,14 +116,16 @@ func New(cfg provider.Config) (provider.Provider, error) {
 }
 
 // tencentTLS12Transport returns the transport Tencent 工蜂 requires: TLS 1.2
-// only, with a pinned cipher-suite allowlist, plus InsecureSkipVerify when the
-// caller opts into SkipTLS.
+// only, with a pinned cipher-suite allowlist. Certificate verification stays
+// ON unless the caller explicitly opts into SkipTLS — this transport is used
+// for every request, so an unconditional InsecureSkipVerify would expose
+// tokens and payloads to MITM.
 //
-//nolint:gosec // G402: InsecureSkipVerify is only set when the caller opts in via SkipTLS.
-func tencentTLS12Transport() *http.Transport {
+//nolint:gosec // G402: InsecureSkipVerify is gated by the skipTLS parameter (caller's cfg.SkipTLS).
+func tencentTLS12Transport(skipTLS bool) *http.Transport {
 	return &http.Transport{
 		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true,
+			InsecureSkipVerify: skipTLS,
 			MinVersion:         tls.VersionTLS12,
 			MaxVersion:         tls.VersionTLS12,
 			CipherSuites: []uint16{

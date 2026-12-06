@@ -109,7 +109,14 @@ func (p *Provider) DeleteWebhook(ctx context.Context, owner, repo string, webhoo
 
 // ListWebhooks implements provider.WebhookManager.
 func (p *Provider) ListWebhooks(ctx context.Context, owner, repo string) ([]*model.PlatformWebhook, error) {
-	hooks, _, err := p.client.Webhooks.List(ctx, backendutil.Esc(owner), backendutil.Esc(repo), &gitee.ListOptions{})
+	// Webhook lists are exhaustive: walk every page (the SDK forwards
+	// page/per_page; a single default-page request silently truncated
+	// repositories with more hooks than the platform's page size).
+	hooks, err := backendutil.AllPages(func(page int) ([]*gitee.Hook, error) {
+		list, _, lerr := p.client.Webhooks.List(ctx, backendutil.Esc(owner), backendutil.Esc(repo),
+			&gitee.ListOptions{Page: page, PerPage: provider.MaxPerPage})
+		return list, lerr
+	})
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitee, "ListWebhooks", err)
 	}
@@ -288,10 +295,7 @@ func (p *Provider) ParseWebhookEvent(r *http.Request, secret string) (*model.Nor
 		event.Type = runtime.EventTypeIssue + action
 		event.Action = action
 		if pl.Issue != nil {
-			state := model.IssueStateOpen
-			if strings.HasPrefix(pl.Issue.State, "closed") || strings.HasPrefix(pl.Issue.State, "reject") {
-				state = model.IssueStateClosed
-			}
+			state := normalizeIssueState(pl.Issue.State)
 			event.Issue = &model.Issue{
 				Number: pl.Issue.Number, Title: pl.Issue.Title, Body: pl.Issue.Body,
 				State:  state,

@@ -104,11 +104,19 @@ func (p *Provider) CreateDiscussion(ctx context.Context, owner, repo, number str
 	}
 	comment := &github.CreatePullRequestCommentRequest{
 		Body: opts.Body,
-		Path: opts.FilePath,
+		// commit_id is required by GitHub and has no omitempty in go-github:
+		// leaving it unset sends "commit_id":"" and the API rejects the
+		// comment. HeadSHA is the unified anchor the other backends use.
+		CommitID: opts.HeadSHA,
+		Path:     opts.FilePath,
 	}
 	if opts.NewLine > 0 {
 		comment.Line = new(opts.NewLine)
 		comment.Side = new("RIGHT")
+		if opts.StartNewLine > 0 && opts.StartNewLine < opts.NewLine {
+			comment.StartLine = new(opts.StartNewLine)
+			comment.StartSide = new("RIGHT")
+		}
 	} else if opts.OldLine > 0 {
 		comment.Line = new(opts.OldLine)
 		comment.Side = new("LEFT")

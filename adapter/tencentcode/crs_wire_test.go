@@ -2,6 +2,7 @@ package tencentcode_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -99,5 +100,27 @@ func TestMergeCR_IgnoredOptionsAreRegistered(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("MergeCR squash/remove-source-branch drop must be registered, ledger: %+v", p.Divergences())
+	}
+}
+
+// TestCreateCR_MapsLabels pins the create-side label mapping: the SDK carries
+// labels as a comma-joined string, but the adapter dropped the field.
+func TestCreateCR_MapsLabels(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		writeJSON(w, map[string]any{"iid": 7, "state": "opened", "title": "t"})
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	if _, err := p.CreateCR(context.Background(), provider.CreateCROptions{
+		Owner: "owner", Repo: "repo", SourceBranch: "a", TargetBranch: "b", Title: "t",
+		Labels: []string{"bug", "p1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if body["labels"] != "bug,p1" {
+		t.Fatalf("labels = %v, want bug,p1", body["labels"])
 	}
 }

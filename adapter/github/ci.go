@@ -87,7 +87,12 @@ func (p *Provider) jobLogTail(ctx context.Context, owner, repo string, jobID int
 	if err != nil {
 		return "", false
 	}
-	resp, err := p.client.Client().Do(req)
+	// The presigned log host needs no auth: use the token-less followClient
+	// (same as archive/release-asset second hops). p.client.Client() is the
+	// authenticated SDK client, whose transport applies Authorization to every
+	// fresh request — CrossHostRedirect only strips credentials on redirect-chain
+	// hops, so this separate GET would hand the repo token to the log host.
+	resp, err := p.followClient.Do(req)
 	if err != nil {
 		return "", false
 	}

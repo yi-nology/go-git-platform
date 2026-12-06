@@ -226,11 +226,15 @@ func assertListPaginationWire(t *testing.T, h LabelsHarness, requests *[]recorde
 		return
 	}
 	q := (*requests)[0].Query()
-	if q.Get("page") == "" {
-		t.Errorf("expected a non-empty %q query parameter, got request %q", "page", (*requests)[0].Path)
+	if got := q.Get("page"); got != "1" {
+		t.Errorf("page = %q, want %q (the subtest passes Page:1); request %q", got, "1", (*requests)[0].Path)
 	}
-	if q.Get("per_page") == "" && q.Get("limit") == "" {
-		t.Errorf("expected a %q or %q query parameter, got request %q", "per_page", "limit", (*requests)[0].Path)
+	perPage := q.Get("per_page")
+	if perPage == "" {
+		perPage = q.Get("limit")
+	}
+	if perPage != "10" {
+		t.Errorf("per_page/limit = %q, want %q (the subtest passes PerPage:10); request %q", perPage, "10", (*requests)[0].Path)
 	}
 }
 

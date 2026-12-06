@@ -138,3 +138,39 @@ func TestParseWebhookEvent_BranchDeletionNormalized(t *testing.T) {
 		t.Fatalf("正常 push 不得误判为删除, got type=%q sha=%q", ne.Type, ne.CommitSHA)
 	}
 }
+
+// TestListWebhooks_Paginates pins exhaustion: Gitee's hook list forwards
+// page/per_page, but the adapter made one default-page request — repos with
+// more hooks than the page size silently lost the remainder.
+func TestListWebhooks_Paginates(t *testing.T) {
+	var pages []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
+		var hooks []map[string]any
+		switch page {
+		case "1":
+			for i := 1; i <= 100; i++ {
+				hooks = append(hooks, map[string]any{"id": i, "url": "https://example.com/hook"})
+			}
+		case "2":
+			hooks = append(hooks, map[string]any{"id": 101, "url": "https://example.com/hook"})
+		default:
+			hooks = []map[string]any{}
+		}
+		writeJSON(w, hooks)
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	hooks, err := p.ListWebhooks(context.Background(), "owner", "repo")
+	if err != nil {
+		t.Fatalf("ListWebhooks: %v", err)
+	}
+	if len(hooks) != 101 {
+		t.Fatalf("got %d hooks, want 101 (pages seen: %v)", len(hooks), pages)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("pages requested = %v, want [1 2 3]", pages)
+	}
+}

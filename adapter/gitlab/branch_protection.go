@@ -40,6 +40,9 @@ func (p *Provider) CreateBranchProtection(ctx context.Context, owner, repo strin
 	protectOpts := &gitlab.ProtectRepositoryBranchesOptions{
 		Name:           new(opts.BranchName),
 		AllowForcePush: new(opts.AllowForcePushes),
+		// The SDK and wire expose code_owner_approval_required; dropping it
+		// silently created a protection without the code-owner gate.
+		CodeOwnerApprovalRequired: opts.RequireCodeOwnerReviews,
 	}
 	b, _, err := p.client.ProtectedBranches.ProtectRepositoryBranches(pidOf(owner, repo), protectOpts, gitlab.WithContext(ctx))
 	if err != nil {
@@ -53,6 +56,9 @@ func (p *Provider) UpdateBranchProtection(ctx context.Context, owner, repo, bran
 	updateOpts := &gitlab.UpdateProtectedBranchOptions{}
 	if opts.AllowForcePushes != nil {
 		updateOpts.AllowForcePush = opts.AllowForcePushes
+	}
+	if opts.RequireCodeOwnerReviews != nil {
+		updateOpts.CodeOwnerApprovalRequired = opts.RequireCodeOwnerReviews
 	}
 	b, _, err := p.client.ProtectedBranches.UpdateProtectedBranch(pidOf(owner, repo), branch, updateOpts, gitlab.WithContext(ctx))
 	if err != nil {
@@ -75,6 +81,9 @@ func convertProtectedBranch(b *gitlab.ProtectedBranch) *model.BranchProtection {
 	return &model.BranchProtection{
 		BranchName:       b.Name,
 		AllowForcePushes: b.AllowForcePush,
+		// The platform always reports the boolean; the pointer keeps the
+		// unified "platform says false" vs "platform omitted" distinction.
+		RequireCodeOwnerReviews: &b.CodeOwnerApprovalRequired,
 	}
 }
 

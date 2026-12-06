@@ -33,6 +33,8 @@ var divergences = []provider.Divergence{
 		Reason: "GitHub serves org repos from /orgs/{owner}/repos and user repos from /users/{owner}/repos with no unified endpoint: an Owner listing tries the org endpoint first and falls back to the user endpoint on 404, so both namespace kinds list without the caller knowing which one the login is (same org-first/user-fallback shape the gitea family registers — issue #92 retired its old search-based form)."},
 	{Capability: "IssueManager", Method: "UpdateIssue", Field: "opts.MilestonePatch", Kind: provider.DivergenceStub,
 		Reason: "go-github Milestone *int+omitempty 发不出 null 且无 detach 端点——patch 清空返回 provider.ErrClearNotSupported（非静默丢弃）。"},
+	{Capability: "DiffManager", Method: "CreateDiscussion", Field: "opts.BaseSHA, opts.StartSHA", Kind: provider.DivergenceMapping,
+		Reason: "GitHub review comments anchor via commit_id (opts.HeadSHA) + path/line/side; base_sha/start_sha are not part of this endpoint (GitLab-only positional addressing). Multi-line anchors use opts.StartNewLine as start_line."},
 }
 
 // Divergences returns the registered divergence ledger for the GitHub backend.

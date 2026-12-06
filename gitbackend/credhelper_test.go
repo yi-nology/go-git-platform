@@ -500,6 +500,7 @@ func TestCredentialHostsFor(t *testing.T) {
 	}{
 		{"argv url wins", []string{"ls-remote", "https://target.example.com/x.git"}, []string{"target.example.com"}},
 		{"remote name resolved from config", []string{"fetch", "--prune", "--tags", "origin"}, []string{"github.com"}},
+		{"insecure prefix: -c pair is not a positional", []string{"-c", "http.sslVerify=false", "fetch", "origin"}, []string{"github.com"}},
 		{"ssh url host", []string{"ls-remote", "ssh://git@sshhost:2222/x.git"}, []string{"sshhost:2222"}},
 		{"scp-like url", []string{"ls-remote", "git@scphost:x/y.git"}, []string{"scphost"}},
 		{"no positional falls back to all remotes", []string{"push"}, []string{"github.com", "internal"}},

@@ -58,12 +58,26 @@ func (b *NativeGitBackend) DeleteBranch(ctx context.Context, repoPath, branch st
 	if err := checkNameArg("DeleteBranch", branch); err != nil {
 		return err
 	}
+	// Refuse the checked-out branch before shelling out: git's stderr for
+	// that case ("Cannot delete branch 'x' checked out at ...") contains
+	// "branch", which the old `contains "branch" ⇒ not-found` classifier
+	// mislabelled. rev-parse runs locale-independent.
+	if cur, _, cerr := b.runGit(ctx, repoPath, []string{"rev-parse", "--abbrev-ref", "HEAD"}, AuthConfig{}); cerr == nil {
+		if strings.TrimSpace(cur) == branch {
+			return newGitError("DeleteBranch", repoPath, "", ErrBranchInUse)
+		}
+	}
 	_, stderr, err := b.runGit(ctx, repoPath, []string{"branch", "-D", "--", branch}, AuthConfig{})
 	if err != nil {
-		if strings.Contains(stderr, "not found") || strings.Contains(stderr, "branch") {
+		switch {
+		case strings.Contains(stderr, "not found"):
 			return newGitError("DeleteBranch", repoPath, stderr, ErrBranchNotFound)
+		case strings.Contains(stderr, "checked out"):
+			// Checked out in another worktree.
+			return newGitError("DeleteBranch", repoPath, stderr, ErrBranchInUse)
+		default:
+			return newGitError("DeleteBranch", repoPath, stderr, err)
 		}
-		return newGitError("DeleteBranch", repoPath, stderr, err)
 	}
 	return nil
 }

@@ -1,7 +1,11 @@
 package contracttest
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/yi-nology/go-git-platform/provider"
@@ -57,32 +61,20 @@ var coveredFamilies = map[string]string{
 	"TeamReviewManager":       "TeamReviewsSuite",
 }
 
+// nonFamilySuites are cross-cutting suites mounted by Run() that do not
+// correspond to a manager family in coveredFamilies.
+var nonFamilySuites = map[string]bool{
+	"DivergenceSuite":  true, // checks the divergence ledgers themselves
+	"ErrorClassSuite":  true, // error-classification matrix (401/403/409/429/5xx)
+	"OperationSuite":   true, // operation-level capability tri-state
+	"EnsureIssueSuite": true, // mutation/ensure semantics (not a manager family)
+}
+
 func TestRunCoverageMatrix(t *testing.T) {
-	// mountedSuites mirrors the t.Run list in Run() — kept in lockstep by
-	// the two directional checks below.
-	mountedSuites := map[string]bool{}
-	for _, sub := range []string{
-		"Platform", "ListRepos_Empty", "ListRepos_NonEmpty", "IsNotFound",
-		"Pagination_Normalized", "Retry_On5xx", "TokenSource_Rotation",
-		"ConditionalRequests", "Webhook_ValidateSignature", "Context_Cancel",
-		"Capabilities_Consistency", "DivergenceSuite",
-		// FaultInjection (3期 T3): platform-level fault-injection suite, not a
-		// manager family — no coveredFamilies row (same exemption shape as the
-		// other non-family Platform subtests above; no "Suite" suffix either).
-		"FaultInjection",
-		"LabelsSuite", "IssuesSuite", "ReviewsSuite", "MilestonesSuite",
-		"SearchSuite", "ReleaseSuite", "CommitStatusSuite", "NotificationsSuite",
-		"ReactionsSuite", "BranchProtectionsSuite", "CollaboratorsSuite",
-		"WebhookConfigSuite", "NotesSuite", "DeployKeysSuite", "RepoStatsSuite",
-		"UsersSuite", "CILogsSuite", "RepoTemplatesSuite",
-		"CRSuite", "BranchSuite", "CommitSuite", "DiffSuite", "FileSuite",
-		"GistsSuite", "StarredSuite",
-		"MigrationsSuite", "ReleaseAssetsSuite",
-		"DeploymentsSuite", "ForkSyncSuite",
-		"TeamReviewsSuite",
-	} {
-		mountedSuites[sub] = true
-	}
+	// mountedSuites is parsed from Run()'s actual t.Run calls, not a
+	// hand-maintained copy: deleting a suite from Run() while leaving the
+	// tables intact must turn this test red.
+	mountedSuites := mountedRunSubtests(t)
 
 	// Direction 1: every table row's suite must be mounted in Run().
 	for family, suite := range coveredFamilies {
@@ -101,12 +93,65 @@ func TestRunCoverageMatrix(t *testing.T) {
 				break
 			}
 		}
-		// DivergenceSuite checks the ledgers themselves (machine-readable
-		// registrations), not a manager family.
-		if !claimed && suite != "DivergenceSuite" && len(suite) > 5 && suite[len(suite)-5:] == "Suite" {
+		// Cross-cutting suites (ledger/error-class/operation/ensure) check
+		// contracts that are not manager families.
+		if !claimed && !nonFamilySuites[suite] && len(suite) > 5 && suite[len(suite)-5:] == "Suite" {
 			t.Errorf("Run() mounts %q but no manager family claims its coverage — add the family to coveredFamilies (or register the gap here)", suite)
 		}
 	}
+}
+
+// mountedRunSubtests parses contracttest.go and returns the name argument of
+// every t.Run(...) call inside the package-level Run function.
+func mountedRunSubtests(t *testing.T) map[string]bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "contracttest.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse contracttest.go: %v", err)
+	}
+	var runFn *ast.FuncDecl
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if ok && fd.Recv == nil && fd.Name.Name == "Run" {
+			runFn = fd
+			break
+		}
+	}
+	if runFn == nil {
+		t.Fatal("package-level Run function not found in contracttest.go")
+	}
+	out := make(map[string]bool)
+	ast.Inspect(runFn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Run" {
+			return true
+		}
+		if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "t" {
+			return true
+		}
+		if len(call.Args) == 0 {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			t.Fatalf("t.Run with non-literal name in Run(): %v", call.Args[0])
+		}
+		name, uerr := strconv.Unquote(lit.Value)
+		if uerr != nil {
+			t.Fatalf("unquote t.Run name %s: %v", lit.Value, uerr)
+		}
+		out[name] = true
+		return true
+	})
+	if len(out) == 0 {
+		t.Fatal("no t.Run subtests parsed from Run()")
+	}
+	return out
 }
 
 // uncoveredFamilies 历史缺口已清零 2C，新可选族先入 coveredFamilies——

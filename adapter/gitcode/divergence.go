@@ -37,6 +37,8 @@ var divergences = []provider.Divergence{
 		Reason: "GitCode's pull-update wire has no assignee field, and its /pulls/{n}/assignees routes manage reviewers (Assign/UnassignPullRequestReviewers), not assignees; a non-empty opts.Assignees is accepted and dropped."},
 	{Capability: "CILogManager", Method: "ListFailedJobLogs", Field: "", Kind: provider.DivergenceMapping,
 		Reason: "The v8 wire has no head_sha filter on the runs list; the SDK's FindActionRunByHeadSHA scans newest-first and returns only the single newest run matching the SHA, so failed jobs in other workflows' runs for the same commit are not attributed (GitHub/Gitea collect the latest run per workflow). Job status vocabulary is asserted case-insensitively (SDK fixtures show UPPERCASE COMPLETED/RUNNING; the failure word is inferred as FAILED); live validation of the vocabulary and the download-log route is pending."},
+	{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "opts.State (merged)", Kind: provider.DivergenceMapping,
+		Reason: "Merged has no list filter on the wire: the backend refines the closed superset client-side and fills the requested page from the filtered stream (scanning further closed pages as needed), so caller paging sees full merged pages instead of short ones."},
 	// 2A 三态 B 级（T6）：四处 patch 清空/置空在任何 HTTP 之前返回
 	// provider.ErrClearNotSupported（整调用失败、零请求）——wire 结构
 	// 不可表达且无清空侧端点。Kind 取 stub（能力缺席：错误 + 不碰

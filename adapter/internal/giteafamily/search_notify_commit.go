@@ -295,8 +295,13 @@ func CompareCommits(ctx context.Context, f Family, c CommitPort, owner, repo, ba
 
 // commitStatusStates maps the provider's write vocabulary onto the
 // family's status-state strings (empty/unknown defaults to pending).
+// "failure" is the unified model value (model.CommitStatusFailure); "failed"
+// is kept as an alias for callers using the platform spelling. Missing
+// "failure" used to fall through to pending — a failed gate reported as
+// in-flight.
 var commitStatusStates = map[string]string{
 	"success": "success",
+	"failure": "failure",
 	"failed":  "failure",
 	"pending": "pending",
 	"error":   "error",

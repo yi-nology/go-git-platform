@@ -145,7 +145,21 @@ func ListCRs(ctx context.Context, f Family, c PRPort, opts provider.ListCROption
 	}
 	crs := make([]*model.ChangeRequest, 0, len(prs))
 	for _, pr := range prs {
-		crs = append(crs, ConvertPR(pr, f))
+		cr := ConvertPR(pr, f)
+		if cr == nil {
+			continue
+		}
+		// The family list endpoint has no head-ref filter: apply the unified
+		// SourceBranch/TargetBranch filters to the served page (same shape as
+		// GitHub's SourceBranch post-filter, issue #78). A filtered page can
+		// be short while later pages still match.
+		if opts.SourceBranch != "" && cr.SourceBranch != opts.SourceBranch {
+			continue
+		}
+		if opts.TargetBranch != "" && cr.TargetBranch != opts.TargetBranch {
+			continue
+		}
+		crs = append(crs, cr)
 	}
 	// The family's list endpoints carry the total only in X-Total-Count;
 	// without the header the count is unknown and reported as nil rather
