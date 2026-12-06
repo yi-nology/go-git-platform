@@ -1,13 +1,12 @@
-# Real-environment smoke test (issue #119): manually dispatched only.
+# Real-environment smoke test (issue #119): manual dispatch + opt-in weekly patrol.
 #
-# The contract suites run against httptest fakes; this workflow is the
-# manual trigger that points the env-gated smoke test (smoke/) at a LIVE
-# platform so wire drift surfaces as a red run instead of waiting for a
-# human probe round. Strictly read-only probe families (smoke/probes.go):
-# repo | cr | webhook | pagination | errors | connection — no writes ever.
+# The contract suites run against httptest fakes; this workflow points the
+# env-gated smoke test (smoke/) at a LIVE platform so wire drift surfaces as
+# a red run instead of waiting for a human probe round. Strictly read-only
+# probe families (smoke/probes.go): repo | cr | webhook | pagination |
+# errors | connection — no writes ever.
 #
-# Secrets (spec §5 list — the repository currently has NONE configured;
-# until they are added every run SKIPs (env-gated), never fails):
+# Secrets (spec §5 list — the repository currently has NONE configured):
 #   GIT_PLATFORM_SMOKE_TOKEN_GITHUB      patrol token for GitHub
 #   GIT_PLATFORM_SMOKE_TOKEN_GITLAB      patrol token for GitLab
 #   GIT_PLATFORM_SMOKE_TOKEN_GITEA       patrol token for Gitea
@@ -18,6 +17,16 @@
 #   SMOKE_TOKEN                          fallback for any platform
 # Add one with: gh secret set GIT_PLATFORM_SMOKE_TOKEN_GITHUB   (etc.)
 # Dispatch: platform=all + families=all runs the full 7×6 patrol matrix.
+#
+# Strict mode (评审 2026-12-06 P2): a run that cannot probe must not report
+# green. Pass require_token=true on dispatch — or let the scheduled patrol
+# run, which forces it — and a missing secret fails the job with an explicit
+# "green-but-untested patrol" error instead of a SKIP.
+#
+# Weekly patrol: set the repository variable SMOKE_PATROL_ENABLED=true to
+# activate it. Until then scheduled runs are *skipped* (grey, not green and
+# not red). The patrol probes THIS repository on GitHub with all six
+# families, so it needs GIT_PLATFORM_SMOKE_TOKEN_GITHUB (or SMOKE_TOKEN).
 
 name: smoke
 
@@ -42,6 +51,13 @@ on:
         description: 'Optional base URL (self-hosted platforms)'
         required: false
         default: ''
+      require_token:
+        description: 'Fail instead of skipping when no token/target is configured'
+        type: boolean
+        default: false
+  schedule:
+    # Mondays 03:17 UTC. Effective only when SMOKE_PATROL_ENABLED=true.
+    - cron: '17 3 * * 1'
 
 permissions:
   contents: read
@@ -55,6 +71,9 @@ jobs:
     name: Smoke (${{ matrix.platform }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Weekly patrol is opt-in: without SMOKE_PATROL_ENABLED the scheduled run
+    # is skipped (grey), never a green-but-untested pass.
+    if: github.event_name != 'schedule' || vars.SMOKE_PATROL_ENABLED == 'true'
     strategy:
       # Patrol semantics: one platform going red must not cancel the rest
       # of the matrix — every unit reports its own verdict.
@@ -64,8 +83,9 @@ jobs:
         # platform names one platform the matrix collapses to that one
         # unit (default 'github' = the historical single run, zero behavior
         # change for existing dispatchers); '' or 'all' fans out to the
-        # seven-platform matrix.
-        platform: ${{ (github.event.inputs.platform == '' || github.event.inputs.platform == 'all') && fromJSON('["github","gitlab","gitea","forgejo","gitee","gitcode","tencentcode"]') || fromJSON(format('["{0}"]', github.event.inputs.platform)) }}
+        # seven-platform matrix. The scheduled patrol is always GitHub-only
+        # and targets this repository (free github token secret).
+        platform: ${{ github.event_name == 'schedule' && fromJSON('["github"]') || ((github.event.inputs.platform == '' || github.event.inputs.platform == 'all') && fromJSON('["github","gitlab","gitea","forgejo","gitee","gitcode","tencentcode"]') || fromJSON(format('["{0}"]', github.event.inputs.platform))) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -80,8 +100,9 @@ jobs:
         run: go version
 
       # Token selection: GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM> secret when it
-      # exists, falling back to SMOKE_TOKEN. A missing secret makes the test
-      # SKIP (env-gated), not fail — dispatch without secrets is a no-op.
+      # exists, falling back to SMOKE_TOKEN. Default dispatch skips when the
+      # secret is missing; strict mode (require_token=true, or any scheduled
+      # patrol) fails instead — a patrol that cannot run must never be green.
       - name: Run smoke test
         env:
           GIT_PLATFORM_SMOKE_PLATFORM: ${{ matrix.platform }}
@@ -101,8 +122,27 @@ jobs:
           platform="$(echo "${GIT_PLATFORM_SMOKE_PLATFORM}" | tr '[:lower:]' '[:upper:]')"
           token_var="GIT_PLATFORM_SMOKE_TOKEN_${platform}"
           token="${!token_var:-${SMOKE_TOKEN}}"
+
+          require=0
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.require_token }}" = "true" ]; then
+            require=1
+          fi
+
+          # Scheduled patrol: default to this repository on GitHub, all
+          # families. Manual dispatch keeps the operator-supplied target.
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            export GIT_PLATFORM_SMOKE_OWNER="${GIT_PLATFORM_SMOKE_OWNER:-${GITHUB_REPOSITORY%/*}}"
+            export GIT_PLATFORM_SMOKE_REPO="${GIT_PLATFORM_SMOKE_REPO:-${GITHUB_REPOSITORY#*/}}"
+            export GIT_PLATFORM_SMOKE_FAMILIES="${GIT_PLATFORM_SMOKE_FAMILIES:-all}"
+          fi
+
           if [ -z "${token}" ]; then
+            if [ "${require}" = "1" ]; then
+              echo "::error::strict smoke run requires ${token_var} or SMOKE_TOKEN; refusing to report a green-but-untested patrol"
+              exit 1
+            fi
             echo "::warning::no ${token_var} / SMOKE_TOKEN secret configured — the smoke test will skip"
           fi
           export GIT_PLATFORM_SMOKE_TOKEN="${token}"
+          export GIT_PLATFORM_SMOKE_REQUIRE="${require}"
           go test ./smoke/ -v -run TestSmoke -count=1

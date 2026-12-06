@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.4.0] - 2026-12-06
+
+### Added
+
+- **OperationSupport 扩到 21 个操作，覆盖各后端台账的全部方法级 stub
+  （评审 2026-12-06 P2）**——新增 16 个 `Operation` 常量：reaction 写/读
+  （add/remove/list × issue/cr comment）、`dismiss_review`、
+  `update_cr_labels`、`mark_notification_read`、
+  `mark_repo_notifications_read`、`list/get_branch_protection`、
+  `list_stargazers`/`list_forks`/`list_contributors`、
+  `get_release_archive`。派生规则：整方法级 stub（`DivergenceStub` 且
+  `Field` 为空）在对应平台自动 `Unsupported`；字段级 stub
+  （`UpdateIssue`/`UpdateCR` 的 patch 字段）不提升为操作——部分字段可用
+  时整 op 仍是 `Supported`，字段细节继续走 `IsStub`/台账。核心接口
+  （`ChangeRequestManager`/`ReleaseManager`）承载的 op 恒有门接口，仅
+  stub 台账能翻转。
+- **`provider.OperationForMethod(capability, method)`**——台账→操作反查，
+  供工具与契约测试使用；`OperationSuite` 新增维护红线：每个方法级 stub
+  都必须能反查到操作，否则套件红（新增 stub 忘扩操作枚举即被抓住）。
+
+### Changed
+
+- **Smoke 巡检诚实化（评审 P2）**——`GIT_PLATFORM_SMOKE_REQUIRE=1` 严格
+  模式：缺 token/owner/repo 时 Fail 而非 Skip；`smoke` workflow 新增
+  `require_token` 输入与每周定时巡检（周一 03:17 UTC，由仓库变量
+  `SMOKE_PATROL_ENABLED=true` 显式启用，未启用时 scheduled run 为
+  skipped 而非绿色）。定时巡检固定 GitHub + 本仓库 + 全六家族，缺 secret
+  直接失败——不再出现「长期绿灯但从未真跑」。
+- **`OperationSupport` 语义边界文档化**：`Supported` 只表示平台面支持且
+  未声明凭据限制，不是「当前 token 一定有权限」的承诺；凭据轴仅
+  `OperationCapable` 能静态声明，未声明者按 `ErrForbidden` 处理真实 403。
+
 ## [v1.3.0] - 2026-12-06
 
 ### Added

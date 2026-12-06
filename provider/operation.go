@@ -17,9 +17,37 @@ const (
 	OpUpdateGlobalInbox       Operation = "update_global_inbox"
 	OpGetSingleWebhook        Operation = "get_single_webhook"
 	OpUpdateSingleWebhook     Operation = "update_single_webhook"
+
+	// 2026-12-06 扩展批次（P2）：覆盖各后端台账里**整方法级 stub**
+	// （DivergenceStub 且 Field 为空）的全部方法，使操作级预检与平台
+	// 台账同源。字段级 stub（如 UpdateIssue/UpdateCR 的 patch 字段）
+	// 不提升为操作——它们只有部分字段不可用，整 op 仍是 Supported，
+	// 字段细节继续走 IsStub/台账。
+	OpAddCRCommentReaction       Operation = "add_cr_comment_reaction"
+	OpAddIssueCommentReaction    Operation = "add_issue_comment_reaction"
+	OpDismissReview              Operation = "dismiss_review"
+	OpGetBranchProtection        Operation = "get_branch_protection"
+	OpGetReleaseArchive          Operation = "get_release_archive"
+	OpListBranchProtections      Operation = "list_branch_protections"
+	OpListContributors           Operation = "list_contributors"
+	OpListCRCommentReactions     Operation = "list_cr_comment_reactions"
+	OpListForks                  Operation = "list_forks"
+	OpListIssueCommentReactions  Operation = "list_issue_comment_reactions"
+	OpListStargazers             Operation = "list_stargazers"
+	OpMarkNotificationRead       Operation = "mark_notification_read"
+	OpMarkRepoNotificationsRead  Operation = "mark_repo_notifications_read"
+	OpRemoveCRCommentReaction    Operation = "remove_cr_comment_reaction"
+	OpRemoveIssueCommentReaction Operation = "remove_issue_comment_reaction"
+	OpUpdateCRLabels             Operation = "update_cr_labels"
 )
 
 // OperationSupport 是操作级三态（2B）：平台轴与凭据轴分开表示。
+//
+// Supported 的语义边界（评审 2026-12-06 P2）：它表示**平台面支持且未
+// 声明凭据限制**，不是「当前 token 一定有权限」的承诺。凭据权限只有实现
+// OperationCapable 的 provider 能静态声明（CredentialDenied）；未声明的
+// provider 在真实调用收到 403 时按 ErrForbidden 处理，消费方不得把
+// Supported 当作授权判定。
 type OperationSupport uint8
 
 const (
@@ -53,6 +81,38 @@ var opRequirements = map[Operation]opRequirement{
 		iface: func(p Provider) bool { _, ok := p.(WebhookConfigManager); return ok }},
 	OpUpdateSingleWebhook: {capability: "WebhookConfigManager", method: "UpdateWebhook",
 		iface: func(p Provider) bool { _, ok := p.(WebhookConfigManager); return ok }},
+	OpAddIssueCommentReaction: {capability: "ReactionManager", method: "AddIssueCommentReaction",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpRemoveIssueCommentReaction: {capability: "ReactionManager", method: "RemoveIssueCommentReaction",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpAddCRCommentReaction: {capability: "ReactionManager", method: "AddCRCommentReaction",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpRemoveCRCommentReaction: {capability: "ReactionManager", method: "RemoveCRCommentReaction",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpListIssueCommentReactions: {capability: "ReactionManager", method: "ListIssueCommentReactions",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpListCRCommentReactions: {capability: "ReactionManager", method: "ListCRCommentReactions",
+		iface: func(p Provider) bool { _, ok := p.(ReactionManager); return ok }},
+	OpDismissReview: {capability: "ReviewManager", method: "DismissReview",
+		iface: func(p Provider) bool { _, ok := p.(ReviewManager); return ok }},
+	OpUpdateCRLabels: {capability: "ChangeRequestManager", method: "UpdateCRLabels",
+		iface: func(p Provider) bool { _, ok := p.(ChangeRequestManager); return ok }},
+	OpMarkNotificationRead: {capability: "NotificationManager", method: "MarkNotificationRead",
+		iface: func(p Provider) bool { _, ok := p.(NotificationManager); return ok }},
+	OpMarkRepoNotificationsRead: {capability: "NotificationManager", method: "MarkRepoNotificationsRead",
+		iface: func(p Provider) bool { _, ok := p.(NotificationManager); return ok }},
+	OpListBranchProtections: {capability: "BranchProtectionManager", method: "ListBranchProtections",
+		iface: func(p Provider) bool { _, ok := p.(BranchProtectionManager); return ok }},
+	OpGetBranchProtection: {capability: "BranchProtectionManager", method: "GetBranchProtection",
+		iface: func(p Provider) bool { _, ok := p.(BranchProtectionManager); return ok }},
+	OpListStargazers: {capability: "RepoStatsManager", method: "ListStargazers",
+		iface: func(p Provider) bool { _, ok := p.(RepoStatsManager); return ok }},
+	OpListForks: {capability: "RepoStatsManager", method: "ListForks",
+		iface: func(p Provider) bool { _, ok := p.(RepoStatsManager); return ok }},
+	OpListContributors: {capability: "RepoStatsManager", method: "ListContributors",
+		iface: func(p Provider) bool { _, ok := p.(RepoStatsManager); return ok }},
+	OpGetReleaseArchive: {capability: "ReleaseManager", method: "GetArchive",
+		iface: func(p Provider) bool { _, ok := p.(ReleaseManager); return ok }},
 }
 
 // AllOperations 返回种子操作全集（按值升序，每次返回新切片）——消费方
@@ -67,6 +127,20 @@ func AllOperations() []Operation {
 	}
 	slices.Sort(ops)
 	return ops
+}
+
+// OperationForMethod returns the operation backed by the given
+// (capability, method) pair. It bridges a backend's divergence ledger entry
+// to the operation-level preflight surface: contract tests use it to prove
+// that every method-scoped stub is representable as an operation. The table
+// is one-to-one today, so at most one operation matches.
+func OperationForMethod(capability, method string) (Operation, bool) {
+	for op, req := range opRequirements {
+		if req.capability == capability && req.method == method {
+			return op, true
+		}
+	}
+	return "", false
 }
 
 // DeriveOperationSupport 从既有单一真源推导操作级支持态（2B spec 2.2）：

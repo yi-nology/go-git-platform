@@ -136,7 +136,7 @@ BranchProtections 字段级脚注（issue #171）：`Contexts` /
 
 ### Real-environment smoke test
 
-The contract suites all run against httptest fakes; `smoke/` adds the env-gated live probe (issue #119): without credentials it skips in milliseconds, with them it runs two read-only calls (GetRepo + one page of ListRepos) against the real platform — the net that catches route/vocabulary wire drift.
+The contract suites all run against httptest fakes; `smoke/` adds the env-gated live probe (issue #119): without credentials it skips in milliseconds, with them it runs the read-only probe families (repo / cr / webhook / pagination / errors / connection) against the real platform — the net that catches route/vocabulary wire drift. Set `GIT_PLATFORM_SMOKE_REQUIRE=1` to fail instead of skip (strict patrol mode).
 
 ```bash
 GIT_PLATFORM_SMOKE_PLATFORM=github \
@@ -145,7 +145,7 @@ GIT_PLATFORM_SMOKE_OWNER=go-gitea GIT_PLATFORM_SMOKE_REPO=gitea \
 go test ./smoke/ -v -run TestSmoke
 ```
 
-In CI, dispatch the **smoke** GitHub Actions workflow manually (`workflow_dispatch`, platform/owner/repo as inputs; token from the `GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` or `SMOKE_TOKEN` secret).
+In CI, dispatch the **smoke** workflow manually (`workflow_dispatch`, platform/owner/repo as inputs; token from the `GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` or `SMOKE_TOKEN` secret). A weekly scheduled patrol runs once the repository variable `SMOKE_PATROL_ENABLED=true` is set: it probes this repository on GitHub with all six families in strict mode, so a missing token fails loudly instead of reporting a green-but-untested run. `require_token: true` gives manual dispatches the same fail-instead-of-skip behavior.
 
 ### Documentation
 

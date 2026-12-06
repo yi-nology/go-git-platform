@@ -39,11 +39,18 @@ type opWebhookFake struct {
 	WebhookConfigManager
 }
 
-// opFullFake 两个门接口都在场。
+// opFullFake 全部门接口都在场（操作枚举里出现的每个 manager 接口都要嵌入，
+// 否则「iface present → Supported」的遍历断言会误报）。
 type opFullFake struct {
 	opFake
 	NotificationManager
 	WebhookConfigManager
+	ReactionManager
+	ReviewManager
+	ChangeRequestManager
+	BranchProtectionManager
+	RepoStatsManager
+	ReleaseManager
 }
 
 // opCapableFake 走 OperationCapable 覆盖路径：不实现任何门接口、台账无桩，
@@ -67,13 +74,37 @@ var (
 	_ OperationCapable     = (*opCapableFake)(nil)
 )
 
-// allOps 是封闭枚举的五个种子操作（顺序无关，遍历用）。
+// allOps 是封闭枚举的全部操作（按值升序，与 AllOperations 同序）。
 var allOps = []Operation{
-	OpListRepoNotifications,
-	OpListGlobalNotifications,
-	OpUpdateGlobalInbox,
+	OpAddCRCommentReaction,
+	OpAddIssueCommentReaction,
+	OpDismissReview,
+	OpGetBranchProtection,
+	OpGetReleaseArchive,
 	OpGetSingleWebhook,
+	OpListBranchProtections,
+	OpListContributors,
+	OpListCRCommentReactions,
+	OpListForks,
+	OpListGlobalNotifications,
+	OpListIssueCommentReactions,
+	OpListRepoNotifications,
+	OpListStargazers,
+	OpMarkNotificationRead,
+	OpMarkRepoNotificationsRead,
+	OpRemoveCRCommentReaction,
+	OpRemoveIssueCommentReaction,
+	OpUpdateCRLabels,
+	OpUpdateGlobalInbox,
 	OpUpdateSingleWebhook,
+}
+
+// coreOps 由 Provider 核心接口（ChangeRequestManager/ReleaseManager）承载：
+// 每个 provider 必然实现，iface 断言恒真——Supported 只受 stub 台账影响。
+// 其余操作由可选能力接口承载，缺接口即 Unsupported。
+var coreOps = map[Operation]bool{
+	OpUpdateCRLabels:    true,
+	OpGetReleaseArchive: true,
 }
 
 // TestIsStub：Capability+Method 双匹配才 true。桩数据里造两条同 Method 异
@@ -152,10 +183,14 @@ func TestDeriveOperationSupport(t *testing.T) {
 	})
 
 	t.Run("missing gate iface makes whole family unsupported", func(t *testing.T) {
-		p := &opFake{} // 两个门接口都不在场
+		p := &opFake{} // 可选接口都不在场（核心 ChangeRequest/Release 恒在）
 		for _, op := range allOps {
-			if got := DeriveOperationSupport(p, op); got != Unsupported {
-				t.Errorf("DeriveOperationSupport(%s) = %v, want Unsupported (iface missing)", op, got)
+			want := Unsupported
+			if coreOps[op] {
+				want = Supported // 核心接口恒在，无桩即 Supported
+			}
+			if got := DeriveOperationSupport(p, op); got != want {
+				t.Errorf("DeriveOperationSupport(%s) = %v, want %v (iface missing)", op, got, want)
 			}
 		}
 	})
@@ -171,16 +206,20 @@ func TestDeriveOperationSupport(t *testing.T) {
 
 	t.Run("partial iface only lifts its own family", func(t *testing.T) {
 		p := &opNotifFake{}
-		want := map[Operation]OperationSupport{
-			OpListRepoNotifications:   Supported,
-			OpListGlobalNotifications: Supported,
-			OpUpdateGlobalInbox:       Supported,
-			OpGetSingleWebhook:        Unsupported,
-			OpUpdateSingleWebhook:     Unsupported,
+		supported := map[Operation]bool{
+			OpListRepoNotifications:     true,
+			OpListGlobalNotifications:   true,
+			OpUpdateGlobalInbox:         true,
+			OpMarkNotificationRead:      true,
+			OpMarkRepoNotificationsRead: true,
 		}
-		for op, w := range want {
-			if got := DeriveOperationSupport(p, op); got != w {
-				t.Errorf("DeriveOperationSupport(%s) = %v, want %v", op, got, w)
+		for _, op := range allOps {
+			want := Unsupported
+			if supported[op] || coreOps[op] {
+				want = Supported
+			}
+			if got := DeriveOperationSupport(p, op); got != want {
+				t.Errorf("DeriveOperationSupport(%s) = %v, want %v", op, got, want)
 			}
 		}
 	})
@@ -230,9 +269,15 @@ func TestCheckOperation(t *testing.T) {
 	})
 
 	t.Run("unsupported maps to ErrNotImplemented", func(t *testing.T) {
-		p := &opFake{} // 门接口缺失
+		p := &opFake{} // 可选接口缺失；核心接口恒在的两个 op 无桩即 nil
 		for _, op := range allOps {
 			err := CheckOperation(p, op)
+			if coreOps[op] {
+				if err != nil {
+					t.Errorf("CheckOperation(%s) = %v, want nil (core iface present, no stub)", op, err)
+				}
+				continue
+			}
 			if !errors.Is(err, ErrNotImplemented) {
 				t.Errorf("CheckOperation(%s) = %v, want ErrNotImplemented", op, err)
 			}
@@ -452,9 +497,25 @@ func TestAllOperations(t *testing.T) {
 	// 强制有意识地更新（勿在本列表上做「自动跟随」——它是消费方
 	// 硬编码清单问题的镜像钉子）。
 	want := []Operation{
+		OpAddCRCommentReaction,
+		OpAddIssueCommentReaction,
+		OpDismissReview,
+		OpGetBranchProtection,
+		OpGetReleaseArchive,
 		OpGetSingleWebhook,
+		OpListBranchProtections,
+		OpListContributors,
+		OpListCRCommentReactions,
+		OpListForks,
 		OpListGlobalNotifications,
+		OpListIssueCommentReactions,
 		OpListRepoNotifications,
+		OpListStargazers,
+		OpMarkNotificationRead,
+		OpMarkRepoNotificationsRead,
+		OpRemoveCRCommentReaction,
+		OpRemoveIssueCommentReaction,
+		OpUpdateCRLabels,
 		OpUpdateGlobalInbox,
 		OpUpdateSingleWebhook,
 	}
@@ -478,5 +539,21 @@ func TestAllOperations(t *testing.T) {
 		if _, ok := opRequirements[op]; !ok {
 			t.Errorf("AllOperations returned %q missing from opRequirements", op)
 		}
+	}
+}
+
+// TestOperationForMethod 钉台账→操作的反查：每个 opRequirement 都能由
+// (capability, method) 唯一反查回同一操作（contracttest 用它对后端
+// Divergences 做「方法级 stub 必须有操作」的漂移守卫），未知方法返回 false。
+func TestOperationForMethod(t *testing.T) {
+	for op, req := range opRequirements {
+		got, ok := OperationForMethod(req.capability, req.method)
+		if !ok || got != op {
+			t.Errorf("OperationForMethod(%q, %q) = (%q, %v), want (%q, true)",
+				req.capability, req.method, got, ok, op)
+		}
+	}
+	if op, ok := OperationForMethod("NotificationManager", "NoSuchMethod"); ok {
+		t.Errorf("OperationForMethod(unknown) = (%q, true), want false", op)
 	}
 }

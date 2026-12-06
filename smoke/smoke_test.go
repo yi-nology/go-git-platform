@@ -33,6 +33,39 @@ import (
 	"github.com/yi-nology/go-git-platform/smoke"
 )
 
+// strictMode reports whether the run must fail instead of skip when the
+// probe target/credentials are absent (GIT_PLATFORM_SMOKE_REQUIRE=1). The
+// default stays skip: `go test ./...` must remain hermetic. A scheduled
+// patrol sets it so a missing secret can never masquerade as a green run.
+func strictMode() bool {
+	return os.Getenv("GIT_PLATFORM_SMOKE_REQUIRE") == "1"
+}
+
+// skipOrFail applies the hermetic-vs-patrol decision: skip by default, fail
+// loudly in strict mode.
+func skipOrFail(t *testing.T, require bool, reason string) {
+	t.Helper()
+	if require {
+		t.Fatalf("strict smoke run (GIT_PLATFORM_SMOKE_REQUIRE=1): %s", reason)
+	}
+	t.Skip(reason)
+}
+
+// TestStrictMode pins the env contract the smoke workflow's patrol mode
+// depends on: only the literal "1" enables fail-instead-of-skip.
+func TestStrictMode(t *testing.T) {
+	t.Setenv("GIT_PLATFORM_SMOKE_REQUIRE", "1")
+	if !strictMode() {
+		t.Error("GIT_PLATFORM_SMOKE_REQUIRE=1 must enable strict mode")
+	}
+	for _, off := range []string{"", "0", "true"} {
+		t.Setenv("GIT_PLATFORM_SMOKE_REQUIRE", off)
+		if strictMode() {
+			t.Errorf("GIT_PLATFORM_SMOKE_REQUIRE=%q must keep hermetic skip mode", off)
+		}
+	}
+}
+
 // TestSmoke_RealEnvironment runs the selected read-only probe families
 // (default: repo — GetRepo + one page of ListRepos, the historical shape)
 // against the live platform the env vars name. Env-gated: without
@@ -40,9 +73,10 @@ import (
 // a skip, never like a failure (CI stays green and hermetic).
 func TestSmoke_RealEnvironment(t *testing.T) {
 	token := os.Getenv("GIT_PLATFORM_SMOKE_TOKEN")
+	require := strictMode()
 	if token == "" {
-		t.Skip("env-gated smoke test: set GIT_PLATFORM_SMOKE_TOKEN (plus GIT_PLATFORM_SMOKE_PLATFORM/OWNER/REPO, " +
-			"optional GIT_PLATFORM_SMOKE_URL for self-hosted) to run the real-environment probes; " +
+		skipOrFail(t, require, "env-gated smoke test: set GIT_PLATFORM_SMOKE_TOKEN (plus GIT_PLATFORM_SMOKE_PLATFORM/OWNER/REPO, "+
+			"optional GIT_PLATFORM_SMOKE_URL for self-hosted) to run the real-environment probes; "+
 			"or dispatch the smoke workflow manually")
 	}
 
@@ -53,7 +87,7 @@ func TestSmoke_RealEnvironment(t *testing.T) {
 	owner := os.Getenv("GIT_PLATFORM_SMOKE_OWNER")
 	repo := os.Getenv("GIT_PLATFORM_SMOKE_REPO")
 	if owner == "" || repo == "" {
-		t.Skip("env-gated smoke test: set GIT_PLATFORM_SMOKE_OWNER and GIT_PLATFORM_SMOKE_REPO to name the probe target")
+		skipOrFail(t, require, "env-gated smoke test: set GIT_PLATFORM_SMOKE_OWNER and GIT_PLATFORM_SMOKE_REPO to name the probe target")
 	}
 
 	p, err := provider.NewProvider(provider.Config{

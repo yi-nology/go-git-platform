@@ -32,9 +32,25 @@ const DivergenceStub DivergenceKind = "stub"
 const EnsureSecretAlwaysUpdate EnsureSecretMode = "always-update"
 const EnsureSecretKeep EnsureSecretMode = ""
 const MaxPerPage = 100
+const OpAddCRCommentReaction Operation = "add_cr_comment_reaction"
+const OpAddIssueCommentReaction Operation = "add_issue_comment_reaction"
+const OpDismissReview Operation = "dismiss_review"
+const OpGetBranchProtection Operation = "get_branch_protection"
+const OpGetReleaseArchive Operation = "get_release_archive"
 const OpGetSingleWebhook Operation = "get_single_webhook"
+const OpListBranchProtections Operation = "list_branch_protections"
+const OpListCRCommentReactions Operation = "list_cr_comment_reactions"
+const OpListContributors Operation = "list_contributors"
+const OpListForks Operation = "list_forks"
 const OpListGlobalNotifications Operation = "list_global_notifications"
+const OpListIssueCommentReactions Operation = "list_issue_comment_reactions"
 const OpListRepoNotifications Operation = "list_repo_notifications"
+const OpListStargazers Operation = "list_stargazers"
+const OpMarkNotificationRead Operation = "mark_notification_read"
+const OpMarkRepoNotificationsRead Operation = "mark_repo_notifications_read"
+const OpRemoveCRCommentReaction Operation = "remove_cr_comment_reaction"
+const OpRemoveIssueCommentReaction Operation = "remove_issue_comment_reaction"
+const OpUpdateCRLabels Operation = "update_cr_labels"
 const OpUpdateGlobalInbox Operation = "update_global_inbox"
 const OpUpdateSingleWebhook Operation = "update_single_webhook"
 const Supported OperationSupport = iota
@@ -88,6 +104,7 @@ func NewLogxLogger(component string) Logger
 func NewNoopLogger() Logger
 func NewProvider(cfg Config) (Provider, error)
 func NormalizePageOpts(page, perPage int) (int, int)
+func OperationForMethod(capability, method string) (Operation, bool)
 func ParseTotalCountHeader(headers http.Header, fallback int) int
 func RateLimitRecovery(err error) (retryAfter time.Duration, resetAt time.Time, ok bool)
 func Register(p model.Platform, ctor ProviderConstructor)
