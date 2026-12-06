@@ -36,6 +36,14 @@ var (
 	//   - native 后端在服务端拒绝 --atomic 时同样返回本哨兵，调用方可以
 	//     降级为普通推送（git 的稳定报错文本判据）。
 	ErrAtomicPushUnsupported = oekiterrors.New("atomic push is not supported by the selected backend or remote")
+	// ErrForceAndLeaseConflict Force 与 ForceWithLease 同时设置:无条件覆盖
+	// 会绕过 lease 检查,语义冲突,fail-fast 而不是让后端自行取舍。
+	ErrForceAndLeaseConflict = oekiterrors.New("Force and ForceWithLease are mutually exclusive")
+	// ErrForceWithLeaseMultiUnsupported gogit 的 go-git v5 PushOptions 只能
+	// 携带一个 ForceWithLease;多 ref 时 fail-fast(native 支持任意多 ref)。
+	ErrForceWithLeaseMultiUnsupported = oekiterrors.New("force-with-lease supports one ref on the gogit backend")
+	// ErrForceWithLeaseInvalid 期望 ref/SHA 形态非法,或与 --mirror 组合。
+	ErrForceWithLeaseInvalid = oekiterrors.New("invalid force-with-lease expectation")
 )
 
 // GitError is a structured error from a git operation.

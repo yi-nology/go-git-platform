@@ -6,6 +6,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.7.0] - 2026-12-07
+
+### Added
+
+- **目标端条件强推（`PushOptions.ForceWithLease`）**：等价
+  `git push --force-with-lease=<ref>:<sha>` —— 仅当远端 ref 仍等于期望
+  SHA 才允许覆盖；期间被他人推进 ⇒ 整个 push 被拒、目标侧不产生覆盖。
+  这是目标端「SHA/token 未变才放行」的条件写入，不依赖接收服务自定义
+  校验（GitHub/GitLab/Gitea 等标准 git 服务均支持）。
+  - 与 `Force` 互斥（`ErrForceAndLeaseConflict`）、与 `Mirror` 不兼容；
+  - 期望值必须是完整 40/64 位 SHA（`ErrForceWithLeaseInvalid`）；
+  - native 支持任意多 ref；gogit 仅单 ref 且仅 SHA-1
+    （`ErrForceWithLeaseMultiUnsupported` / `ErrForceWithLeaseInvalid`），
+    多 ref 或 64 位期望值 fail-fast，不静默退化。
+
+### Tests
+
+- native：期望一致 ⇒ 条件强推成功；远端前进 ⇒ 拒绝且远端保持不变。
+- gogit：同样的 mismatch 拒绝语义。
+- 校验矩阵：Force+lease 冲突、非全名 ref、gogit 多 ref、gogit 64 位 SHA。
+
 ## [v1.6.3] - 2026-12-07
 
 ### Changed

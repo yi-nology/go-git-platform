@@ -133,6 +133,16 @@ type PushOptions struct {
 	// 服务端未通告 atomic 能力时会静默省略该选项,无法保证全有或全无)。
 	// 单 ref push 无差别,多 ref(tags/多分支)才有意义。
 	Atomic bool
+	// ForceWithLease 目标端 CAS:仅当远端 ref 仍等于期望 SHA 时才允许覆盖
+	// (等价 git push --force-with-lease=<ref>:<sha>)。key 是远端 ref 全名
+	// (如 refs/heads/main),value 是期望 SHA。远端在此期间被推进 ⇒ push
+	// 被拒、目标侧不产生覆盖 —— 这是目标端「token/SHA 未变才放行」的
+	// 条件写入,不依赖接收服务自定义校验。
+	//
+	// 与 Force 互斥(ErrForceAndLeaseConflict)、与 Mirror 不兼容;
+	// native 支持任意多 ref;gogit 仅支持单 ref 且仅 SHA-1
+	// (ErrForceWithLeaseMultiUnsupported / ErrForceWithLeaseInvalid)。
+	ForceWithLease map[string]string
 	// Mirror pushes all refs as a mirror (--mirror).
 	Mirror          bool
 	InsecureSkipTLS bool
@@ -488,4 +498,37 @@ type GitBackend interface {
 	StashOps
 	ConfigOps
 	AdvancedOps
+}
+
+// validateForceWithLease 两后端共用的期望值校验:语义冲突、镜像组合与
+// ref/SHA 形态非法都 fail-fast(不把疑问留给 git/go-git 的隐式行为)。
+func validateForceWithLease(opts PushOptions) error {
+	if len(opts.ForceWithLease) == 0 {
+		return nil
+	}
+	if opts.Force {
+		return ErrForceAndLeaseConflict
+	}
+	if opts.Mirror {
+		return ErrForceWithLeaseInvalid
+	}
+	for ref, sha := range opts.ForceWithLease {
+		if !strings.HasPrefix(ref, "refs/") || !isHexSHA(sha) {
+			return ErrForceWithLeaseInvalid
+		}
+	}
+	return nil
+}
+
+// isHexSHA 期望值必须是完整 SHA(40=sha1 / 64=sha256),不接受缩写。
+func isHexSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }

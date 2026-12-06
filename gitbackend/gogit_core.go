@@ -130,6 +130,21 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		// every other operation error (callers use errors.As/errors.Is).
 		return nil, newGitError("Push", opts.RepoPath, "", ErrAtomicPushUnsupported)
 	}
+	if verr := validateForceWithLease(opts); verr != nil {
+		return nil, newGitError("Push", opts.RepoPath, "", verr)
+	}
+	if len(opts.ForceWithLease) > 1 {
+		// go-git v5 PushOptions carries a single ForceWithLease; multi-ref
+		// fail-fast instead of silently protecting only one ref.
+		return nil, newGitError("Push", opts.RepoPath, "", ErrForceWithLeaseMultiUnsupported)
+	}
+	for _, sha := range opts.ForceWithLease {
+		if len(sha) != 40 {
+			// go-git 仅 SHA-1;64 位期望值无法表达 ⇒ fail-closed,
+			// 不能静默丢掉 lease 变成无条件强推。
+			return nil, newGitError("Push", opts.RepoPath, "", ErrForceWithLeaseInvalid)
+		}
+	}
 	repo, err := openRepo("Push", opts.RepoPath)
 	if err != nil {
 		return nil, err
@@ -216,6 +231,7 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		Auth:            am,
 		Progress:        opts.Progress,
 		Force:           opts.Force,
+		ForceWithLease:  forceWithLeaseOption(opts.ForceWithLease),
 		InsecureSkipTLS: insecure,
 	}
 
@@ -441,6 +457,20 @@ func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth Auth
 	})
 	if err != nil {
 		return newGitError("TestConnection", "", "", err)
+	}
+	return nil
+}
+
+// forceWithLeaseOption 把单 ref 的期望值转成 go-git 的 ForceWithLease。
+// 调用方已校验:len<=1、ref 全名、SHA 形态合法(validateForceWithLease)。
+// go-git 仅 SHA-1:64 位 SHA-256 期望值在这里无法表达 ⇒ invalid。
+func forceWithLeaseOption(lease map[string]string) *git.ForceWithLease {
+	for ref, sha := range lease {
+		h := plumbing.NewHash(sha)
+		if h.IsZero() {
+			return nil // validate 已拦住;防御性返回 nil 不带错误句柄
+		}
+		return &git.ForceWithLease{RefName: plumbing.ReferenceName(ref), Hash: h}
 	}
 	return nil
 }

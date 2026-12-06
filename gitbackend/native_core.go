@@ -3,6 +3,7 @@ package gitbackend
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -133,6 +134,9 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	if err := checkNameArgs("Push", opts.RefSpecs...); err != nil {
 		return nil, err
 	}
+	if verr := validateForceWithLease(opts); verr != nil {
+		return nil, newGitError("Push", opts.RepoPath, "", verr)
+	}
 	// 空 Remote 与 gogit/其他操作同口径：默认 origin（此前 native 把 ""
 	// 直接交给 git，报「'' does not appear to be a git repository」，与
 	// gogit 自动回退 origin 的行为分叉）。
@@ -146,6 +150,16 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	}
 	if opts.Atomic {
 		args = append(args, "--atomic")
+	}
+	if len(opts.ForceWithLease) > 0 {
+		refs := make([]string, 0, len(opts.ForceWithLease))
+		for ref := range opts.ForceWithLease {
+			refs = append(refs, ref)
+		}
+		sort.Strings(refs) // 参数顺序确定,便于日志/测试
+		for _, ref := range refs {
+			args = append(args, "--force-with-lease="+ref+":"+opts.ForceWithLease[ref])
+		}
 	}
 	if opts.Mirror {
 		args = append(args, "--mirror", remote)
