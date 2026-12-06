@@ -480,6 +480,11 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   examples；本机 lint 版本可能比 CI 新，多报的小项顺手修）→ 覆盖率不低于 45%
   地板 → `GOTOOLCHAIN=<go.mod 版本> govulncheck ./...`。CI 有 ubuntu+macos
   矩阵，本机只跑 darwin 时更要盯 CI 结果。
+- **tag 必须打在已通过 `make check` 的提交上，金样/台账重生成进同一提交**：
+  v1.6.0 实弹——tag 打在 `0c4dac3`（原子推送新增导出 API），`docs/api-surface-v1.txt`
+  的重生成在下一个提交 `9a7fbc1`；Release 的 `TestGoldenSurfaceMatches` 失败、
+  零发布资产（tag 已推送不可重打，append-only）。v1.6.1 承接全部内容重发。
+  发版前对**待 tag 的 HEAD 树**跑完整门禁，勿以「工作区已跑过」替代。
 
 ## 规则四：仓库结构与验证陷阱
 
