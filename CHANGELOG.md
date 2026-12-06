@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`mcp/go.mod` require 抬到 `v1.5.3`**——MCP 模块独立版本收尾为 `mcp/v1.5.3`（含 v1.5.3 的 oekit 底座同升与 retry/cache/convert 三收编）。
+
 ## [v1.5.3] - 2026-12-06
 
 ### Changed
