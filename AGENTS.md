@@ -412,6 +412,45 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   经 NewLogxLogger 桥。**logx #176–#181 open 单全闭**（v0.11.0 落地：
   #174/#175/#176/#177/#179/#180/#181；#180 shutdown 删除为本仓零触达
   BREAKING）——上方 v0.45 条目的「下轮增量再审」句就此存档闭环。
+- **pkg v0.55–v0.71 / concurrency v0.40–v0.43.2 / logx v0.12.1–v0.15 增量
+  审计与三收编（2026-12-06，先行审计再动工；本条即结论存档）**。背景：
+  v0.55–v0.67 此前只经 Dependabot 单点 bump、未做收编审计（上次存档基线
+  v0.54），本轮红利面一次覆盖到最新：pkg v0.67→v0.71、concurrency
+  v0.43.0→v0.43.2、logx v0.14→v0.15（双模块三行同步）。**BREAKING 核查
+  全绿**：pkg v0.70.0 删 `slicex.Contains`/`slicex.Index`/
+  `contextx.ValueOnlyFrom`、v0.71.0 删 `slicex.Chunk`——仓内 grep 零调用；
+  concurrency v0.43.1/2、logx v0.15.0 为修复/生命周期元数据线。**收编
+  三处**：① `transport/retry.go` 幂等方法集删本地 map，委托
+  `retry.IdempotentMethod`（concurrency v0.43.0 矩阵单源，RFC 9110 幂等集
+  + TRACE）——**行为注记**：TRACE 随之进入可重放集（TRACE 幂等，重放
+  安全），文档/测试同步；② `runtime/ttlcache.go` 能力探测读改走
+  `cache.GetExOrGet`（pkg v0.67 单源：PeekGetter→HitGetter→Get 降级 +
+  nil 真值判定）；③ `runtime/detect.go` host:port 剥离改走
+  `convert.HostOnly`（pkg v0.64 单源）。**第四处为注释/路径修正**：
+  `ttlcache.cleanup` 改走 `SingleFlightCache.Sweep`（pkg v0.56.0 起装饰器
+  转发），`inner` 仅保留 Clear/Size 两项未转发能力。**定性不引入（勿再
+  评估）**：`besteffort.Do`（v0.68，弃子限时是为「ctx 打不断在途调用」
+  设计；githubapp token mint 是 cancelable HTTP，弃子会让 mint 提前返回
+  ErrTimeout 而共享 refresh 状态已收尾，语义退化为并发重复取 token，非
+  改进）；`pathx.ValidateGlob`（v0.67，filepath.Match 语义；branchfilter
+  刻意用 path.Match 保证跨 OS `/` 分隔符契约，issue #134，形态不匹配）；
+  `cache.InvalidationGuard` 与 cachetest 场景 11（v0.69：接口面向缓存
+  后端暴露 per-key 世代，本仓是消费侧且已自建全局世代 + flight 守卫，
+  无接口消费方；场景 11 仅经 `Run` 可达，而 `Run` 需 per-key
+  SetWithTTL，ttlCache 无此写路径）；`timex.Clock`/`clocktest`（v0.65：
+  无生产时钟注入需求，8 个 ClockFactory 变体还缺 HitGetter/NXSetter/
+  SourceInjector/StatsProvider/Sweeper 能力面）；
+  `contextx.IsCancellation`/`IsCanceled`/`IsTimeout`（v0.64/v0.69：生产
+  代码零 `context.Canceled`/`DeadlineExceeded` 判定点）；`gosafe`
+  （Experimental 且与仓规 `async.GoSafe` 单源重复）；`errors/panictest`
+  （无自研 PanicError 载体）；`httpjson.ParseRetryAfter`（被动经
+  concurrency v0.43.1 薄委托，transport 既有 httpx 委托线零改动）；其余
+  （UUIDv4Err/tarx 链接选项/procx/resumable/sse 心跳/urlguard/distlock/
+  pagination/shellx/config）沿用既有定性，无新增消费点。**被动受益**：
+  pkg/cache LRU 读命中 TryLock 非阻塞（v0.56.1/v0.57.1）经 ttlcache 委托
+  生效、v0.56.0 装饰器能力转发补齐、logx v0.12.1 SlogHandler/Delegating
+  修复经 NewLogxLogger 桥。**规则一 Newf/Wrapf 裁定延续**：本仓维持
+  stdlib `fmt.Errorf`（上轮结论，无变化）。
 
 ## 规则二：公共契约红线
 

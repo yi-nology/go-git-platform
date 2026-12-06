@@ -261,19 +261,29 @@ func TestRetry_RetryAfterHTTPDate(t *testing.T) {
 
 // --- Fix: retries must be method-aware ---
 
+// TestRetry_IdempotentMethodSet 钉住方法集接线：集合本身由上游
+// retry.IdempotentMethod 单源（concurrency v0.43.0，RFC 9110 幂等集 +
+// TRACE 重放安全门），这里验证本仓 methodRetryable 的接线与大小写归一。
 func TestRetry_IdempotentMethodSet(t *testing.T) {
-	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions} {
-		if !isIdempotentMethod(m) {
+	rc := RetryConfig{}
+	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodTrace} {
+		if !rc.methodRetryable(&http.Request{Method: m}) {
 			t.Errorf("expected %s to be idempotent", m)
 		}
-		if !isIdempotentMethod(strings.ToLower(m)) {
+		if !rc.methodRetryable(&http.Request{Method: strings.ToLower(m)}) {
 			t.Errorf("expected method match to be case-insensitive for %s", m)
 		}
 	}
-	for _, m := range []string{http.MethodPost, http.MethodPatch, http.MethodConnect, http.MethodTrace, ""} {
-		if isIdempotentMethod(m) {
+	for _, m := range []string{http.MethodPost, http.MethodPatch, http.MethodConnect, ""} {
+		if rc.methodRetryable(&http.Request{Method: m}) {
 			t.Errorf("expected %q NOT to be idempotent", m)
 		}
+	}
+	if rc.methodRetryable(nil) {
+		t.Error("expected a nil request NOT to be retryable")
+	}
+	if !(&RetryConfig{RetryWrite: true}).methodRetryable(&http.Request{Method: http.MethodPost}) {
+		t.Error("expected RetryWrite to re-enable non-idempotent methods")
 	}
 }
 

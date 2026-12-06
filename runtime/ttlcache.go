@@ -31,8 +31,9 @@ import (
 // 查找各计一次**，与本仓历史实现一致。装饰器的前置 Peek 计一次未命中、回源
 // 加载路径不再重复计（上游 pkg#90 修正）⇒ 一次查找恰好计入命中或未命中之一。
 //
-// 装饰器不提供 Clear/Size/Sweep（这三项只在内层有），因此内层句柄仍留着，
-// 由 remove/purge/len/cleanup 走内层。
+// 装饰器不提供 Clear/Size（这两项只在内层有），因此内层句柄仍留着，
+// 由 purge/len 走内层；Sweep 自 pkg v0.56.0 起由装饰器转发，cleanup 走
+// 装饰器面（能力探测读则统一走 cache.GetExOrGet 单源）。
 //
 // 回源函数由**调用点注入**（按 key 收敛见 getOrBuild）：Manager.Get 的回源闭包
 // 捕获的是本次调用的 cfg（provider.Provider 按 cfg 构造），构造期固定的 Source 拿不到它。
@@ -101,9 +102,11 @@ func (c *ttlCache[V]) getOrBuild(key string, build func() (V, error)) (V, error)
 
 	for {
 		// 快路径：命中即返（含值为 nil 的真值命中，照上游 #203 口径早退）。
-		// 未命中恰好计一次 miss；加载/等待路径不再触碰内层计数——一次查找恰好
-		// 计入命中或未命中之一（对外计数契约不变）。
-		value, hit, err := c.sf.Peek(ctx, key)
+		// 能力探测读委托 cache.GetExOrGet（pkg v0.67 单源：PeekGetter →
+		// HitGetter → Get 降级 + nil 真值判定）；未命中恰好计一次 miss；
+		// 加载/等待路径不再触碰内层计数——一次查找恰好计入命中或未命中之一
+		// （对外计数契约不变）。
+		value, hit, err := cache.GetExOrGet(ctx, c.sf, key)
 		if err == nil && hit {
 			if value == nil {
 				var zero V
@@ -207,7 +210,7 @@ func (c *ttlCache[V]) cleanup() {
 	if c.inner == nil {
 		return
 	}
-	c.inner.Sweep(context.Background())
+	c.sf.Sweep(context.Background())
 }
 
 // stats 返回本轮（自上次 ResetStats 起）的计数快照。

@@ -10,9 +10,9 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
+	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/concurrency/retry/httpx"
 )
 
@@ -30,7 +30,7 @@ import (
 // caller for an unbounded time.
 //
 // Retries are method-aware. Only idempotent methods
-// {GET, HEAD, PUT, DELETE, OPTIONS} are retried on retryable statuses or
+// {GET, HEAD, PUT, DELETE, OPTIONS, TRACE} are retried on retryable statuses or
 // ambiguous network errors. A non-idempotent request (e.g. POST) that already
 // reached the server must not be replayed: a 502 after a successful create
 // would duplicate the resource. Non-idempotent requests are therefore only
@@ -66,21 +66,6 @@ func DefaultRetryConfig() RetryConfig {
 	}
 }
 
-// idempotentMethods is the set of HTTP methods whose replay cannot duplicate
-// a server-side effect, so they are always retry-safe.
-var idempotentMethods = map[string]bool{
-	http.MethodGet:     true,
-	http.MethodHead:    true,
-	http.MethodPut:     true,
-	http.MethodDelete:  true,
-	http.MethodOptions: true,
-}
-
-// isIdempotentMethod reports whether method belongs to the retry-safe set.
-func isIdempotentMethod(method string) bool {
-	return idempotentMethods[strings.ToUpper(method)]
-}
-
 // requestNotSent reports whether err proves the request never reached the
 // network. DNS resolution and dialing both happen before any request bytes
 // are written, so failures there cannot have executed the operation
@@ -103,7 +88,10 @@ func (rc *RetryConfig) methodRetryable(req *http.Request) bool {
 	if req == nil {
 		return false
 	}
-	return isIdempotentMethod(req.Method) || rc.RetryWrite
+	// 方法集单源（concurrency v0.43.0 retry.IdempotentMethod）：RFC 9110
+	// 幂等集（GET/HEAD/OPTIONS/PUT/DELETE）+ TRACE 重放安全门。本地不再
+	// 持有第二份 map——增删方法只改上游一处（#129 跨实例重放教训）。
+	return retry.IdempotentMethod(req.Method) || rc.RetryWrite
 }
 
 // canRetryStatus reports whether a received response with the given status

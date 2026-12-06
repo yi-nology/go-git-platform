@@ -2,11 +2,11 @@ package runtime
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"strings"
 
 	"github.com/oekit/pkg/container"
+	"github.com/oekit/pkg/convert"
 	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
@@ -187,12 +187,11 @@ func RegisterHostAlias(host string, platform model.Platform, baseURL string) {
 
 func classifyHost(host string) (model.Platform, string, error) {
 	lower := strings.ToLower(host)
-	// Strip a trailing port ("github.com:8443"); SplitHostPort also handles
-	// bracketed IPv6 ("[::1]:22"). Hosts without a port fail the split and
-	// are kept as-is.
-	if h, _, err := net.SplitHostPort(lower); err == nil {
-		lower = h
-	}
+	// Strip a trailing port ("github.com:8443"; bracketed IPv6
+	// "[::1]:22" included). Hosts without a port are kept as-is.
+	// 委托 convert.HostOnly（pkg v0.64 单源，host:port 拆分此前仓内
+	// 三份同形实现之一）。
+	lower = convert.HostOnly(lower)
 	// 别名匹配在容器快照上进行（读侧不持锁；注册期写入不影响本次遍历）。
 	var found bool
 	var match hostEntry

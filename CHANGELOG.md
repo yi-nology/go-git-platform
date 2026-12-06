@@ -6,9 +6,37 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.5.3] - 2026-12-06
+
 ### Changed
 
-- **`mcp/go.mod` require 抬到 `v1.5.2`**——MCP 模块独立版本收尾为 `mcp/v1.5.2`（含 v1.5.2 的 P0/P1 安全修复）。
+- **oekit 底座三行同升**——`pkg v0.67.0 → v0.71.0`、`concurrency v0.43.0 →
+  v0.43.2`、`logx v0.14.0 → v0.15.0`（主模块与 `mcp/` 双 go.mod）。破坏面
+  核查全绿：pkg v0.70.0 删除 `slicex.Contains`/`slicex.Index`/
+  `contextx.ValueOnlyFrom`、v0.71.0 删除 `slicex.Chunk`，本仓零调用；
+  concurrency v0.43.1/2 为 Retry-After 单源委托与生命周期清单，
+  logx v0.15.0 为生命周期清单元数据。本次同时补做 v0.55–v0.67 的收编
+  审计（此前仅经 Dependabot 单点 bump）。
+- **收编三处**：
+  - `transport/retry.go` 的幂等方法集删除本地 map，委托
+    `retry.IdempotentMethod`（concurrency v0.43.0 矩阵单源，RFC 9110
+    幂等集 + TRACE）——TRACE 随之进入可重放集（TRACE 幂等，重放安全），
+    文档与测试同步；
+  - `runtime/ttlcache.go` 能力探测读改走 `cache.GetExOrGet`（pkg v0.67
+    单源：PeekGetter → HitGetter → Get 降级 + nil 真值判定）；
+  - `runtime/detect.go` 的 host:port 剥离改走 `convert.HostOnly`
+    （pkg v0.64 单源）。
+- **`runtime/ttlcache.go` 清理路径改走 `SingleFlightCache.Sweep`**（pkg
+  v0.56.0 起装饰器转发能力），并修正「装饰器不提供 Sweep」的过期注释；
+  `inner` 仅保留 `Clear`/`Size` 两项未转发能力。
+
+### Fixed
+
+- **被动受益（依赖链修复）**——pkg/cache LRU 读命中 `TryLock` 非阻塞
+  （v0.56.1/v0.57.1）经 ttlcache 委托生效；`retry/httpx.ParseRetryAfter`
+  薄委托 `pkg/httpjson` 单源（concurrency v0.43.1），transport 既有委托线
+  零改动；logx v0.12.1 的 `SlogHandler`/`Delegating` 修复经
+  `NewLogxLogger` 桥被动受益。
 
 ## [v1.5.2] - 2026-12-06
 

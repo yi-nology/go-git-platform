@@ -650,7 +650,7 @@ func (c *Client) RoundTripper() http.RoundTripper {
 // can be plugged into any http.Client; retries fire on 429, 5xx, GitHub-style
 // rate-limit 403 (see RetryConfig.canRetryResponse), and the configured retry
 // list, but only for idempotent methods
-// {GET, HEAD, PUT, DELETE, OPTIONS} — non-idempotent requests (POST, PATCH,
+// {GET, HEAD, PUT, DELETE, OPTIONS, TRACE} — non-idempotent requests (POST, PATCH,
 // ...) are retried exclusively on errors proving the request never reached
 // the network, unless RetryConfig.RetryWrite is set.
 func (c *Client) NewRetryingRoundTripper() http.RoundTripper {
