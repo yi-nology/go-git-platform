@@ -459,7 +459,7 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   勿再评估）；go-git v5.19.3→v5.19.4 为安全/构建补丁线（x/net
   v0.60/v0.62、x/crypto v0.59、sha1cd v0.8、移除 goproxy 传递依赖），
   gitbackend 纯 Go 后端被动受益。双模块同步升级，mcp 的 go-git 版本随
-  SDK require 抬升继承（v1.6.3 起）。验证 make check/check-mcp/双
+  SDK require 抬升继承（v1.7.0 起）。验证 make check/check-mcp/双
   govulncheck 全绿。
 
 ## 规则二：公共契约红线
