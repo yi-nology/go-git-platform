@@ -123,6 +123,10 @@ func collectFetchRefs(repo *git.Repository, remote string, target map[string]plu
 // degrade to partial success without the caller noticing — fail-closed.
 func (b *GoGitBackend) SupportsAtomicPush() bool { return false }
 
+// SupportsMultiRefForceWithLease gogit 的 go-git v5 PushOptions 只携带一个
+// ForceWithLease,不支持多 ref 逐 ref 期望值。
+func (b *GoGitBackend) SupportsMultiRefForceWithLease() bool { return false }
+
 func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
 	if opts.Atomic {
 		// See SupportsAtomicPush: no guarantee, so fail closed instead of

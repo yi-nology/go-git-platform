@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.8.0] - 2026-12-07
+
+### Added
+
+- **多 ref 逐 ref 期望值能力探测**：`NativeGitBackend.SupportsMultiRefForceWithLease()`
+  = true / `GoGitBackend` = false（go-git v5 的 `PushOptions` 只携带一个
+  `ForceWithLease`）。调用方据此决定多分支强推能否整体使用
+  `--force-with-lease`，不支持时退回 `--force`，不盲目请求触发 fail-fast。
+
 ## [v1.7.0] - 2026-12-07
 
 ### Added

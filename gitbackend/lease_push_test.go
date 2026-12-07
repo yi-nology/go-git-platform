@@ -125,3 +125,17 @@ func TestPushForceWithLeaseValidation(t *testing.T) {
 		t.Error("gogit: 64-hex SHA must fail (go-git is SHA-1)")
 	}
 }
+
+// TestSupportsMultiRefForceWithLeaseCapability 多 ref 逐 ref 期望值的能力
+// 探测:native=true / gogit=false(go-git 结构只带一个)。
+func TestSupportsMultiRefForceWithLeaseCapability(t *testing.T) {
+	type capability interface{ SupportsMultiRefForceWithLease() bool }
+	native := newTestNativeBackend(t)
+	if c, ok := any(native).(capability); !ok || !c.SupportsMultiRefForceWithLease() {
+		t.Fatal("native backend must report multi-ref force-with-lease support")
+	}
+	gogit := newTestGoGitBackend(t)
+	if c, ok := any(gogit).(capability); !ok || c.SupportsMultiRefForceWithLease() {
+		t.Fatal("gogit backend must report no multi-ref force-with-lease support")
+	}
+}

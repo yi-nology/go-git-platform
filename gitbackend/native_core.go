@@ -127,6 +127,10 @@ func (b *NativeGitBackend) snapshotFetchRefs(ctx context.Context, repoPath, remo
 // SupportsAtomicPush native 后端支持 git push --atomic。
 func (b *NativeGitBackend) SupportsAtomicPush() bool { return true }
 
+// SupportsMultiRefForceWithLease native 的 --force-with-lease 可按 ref 重复
+// 传入,支持多 ref 逐 ref 期望值(gogit 的 go-git v5 结构只带一个)。
+func (b *NativeGitBackend) SupportsMultiRefForceWithLease() bool { return true }
+
 func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
 	if err := checkNameArg("Push", opts.Remote); err != nil {
 		return nil, err
