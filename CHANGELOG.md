@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.8.1] - 2026-12-07
+
+### Fixed
+
+- **`NativeGitBackend.Push` 圈复杂度收敛**——v1.8.0 的 ForceWithLease 分支把
+  gocyclo 推到 18（>15），CI Lint 红；抽取 `nativePushArgs` /
+  `forceWithLeaseArgs` / `pushFailure` 三个 helper，行为与 argv 顺序不变
+  （lease ref 仍排序），gitbackend 测试与全仓 lint 恢复绿。
+
 ## [v1.8.0] - 2026-12-07
 
 ### Added
@@ -35,8 +44,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - native：期望一致 ⇒ 条件强推成功；远端前进 ⇒ 拒绝且远端保持不变。
 - gogit：同样的 mismatch 拒绝语义。
 - 校验矩阵：Force+lease 冲突、非全名 ref、gogit 多 ref、gogit 64 位 SHA。
-
-## [v1.6.3] - 2026-12-07
 
 ### Changed
 

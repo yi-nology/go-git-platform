@@ -148,29 +148,7 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	if remote == "" {
 		remote = "origin"
 	}
-	args := []string{"push"}
-	if opts.Force {
-		args = append(args, "--force")
-	}
-	if opts.Atomic {
-		args = append(args, "--atomic")
-	}
-	if len(opts.ForceWithLease) > 0 {
-		refs := make([]string, 0, len(opts.ForceWithLease))
-		for ref := range opts.ForceWithLease {
-			refs = append(refs, ref)
-		}
-		sort.Strings(refs) // 参数顺序确定,便于日志/测试
-		for _, ref := range refs {
-			args = append(args, "--force-with-lease="+ref+":"+opts.ForceWithLease[ref])
-		}
-	}
-	if opts.Mirror {
-		args = append(args, "--mirror", remote)
-	} else {
-		args = append(args, remote)
-		args = append(args, opts.RefSpecs...)
-	}
+	args := nativePushArgs(opts, remote)
 
 	auth := mergeInsecure(opts.Auth, opts.InsecureSkipTLS)
 	stdout, stderr, err := b.runGit(ctx, opts.RepoPath, args, auth)
@@ -181,12 +159,7 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	pushed := parsePushRefs(out)
 	perRefErrors := parsePushErrors(out)
 	if err != nil {
-		if opts.Atomic && pushAtomicUnsupported(out) {
-			// Recoverable capability signal: the remote does not implement
-			// --atomic, so the caller can fall back to a non-atomic push.
-			return pushResultOrNil(pushed, perRefErrors), newGitError("Push", opts.RepoPath, stderr, ErrAtomicPushUnsupported)
-		}
-		return pushResultOrNil(pushed, perRefErrors), newGitError("Push", opts.RepoPath, stderr, err)
+		return pushFailure(opts, opts.RepoPath, stderr, err, out, pushed, perRefErrors)
 	}
 	// 解析不出任何 ref 且远端确实更新了（非 up-to-date）时，回填请求的
 	// refspecs（归一成 dst 短名，与解析口径一致）
@@ -195,6 +168,52 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 		pushed = pushedRefsFromRefSpecs(opts.RefSpecs)
 	}
 	return &PushResult{PushedRefs: pushed, Errors: perRefErrors}, nil
+}
+
+// nativePushArgs builds the `git push` argv (flags, force-with-lease pairs,
+// then either --mirror or remote+refspecs).
+func nativePushArgs(opts PushOptions, remote string) []string {
+	args := []string{"push"}
+	if opts.Force {
+		args = append(args, "--force")
+	}
+	if opts.Atomic {
+		args = append(args, "--atomic")
+	}
+	args = append(args, forceWithLeaseArgs(opts.ForceWithLease)...)
+	if opts.Mirror {
+		return append(args, "--mirror", remote)
+	}
+	args = append(args, remote)
+	return append(args, opts.RefSpecs...)
+}
+
+// forceWithLeaseArgs renders the per-ref lease pairs in deterministic order
+// (sorted refs keep argv/logs stable).
+func forceWithLeaseArgs(lease map[string]string) []string {
+	if len(lease) == 0 {
+		return nil
+	}
+	refs := make([]string, 0, len(lease))
+	for ref := range lease {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	args := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		args = append(args, "--force-with-lease="+ref+":"+lease[ref])
+	}
+	return args
+}
+
+// pushFailure classifies a failed push: an atomic capability refusal is the
+// recoverable ErrAtomicPushUnsupported signal (caller may fall back), every
+// other failure keeps its cause. The partial result is preserved.
+func pushFailure(opts PushOptions, repoPath, stderr string, cause error, out string, pushed, perRefErrors []string) (*PushResult, error) {
+	if opts.Atomic && pushAtomicUnsupported(out) {
+		return pushResultOrNil(pushed, perRefErrors), newGitError("Push", repoPath, stderr, ErrAtomicPushUnsupported)
+	}
+	return pushResultOrNil(pushed, perRefErrors), newGitError("Push", repoPath, stderr, cause)
 }
 
 // pushResultOrNil returns a partial PushResult only when the report carried
