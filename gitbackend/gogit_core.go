@@ -123,9 +123,9 @@ func collectFetchRefs(repo *git.Repository, remote string, target map[string]plu
 // degrade to partial success without the caller noticing — fail-closed.
 func (b *GoGitBackend) SupportsAtomicPush() bool { return false }
 
-// SupportsMultiRefForceWithLease gogit 的 go-git v5 PushOptions 只携带一个
-// ForceWithLease,不支持多 ref 逐 ref 期望值。
-func (b *GoGitBackend) SupportsMultiRefForceWithLease() bool { return false }
+// SupportsMultiRefForceWithLease gogit 通过 go-git 的 RequireRemoteRefs
+// (旧值期望列表)支持多 ref 逐 ref 条件推送;仅 SHA-1(go-git 限制)。
+func (b *GoGitBackend) SupportsMultiRefForceWithLease() bool { return true }
 
 func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult, error) {
 	if opts.Atomic {
@@ -136,11 +136,6 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	}
 	if verr := validateForceWithLease(opts); verr != nil {
 		return nil, newGitError("Push", opts.RepoPath, "", verr)
-	}
-	if len(opts.ForceWithLease) > 1 {
-		// go-git v5 PushOptions carries a single ForceWithLease; multi-ref
-		// fail-fast instead of silently protecting only one ref.
-		return nil, newGitError("Push", opts.RepoPath, "", ErrForceWithLeaseMultiUnsupported)
 	}
 	for _, sha := range opts.ForceWithLease {
 		if len(sha) != 40 {
@@ -230,13 +225,14 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	}
 
 	pushOpts := &git.PushOptions{
-		RemoteName:      remoteName,
-		RefSpecs:        rs,
-		Auth:            am,
-		Progress:        opts.Progress,
-		Force:           opts.Force,
-		ForceWithLease:  forceWithLeaseOption(opts.ForceWithLease),
-		InsecureSkipTLS: insecure,
+		RemoteName: remoteName,
+		RefSpecs:   rs,
+		Auth:       am,
+		Progress:   opts.Progress,
+		// 条件推送隐含 force 语义(仅当旧值期望匹配才更新)。
+		Force:             opts.Force || len(opts.ForceWithLease) > 0,
+		RequireRemoteRefs: requireRemoteRefs(opts.ForceWithLease),
+		InsecureSkipTLS:   insecure,
 	}
 
 	err = repo.PushContext(ctx, pushOpts)
@@ -465,16 +461,17 @@ func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth Auth
 	return nil
 }
 
-// forceWithLeaseOption 把单 ref 的期望值转成 go-git 的 ForceWithLease。
-// 调用方已校验:len<=1、ref 全名、SHA 形态合法(validateForceWithLease)。
-// go-git 仅 SHA-1:64 位 SHA-256 期望值在这里无法表达 ⇒ invalid。
-func forceWithLeaseOption(lease map[string]string) *git.ForceWithLease {
-	for ref, sha := range lease {
-		h := plumbing.NewHash(sha)
-		if h.IsZero() {
-			return nil // validate 已拦住;防御性返回 nil 不带错误句柄
-		}
-		return &git.ForceWithLease{RefName: plumbing.ReferenceName(ref), Hash: h}
+// requireRemoteRefs 把「远端 ref → 期望 SHA」转成 go-git 的
+// RequireRemoteRefs(<sha>:<ref>)。go-git 在推送前对通告 refs 逐一比对,
+// 任一不符即拒绝整次推送;更新命令的 old-oid 由服务端再校验 ⇒ 目标端 CAS。
+// 调用方已校验 ref 全名 + SHA 形态;go-git 仅 SHA-1(40 位)已在前置拦下。
+func requireRemoteRefs(lease map[string]string) []config.RefSpec {
+	if len(lease) == 0 {
+		return nil
 	}
-	return nil
+	refs := make([]config.RefSpec, 0, len(lease))
+	for ref, sha := range lease {
+		refs = append(refs, config.RefSpec(sha+":"+ref))
+	}
+	return refs
 }

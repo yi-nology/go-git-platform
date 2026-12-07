@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.9.0] - 2026-12-07
+
+### Added
+
+- **gogit 多 ref 条件推送**：`GoGitBackend.SupportsMultiRefForceWithLease()`
+  改为 true —— 通过 go-git 的 `RequireRemoteRefs`（`<sha>:<ref>` 列表）
+  实现多个 ref 的旧值期望校验：任一远端 ref 与期望不符 ⇒ 整次推送拒绝，
+  更新命令的 old-oid 再由服务端校验。仅 SHA-1（go-git 限制，64 位期望值
+  仍 fail-fast `ErrForceWithLeaseInvalid`）。
+- 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
+  ⇒ 整次拒绝、另一分支也不被更新。
+
 ## [Unreleased]
 
 ### Changed
