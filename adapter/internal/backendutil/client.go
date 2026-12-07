@@ -1,6 +1,7 @@
 package backendutil
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -62,6 +63,18 @@ func SDKHTTPClient(tc *transport.Client, skipTLS bool) *http.Client {
 			if len(via) > 0 && via[0].URL != nil && req.URL != nil {
 				crossHost := !strings.EqualFold(via[0].URL.Host, req.URL.Host)
 				downgrade := strings.EqualFold(via[0].URL.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http")
+				if downgrade && req.Body != nil && req.Body != http.NoBody {
+					// Strip before refusing: net/http wraps a CheckRedirect
+					// error with the redirect URL, which may still carry
+					// credential query parameters.
+					transport.StripSensitiveCredentials(req)
+					// A 307/308 preserves the method and body: stripping
+					// headers/query is not enough when the body itself carries
+					// credentials (deploy-key material, webhook secrets). A
+					// TLS downgrade is never required for a correct API; refuse
+					// rather than transmit the body over cleartext.
+					return fmt.Errorf("refusing https→http redirect for a request with a body")
+				}
 				if crossHost || downgrade {
 					transport.StripSensitiveCredentials(req)
 				}

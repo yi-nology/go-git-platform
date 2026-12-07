@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yi-nology/go-git-platform/model"
@@ -940,5 +941,44 @@ func TestEnsureWebhook_SecretModeMissingConfigManager_Sentinel(t *testing.T) {
 	})
 	if err == nil || !errors.Is(err, provider.ErrNotImplemented) {
 		t.Fatalf("expected ErrNotImplemented-classified error, got %v", err)
+	}
+}
+
+// TestEnsureBranchProtection_UnconvergedExtensionFieldsFailLoud pins the
+// fail-closed boundary for the v1.5.0 value-typed extension fields:
+// CreateBranchProtectionOptions cannot express "omitted" for them, so a
+// differing non-zero desire used to be silently ignored (reported Unchanged).
+// Ensure now refuses and points at UpdateBranchProtection instead of lying.
+func TestEnsureBranchProtection_UnconvergedExtensionFieldsFailLoud(t *testing.T) {
+	f := &fakeBranchProtection{rules: map[string]*model.BranchProtection{
+		"main": {BranchName: "main"},
+	}}
+
+	opts := provider.CreateBranchProtectionOptions{BranchName: "main", EnablePush: true}
+	if _, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", opts); err == nil || !strings.Contains(err.Error(), "EnablePush") {
+		t.Fatalf("differing EnablePush must fail loud, got %v", err)
+	}
+	if f.lastUpdate != nil {
+		t.Fatal("no update may be attempted when the field cannot be converged")
+	}
+
+	// Already matching: unchanged, no error.
+	f.rules["main"].EnablePush = true
+	action, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", opts)
+	if err != nil || action != EnsureUnchanged {
+		t.Fatalf("matching EnablePush: action=%q err=%v", action, err)
+	}
+
+	// List fields: a differing explicit list fails loud too.
+	f.rules["main"].PushWhitelistUsernames = []string{"alice"}
+	if _, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", provider.CreateBranchProtectionOptions{
+		BranchName: "main", PushWhitelistUsernames: []string{"bob"},
+	}); err == nil || !strings.Contains(err.Error(), "PushWhitelistUsernames") {
+		t.Fatalf("differing whitelist must fail loud, got %v", err)
+	}
+
+	// Zero-valued extension fields stay "no opinion" (no error, no update).
+	if _, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", provider.CreateBranchProtectionOptions{BranchName: "main"}); err != nil {
+		t.Fatalf("zero extension fields must not error: %v", err)
 	}
 }

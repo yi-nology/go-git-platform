@@ -33,6 +33,47 @@ func TestGoGit_CherryPick_ConflictingContentIsConflict(t *testing.T) {
 	}
 }
 
+// TestGoGit_CherryPick_ConflictLeavesEarlierFilesUntouched pins the
+// all-or-nothing pre-scan: the picked commit adds aaa-clean.txt (clean insert)
+// and modifies zzz-conflict.txt (target-side overlap). The old sequential
+// apply wrote and staged the clean file before discovering the conflict,
+// leaving a half-applied pick with no commit. Every entry must be checked
+// before the first worktree write.
+func TestGoGit_CherryPick_ConflictLeavesEarlierFilesUntouched(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	repo := createTestRepo(t)
+	ctx := context.Background()
+	gitOutput(t, repo, "branch", "-M", "main")
+
+	commitFile(t, repo, "zzz-conflict.txt", "base", "base")
+	gitOutput(t, repo, "checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(repo, "aaa-clean.txt"), []byte("clean"), 0o644); err != nil {
+		t.Fatalf("write aaa-clean.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "zzz-conflict.txt"), []byte("feature"), 0o644); err != nil {
+		t.Fatalf("write zzz-conflict.txt: %v", err)
+	}
+	gitOutput(t, repo, "add", "-A")
+	gitOutput(t, repo, "commit", "-m", "feature change")
+	feat := headHash(t, repo)
+	gitOutput(t, repo, "checkout", "main")
+	commitFile(t, repo, "zzz-conflict.txt", "main", "main change")
+
+	err := b.CherryPick(ctx, repo, feat)
+	if !errors.Is(err, ErrMergeConflict) {
+		t.Fatalf("CherryPick = %v, want ErrMergeConflict", err)
+	}
+	if _, serr := os.Stat(filepath.Join(repo, "aaa-clean.txt")); !os.IsNotExist(serr) {
+		t.Fatalf("aa-clean.txt was written before conflict detection: %v", serr)
+	}
+	if out := gitOutput(t, repo, "status", "--porcelain"); out != "" {
+		t.Fatalf("worktree not clean after refused pick:\n%s", out)
+	}
+	if data, rerr := os.ReadFile(filepath.Join(repo, "zzz-conflict.txt")); rerr != nil || string(data) != "main" {
+		t.Fatalf("target content was overwritten: %q (%v), want main", data, rerr)
+	}
+}
+
 // TestGoGit_Rebase_ConflictingContentIsConflict pins the same fix on the
 // rebase path: replaying a commit over an onto side that changed the same
 // file must stop as a conflict, never silently revert the onto content.

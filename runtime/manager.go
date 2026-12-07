@@ -118,20 +118,51 @@ func (m *Manager) GetByURL(cloneURL, token string) (provider.Provider, error) {
 // cache key is platform + baseURL + hash(token), so the same (platform,
 // baseURL) with a different token gets a distinct entry.
 func (m *Manager) Get(cfg provider.Config) (provider.Provider, error) {
-	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID == "" {
-		// Function values cannot be compared by identity: two closures from
-		// the same literal share a code pointer, so a shared cached provider
-		// could bind the wrong tenant's scope. Construct fresh; set
-		// ETagKeyScopeID to opt into sharing.
+	if !cacheableConfig(cfg) {
+		// Function-shaped fields have no observable identity (closures and
+		// method values compare only to nil), and non-comparable composites may
+		// embed one. A per-value key would be safe but grows the cache by one
+		// provider per call, so build fresh and never store. Set ETagKeyScopeID
+		// to opt into sharing for the scope field.
 		return provider.NewProvider(cfg)
 	}
 	key := m.buildKey(cfg)
 	return m.cache.getOrBuild(key, func() (provider.Provider, error) { return provider.NewProvider(cfg) })
 }
 
+// cacheableConfig reports whether the manager may cache a provider for cfg.
+// Identity-keyed config fields must have a stable, bounded key; function
+// values and non-comparable composites get a per-value sequence key and would
+// grow the cache without bound, so such configs bypass it.
+func cacheableConfig(cfg provider.Config) bool {
+	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID == "" {
+		return false
+	}
+	return stableIdentity(cfg.TokenSource) && stableIdentity(cfg.Hooks) && stableIdentity(cfg.Logger)
+}
+
+// stableIdentity reports whether buildKey can derive a stable, bounded key for
+// v. Pointer-like values key on identity and comparable values on content;
+// funcs and non-comparable composites (e.g. a struct with a func field) would
+// key on a fresh sequence number per call.
+func stableIdentity(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Slice, reflect.Chan:
+		return true
+	case reflect.Func:
+		return false
+	default:
+		return rv.Comparable()
+	}
+}
+
 // Remove removes a cached provider.Provider by config.
 func (m *Manager) Remove(cfg provider.Config) {
-	if cfg.ETagKeyScope != nil && cfg.ETagKeyScopeID == "" {
+	if !cacheableConfig(cfg) {
 		return // never cached; see Get
 	}
 	m.cache.remove(m.buildKey(cfg))

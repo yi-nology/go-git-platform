@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 
 	oekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/slicex"
@@ -175,6 +177,59 @@ func boolPtrEqual(a, b *bool) bool {
 	return *a == *b
 }
 
+// ensureUnconvergedFields lists v1.5.0 value-typed extension fields whose
+// desired non-zero value differs from the current rule. EnsureBranchProtection
+// cannot converge them: CreateBranchProtectionOptions uses value semantics for
+// these, so "omitted" and "explicit false/empty" are indistinguishable.
+// Treating zero as "keep current" avoids stripping existing values, but a
+// differing non-zero desire would otherwise be silently ignored and reported
+// as Unchanged. Callers must use UpdateBranchProtection directly for them.
+func ensureUnconvergedFields(cur *model.BranchProtection, opts provider.CreateBranchProtectionOptions) []string {
+	out := unconvergedBooleanFields(cur, opts)
+	return append(out, unconvergedValueFields(cur, opts)...)
+}
+
+// unconvergedBooleanFields lists boolean create options that can express only
+// "enable": a true desire against a false current value cannot be converged.
+func unconvergedBooleanFields(cur *model.BranchProtection, opts provider.CreateBranchProtectionOptions) []string {
+	fields := []struct {
+		name string
+		want bool
+		have bool
+	}{
+		{"EnablePush", opts.EnablePush, cur.EnablePush},
+		{"EnablePushWhitelist", opts.EnablePushWhitelist, cur.EnablePushWhitelist},
+		{"PushWhitelistDeployKeys", opts.PushWhitelistDeployKeys, cur.PushWhitelistDeployKeys},
+		{"RequireSignedCommits", opts.RequireSignedCommits, cur.RequireSignedCommits},
+	}
+	var out []string
+	for _, f := range fields {
+		if f.want && !f.have {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
+// unconvergedValueFields lists string/list create options whose explicit
+// non-zero desire differs from the current value; nil/empty means no opinion.
+func unconvergedValueFields(cur *model.BranchProtection, opts provider.CreateBranchProtectionOptions) []string {
+	var out []string
+	if opts.RuleName != "" && cur.RuleName != opts.RuleName {
+		out = append(out, "RuleName")
+	}
+	if opts.PushWhitelistUsernames != nil && !slices.Equal(cur.PushWhitelistUsernames, opts.PushWhitelistUsernames) {
+		out = append(out, "PushWhitelistUsernames")
+	}
+	if opts.PushWhitelistTeams != nil && !slices.Equal(cur.PushWhitelistTeams, opts.PushWhitelistTeams) {
+		out = append(out, "PushWhitelistTeams")
+	}
+	if opts.ProtectedFilePatterns != "" && cur.ProtectedFilePatterns != opts.ProtectedFilePatterns {
+		out = append(out, "ProtectedFilePatterns")
+	}
+	return out
+}
+
 // branchProtectionMatches 判定存量规则是否已达 opts 期望态。旧四字段
 // (值语义)逐字相等;三扩展字段(issue #171)no-opinion 不判定——
 // opts 未显式给出(nil/空)即视为对该字段无意见,不因存量值漂移。
@@ -246,6 +301,11 @@ func ensureWebhookSecret(ctx context.Context, p provider.WebhookManager, opts pr
 func EnsureBranchProtection(ctx context.Context, bpm provider.BranchProtectionManager, owner, repo string, opts provider.CreateBranchProtectionOptions) (EnsureAction, *model.BranchProtection, error) {
 	cur, err := bpm.GetBranchProtection(ctx, owner, repo, opts.BranchName)
 	if err == nil && cur != nil {
+		if bad := ensureUnconvergedFields(cur, opts); len(bad) > 0 {
+			return "", nil, fmt.Errorf(
+				"EnsureBranchProtection cannot converge %s: value-typed create options cannot express \"omitted\"; use UpdateBranchProtection directly",
+				strings.Join(bad, ", "))
+		}
 		if branchProtectionMatches(cur, opts) {
 			return EnsureUnchanged, cur, nil
 		}

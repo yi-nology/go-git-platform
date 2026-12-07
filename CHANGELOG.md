@@ -12,6 +12,42 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `mcp/v1.8.1`（含 v1.7.0/v1.8.0 的 ForceWithLease 能力、v1.8.1 lint
   修复，以及 concurrency v0.44.0 / go-git v5.19.4）。
 
+## [v1.8.2] - 2026-12-07
+
+### Security
+
+- **日志/错误脱敏补齐重复键与大小写变体（transport）**：`redactURL`/`redactPath`
+  此前对 `?token=&token=SECRET` 只掩第一个值（`q.Get` 语义）、对 `?Token=` 等
+  大小写变体不掩，第二个值原样进日志。现按大小写不敏感词表掩全部重复值；
+  `url.ParseQuery` 失败仍 fail-closed 整体打码。
+- **同 host https→http 重定向强制剥凭据（transport）**：上游 host 比较原语
+  对同 host 保留凭据（正常 API 同 host 跳转依赖此行为），但 TLS 降级跳的明文
+  链路不得携带 Authorization/PRIVATE-TOKEN/Cookie 等。此前虽按 cross-origin
+  分流到剥除路径，但上游 `StripSensitiveHeadersWith` 按 host 相等早退，同
+  host 降级实际未剥任何头；`StripSensitiveHeaders` 现对降级跳无条件剥头，
+  query 侧由 `StripSensitiveQueryParams` 剥离。RoundTripper 另对带 body 的
+  降级跳直接拒绝（307/308 会明文重放载荷），覆盖直接复用 RoundTripper 的
+  消费方。
+- **带 body 的 TLS 降级重定向直接拒绝（adapter 共享 http.Client）**：307/308
+  保留方法与 body，部署钥/Webhook secret 等载荷会在明文链路重放，仅剥头/query
+  不够。`SDKHTTPClient` 的 CheckRedirect 现拒绝 https→http 且带 body 的跳转。
+
+### Fixed
+
+- **`Manager.Get` 函数型配置不再无界缓存**：`TokenSource`/`Hooks`/`Logger` 为
+  闭包或方法值时无实例身份（reflect 只剩 code pointer），v1.6.2 的 per-value
+  键会为每次调用新增一个缓存 provider，长驻进程内存无界增长。此类配置现绕过
+  缓存直接构造、`Remove` 对称 no-op；`ETagKeyScopeID` 仍可显式开启共享。
+- **`EnsureBranchProtection` 对无法收敛的值语义扩展字段 fail-loud**：v1.5.0
+  扩展字段（RuleName/EnablePush/白名单/RequireSignedCommits/
+  ProtectedFilePatterns）在 Create options 里是值语义，无法区分「未指定」与
+  「显式 false/空」。此前期望与存量不一致时被静默忽略并报 `unchanged`；现返回
+  明确错误，调用方须走 `UpdateBranchProtection`。
+- **CherryPick/Rebase 冲突预检改为全量先行**：逐文件 apply 在发现第二个文件
+  冲突时已写入并暂存第一个文件，留下半应用且无 abort 路径。现先对全部 diff 项
+  判定冲突，任一冲突即在任何写盘前返回 `ErrMergeConflict`；`change.Action()`
+  失败不再静默跳过（会漏应用文件却提交成功），改为写盘前报错。
+
 ## [v1.8.1] - 2026-12-07
 
 ### Fixed

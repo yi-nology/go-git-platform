@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -259,5 +260,50 @@ func TestParseNumberHelpers_AcceptNumeric(t *testing.T) {
 	}
 	if n, err := ParseMilestoneNumber(model.PlatformGitHub, "GetMilestone", "42"); err != nil || n != 42 {
 		t.Errorf("ParseMilestoneNumber(42) = (%d, %v), want (42, nil)", n, err)
+	}
+}
+
+// TestSDKHTTPClient_RefusesBodyOnTLSDowngrade pins the body half of the
+// downgrade guard: a 307/308 preserves the request body, which can carry
+// credentials (deploy-key material, webhook secrets). Stripping headers and
+// query is not enough — a TLS downgrade must not transmit the body in
+// cleartext.
+func TestSDKHTTPClient_RefusesBodyOnTLSDowngrade(t *testing.T) {
+	hc := SDKHTTPClient(transport.NewClient("https://example.com", transport.None{}), false)
+	if hc.CheckRedirect == nil {
+		t.Fatal("SDKHTTPClient must install CheckRedirect")
+	}
+
+	first, err := http.NewRequest(http.MethodPost, "https://example.com/x", strings.NewReader("secret-body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	downgraded, err := http.NewRequest(http.MethodPost, "http://example.com/x?access_token=SECRET", strings.NewReader("secret-body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	downgraded.Response = &http.Response{Request: first}
+	if err := hc.CheckRedirect(downgraded, []*http.Request{first}); err == nil {
+		t.Fatal("https→http redirect of a request with a body must be refused")
+	}
+	// The refusal is returned through net/http's *url.Error, which embeds the
+	// redirect URL: credential query parameters must be stripped first.
+	if strings.Contains(downgraded.URL.RawQuery, "SECRET") {
+		t.Fatalf("refused redirect kept credential query: %q", downgraded.URL.RawQuery)
+	}
+
+	// A bodyless GET downgrade is still followed after credential stripping.
+	getFirst, _ := http.NewRequest(http.MethodGet, "https://example.com/x", nil)
+	getDown, _ := http.NewRequest(http.MethodGet, "http://example.com/x", nil)
+	getDown.Header.Set("PRIVATE-TOKEN", "secret")
+	// net/http attaches the redirect response to the new request before
+	// invoking CheckRedirect; the stripper walks that chain to find the
+	// origin host.
+	getDown.Response = &http.Response{Request: getFirst}
+	if err := hc.CheckRedirect(getDown, []*http.Request{getFirst}); err != nil {
+		t.Fatalf("bodyless downgrade must still follow: %v", err)
+	}
+	if getDown.Header.Get("PRIVATE-TOKEN") != "" {
+		t.Fatal("downgrade must still strip credentials on a bodyless request")
 	}
 }

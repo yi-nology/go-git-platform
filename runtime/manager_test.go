@@ -267,3 +267,70 @@ func TestManager_ETagKeyScopeIdentity(t *testing.T) {
 		t.Fatalf("uncached scoped config polluted the cache (size %d)", m.Len())
 	}
 }
+
+// funcTokenSource is a function-typed TokenSource: every evaluation of a
+// method value/closure is a distinct value with no comparable identity.
+type funcTokenSource func(context.Context) (string, error)
+
+func (f funcTokenSource) Token(ctx context.Context) (string, error) { return f(ctx) }
+
+// TestManager_FuncTokenSourceNotCached pins the no-growth policy for
+// function-valued configs: a per-value cache key would be safe but would store
+// a fresh provider per Get (unbounded growth), so such configs bypass the
+// cache entirely.
+func TestManager_FuncTokenSourceNotCached(t *testing.T) {
+	m := runtime.NewManager(time.Minute)
+	cfg := provider.Config{
+		Platform:    model.PlatformGitHub,
+		TokenSource: funcTokenSource(func(context.Context) (string, error) { return "t", nil }),
+	}
+	p1, err := m.Get(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := m.Get(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 == p2 {
+		t.Fatal("function-valued TokenSource must not be shared via the cache")
+	}
+	if m.Len() != 0 {
+		t.Fatalf("function-valued config polluted the cache (size %d)", m.Len())
+	}
+	m.Remove(cfg) // no-op, must not panic or touch another key
+}
+
+// funcBackedLogger is a non-comparable Logger (struct with a func field): a
+// per-value key would grow the cache once per Get just like a bare func.
+type funcBackedLogger struct{ log func(string, ...any) }
+
+func (l funcBackedLogger) Debug(msg string, kv ...any) { l.log(msg, kv...) }
+func (l funcBackedLogger) Info(msg string, kv ...any)  { l.log(msg, kv...) }
+func (l funcBackedLogger) Warn(msg string, kv ...any)  { l.log(msg, kv...) }
+func (l funcBackedLogger) Error(msg string, kv ...any) { l.log(msg, kv...) }
+
+// TestManager_NonComparableLoggerNotCached extends the no-growth policy to
+// non-comparable composites embedding a func: reflect cannot compare them
+// either, so caching would mint a key per call.
+func TestManager_NonComparableLoggerNotCached(t *testing.T) {
+	m := runtime.NewManager(time.Minute)
+	cfg := provider.Config{
+		Platform: model.PlatformGitHub,
+		Logger:   funcBackedLogger{log: func(string, ...any) {}},
+	}
+	p1, err := m.Get(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := m.Get(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 == p2 {
+		t.Fatal("non-comparable Logger must not be shared via the cache")
+	}
+	if m.Len() != 0 {
+		t.Fatalf("non-comparable config polluted the cache (size %d)", m.Len())
+	}
+}

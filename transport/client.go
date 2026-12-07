@@ -499,6 +499,29 @@ func originRedirectURL(req *http.Request) *url.URL {
 	return cur.URL
 }
 
+// isTLSDowngrade reports whether req continues a redirect chain from https to
+// http (any host). Same-host downgrades keep the same Host string, so the
+// host-comparison stripper must be bypassed for this shape.
+func isTLSDowngrade(req *http.Request) bool {
+	if req == nil || req.URL == nil {
+		return false
+	}
+	origin := originRedirectURL(req)
+	return origin != nil &&
+		strings.EqualFold(origin.Scheme, "https") &&
+		strings.EqualFold(req.URL.Scheme, "http")
+}
+
+// refuseBodyOnTLSDowngrade rejects a 307/308 replay onto cleartext: the body
+// may carry credentials (deploy keys, webhook secrets), and stripping headers
+// or query cannot fix that.
+func refuseBodyOnTLSDowngrade(req *http.Request) error {
+	if isTLSDowngrade(req) && req.Body != nil && req.Body != http.NoBody {
+		return fmt.Errorf("transport: refusing https→http redirect for a request with a body")
+	}
+	return nil
+}
+
 // OriginRedirectHost 回溯重定向链到发起请求,返回其 host。
 // req 不是重定向跳(或链头 URL 异常)时返回空串。
 func OriginRedirectHost(req *http.Request) string {
@@ -544,6 +567,18 @@ var sensitiveHeaders = []string{
 // 都不带凭据。
 func StripSensitiveHeaders(req *http.Request) {
 	if req == nil {
+		return
+	}
+	// A same-host https→http downgrade must strip unconditionally: the
+	// upstream host-comparison primitive deliberately keeps credentials on
+	// the same host (platform path hops rely on same-host auth), which would
+	// leave them on a cleartext hop. Query params are stripped below
+	// unconditionally by StripSensitiveQueryParams, so only headers needed
+	// this force path.
+	if isTLSDowngrade(req) {
+		for _, name := range sensitiveHeaders {
+			req.Header.Del(name)
+		}
 		return
 	}
 	// oekit httpx.StripSensitiveHeadersWith（concurrency#200 落地）：宿主
@@ -761,6 +796,9 @@ func (rt *clientRoundTripper) healETag304Miss(ctx context.Context, req *http.Req
 // caller's context responsibility (Client.do adds its timeout as a deadline).
 func (rt *clientRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
+	if err := refuseBodyOnTLSDowngrade(req); err != nil {
+		return nil, err
+	}
 	tr := rt.baseTransport()
 	// Proactive rate limiting.
 	if rt.client.limiter != nil {
@@ -929,24 +967,9 @@ func readAndClose(resp *http.Response, maxBodySize int64) ([]byte, error) {
 // only the logged form is masked.
 func redactURL(u url.URL) string {
 	changed := false
-	// url.URL.Query() silently drops the ParseQuery error: a raw ';' or an
-	// invalid percent-escape makes the affected pair disappear, q.Get returns
-	// empty, and the original RawQuery (secret included) would be returned
-	// unmasked. Parse explicitly and fail closed on a parse error.
-	q, qerr := url.ParseQuery(u.RawQuery)
-	if qerr != nil {
-		u.RawQuery = "***"
+	if rq, ok := redactRawQuery(u.RawQuery); ok {
+		u.RawQuery = rq
 		changed = true
-	} else {
-		for _, k := range sensitiveQueryParams {
-			if q.Get(k) != "" {
-				q.Set(k, "***")
-				changed = true
-			}
-		}
-		if changed {
-			u.RawQuery = q.Encode()
-		}
 	}
 	// **userinfo 也要脱敏**:https://user:pass@host/ 的密码部分同样进日志。
 	// (BuildAuthURL 这类构造带 userinfo 的 URL 目前没有调用点,但这是"改一行
@@ -985,21 +1008,53 @@ func redactPath(p string) string {
 		return p
 	}
 	base, rawQuery := p[:i], p[i+1:]
-	q, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return base + "?***"
-	}
-	changed := false
-	for _, k := range sensitiveQueryParams {
-		if q.Get(k) != "" {
-			q.Set(k, "***")
-			changed = true
-		}
-	}
+	rq, changed := redactRawQuery(rawQuery)
 	if !changed {
 		return p
 	}
-	return base + "?" + q.Encode()
+	return base + "?" + rq
+}
+
+// sensitiveQueryParamSet is the case-insensitive lookup form of
+// sensitiveQueryParams.
+var sensitiveQueryParamSet = func() map[string]bool {
+	m := make(map[string]bool, len(sensitiveQueryParams))
+	for _, k := range sensitiveQueryParams {
+		m[strings.ToLower(k)] = true
+	}
+	return m
+}()
+
+// redactRawQuery masks every credential-bearing query parameter (matched
+// case-insensitively) and reports whether the query changed. A ParseQuery
+// error fails closed: a raw ';' or invalid percent-escape makes the affected
+// pair disappear, and returning the original query would leak the secret.
+//
+// Values are masked regardless of emptiness and every duplicate is masked:
+// q.Get only sees the first value, so `?token=&token=SECRET` used to slip the
+// second value through unmasked.
+func redactRawQuery(raw string) (string, bool) {
+	if raw == "" {
+		return raw, false
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return "***", true
+	}
+	changed := false
+	for k, vs := range q {
+		if !sensitiveQueryParamSet[strings.ToLower(k)] {
+			continue
+		}
+		for i := range vs {
+			vs[i] = "***"
+		}
+		changed = true
+	}
+	if !changed {
+		return raw, false
+	}
+	return q.Encode(), true
 }
 
 // truncateForLog returns a string representation of body, capped at maxLen

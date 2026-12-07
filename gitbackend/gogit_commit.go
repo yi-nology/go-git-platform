@@ -191,17 +191,35 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 		return err
 	}
 
+	type pendingChange struct {
+		change *object.Change
+		action merkletrie.Action
+	}
+	pending := make([]pendingChange, 0, len(changes))
 	for _, change := range changes {
-		action, err := change.Action()
-		if err != nil {
-			continue
+		action, aerr := change.Action()
+		if aerr != nil {
+			// Skipping the entry would apply a partial commit and report
+			// success: fail before touching the worktree.
+			return oekiterrors.Wrap(aerr, "compute change action", "path", changePath(change))
 		}
+		pending = append(pending, pendingChange{change: change, action: action})
+	}
 
-		switch action {
+	// Pre-scan every entry before touching the worktree: the apply is
+	// per-file, so a conflict discovered mid-loop would leave the earlier
+	// files written and staged with no commit (a half-applied pick/rebase)
+	// and no abort path. Conflict detection must be all-or-nothing.
+	for _, pc := range pending {
+		if changeConflicts(baseTree, headTree, pc.change, pc.action) {
+			return ErrMergeConflict
+		}
+	}
+
+	for _, pc := range pending {
+		change := pc.change
+		switch pc.action {
 		case merkletrie.Insert, merkletrie.Modify:
-			if worktreeEntryConflicts(baseTree, headTree, change.To.Name) {
-				return ErrMergeConflict
-			}
 			file, err := sourceTree.File(change.To.Name)
 			if err != nil {
 				return oekiterrors.Wrap(err, "resolve file in source tree", "file", change.To.Name)
@@ -221,14 +239,8 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 				return err
 			}
 			// A delete the target already performed is a no-op (mirrors git);
-			// a delete over target-side content is a conflict, never an
-			// unconditional os.Remove that could discard committed work.
-			if headFile, ok := treeFileEntry(headTree, change.From.Name); ok {
-				if baseFile, baseOK := treeFileEntry(baseTree, change.From.Name); !baseOK ||
-					baseFile.Hash != headFile.Hash || baseFile.Mode != headFile.Mode {
-					return ErrMergeConflict
-				}
-			} else {
+			// target-side modifications were rejected by the pre-scan above.
+			if _, ok := treeFileEntry(headTree, change.From.Name); !ok {
 				continue
 			}
 			fullPath := filepath.Join(repoPath, change.From.Name)
@@ -247,6 +259,24 @@ func (b *GoGitBackend) applyChangesToWorktree(repoPath string, baseTree, sourceT
 		}
 	}
 	return nil
+}
+
+// changeConflicts reports whether applying change over head would overwrite
+// target-side content. The apply is per-file, not a hunk-level 3-way merge, so
+// any target-side change relative to the base is a conflict.
+func changeConflicts(base, head *object.Tree, change *object.Change, action merkletrie.Action) bool {
+	switch action {
+	case merkletrie.Insert, merkletrie.Modify:
+		return worktreeEntryConflicts(base, head, change.To.Name)
+	case merkletrie.Delete:
+		headFile, headOK := treeFileEntry(head, change.From.Name)
+		if !headOK {
+			return false // target already deleted it: no-op
+		}
+		baseFile, baseOK := treeFileEntry(base, change.From.Name)
+		return !baseOK || baseFile.Hash != headFile.Hash || baseFile.Mode != headFile.Mode
+	}
+	return false
 }
 
 // treeFileEntry reports whether path exists as a file entry in t.
