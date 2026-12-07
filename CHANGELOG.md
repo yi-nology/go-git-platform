@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`mcp/go.mod` require 抬到 `v1.8.1`**——MCP 模块独立版本收尾为
+  `mcp/v1.8.1`（含 v1.7.0/v1.8.0 的 ForceWithLease 能力、v1.8.1 lint
+  修复，以及 concurrency v0.44.0 / go-git v5.19.4）。
+
 ## [v1.8.1] - 2026-12-07
 
 ### Fixed
