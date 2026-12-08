@@ -3,7 +3,7 @@ module github.com/yi-nology/go-git-platform/otel
 go 1.27.4
 
 require (
-	github.com/yi-nology/go-git-platform v1.11.0
+	github.com/yi-nology/go-git-platform v1.12.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/metric v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
