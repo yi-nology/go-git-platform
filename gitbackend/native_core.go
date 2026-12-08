@@ -150,6 +150,9 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 		remote = "origin"
 	}
 	args := nativePushArgs(opts, remote)
+	// Pre-push local/remote-tracking snapshot for OldSHA/NewSHA in the
+	// structured report. Best-effort: a failed snapshot leaves SHAs empty.
+	refs := b.refSHA1s(ctx, opts.RepoPath)
 
 	auth := mergeInsecure(opts.Auth, opts.InsecureSkipTLS)
 	stdout, stderr, err := b.runGit(ctx, opts.RepoPath, args, auth)
@@ -157,29 +160,43 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	// The push report is meaningful even on a non-zero exit: a non-atomic
 	// multi-ref push can accept some refs and reject others. Parse it in both
 	// outcomes so callers can see the partial result and per-ref errors.
-	pushed := parsePushRefs(out)
-	perRefErrors := parsePushErrors(out)
+	var report *PushReport
+	var pushed, perRefErrors []string
+	if lines := parsePushPorcelain(out); len(lines) > 0 {
+		report, pushed, perRefErrors = buildNativePushReport(opts, remote, lines, refs, err != nil)
+	} else {
+		// Failure before git emitted a machine-readable report (auth/connect
+		// errors): keep the historical human-format fallback.
+		pushed = parsePushRefs(out)
+		perRefErrors = parsePushErrors(out)
+	}
 	if err != nil {
-		return pushFailure(opts, opts.RepoPath, stderr, err, out, pushed, perRefErrors)
+		return pushFailure(opts, opts.RepoPath, stderr, err, out, pushed, perRefErrors, report)
 	}
 	// 解析不出任何 ref 且远端确实更新了（非 up-to-date）时，回填请求的
-	// refspecs（归一成 dst 短名，与解析口径一致）
-	if len(pushed) == 0 && !strings.Contains(out, "Everything up-to-date") &&
+	// refspecs（归一成 dst 短名，与解析口径一致）。porcelain 报告存在时
+	// 绝不走回填：`=` 行表示 up-to-date，回填会把未变化的 ref 误报成已推送。
+	if report == nil && len(pushed) == 0 && !strings.Contains(out, "Everything up-to-date") &&
 		len(opts.RefSpecs) > 0 && !opts.Mirror {
 		pushed = pushedRefsFromRefSpecs(opts.RefSpecs)
 	}
-	return &PushResult{PushedRefs: pushed, Errors: perRefErrors}, nil
+	return &PushResult{PushedRefs: pushed, Errors: perRefErrors, Report: report}, nil
 }
 
 // nativePushArgs builds the `git push` argv (flags, force-with-lease pairs,
-// then either --mirror or remote+refspecs).
+// then either --mirror or remote+refspecs). --porcelain is always on: it is
+// the machine-readable report the structured PushReport is built from; the
+// human-format parsers remain only as a pre-report failure fallback.
 func nativePushArgs(opts PushOptions, remote string) []string {
-	args := []string{"push"}
+	args := []string{"push", "--porcelain"}
 	if opts.Force {
 		args = append(args, "--force")
 	}
 	if opts.Atomic {
 		args = append(args, "--atomic")
+	}
+	if opts.DryRun {
+		args = append(args, "--dry-run")
 	}
 	args = append(args, forceWithLeaseArgs(opts.ForceWithLease)...)
 	if opts.Mirror {
@@ -209,21 +226,22 @@ func forceWithLeaseArgs(lease map[string]string) []string {
 
 // pushFailure classifies a failed push: an atomic capability refusal is the
 // recoverable ErrAtomicPushUnsupported signal (caller may fall back), every
-// other failure keeps its cause. The partial result is preserved.
-func pushFailure(opts PushOptions, repoPath, stderr string, cause error, out string, pushed, perRefErrors []string) (*PushResult, error) {
+// other failure keeps its cause. The partial result (including the structured
+// report) is preserved.
+func pushFailure(opts PushOptions, repoPath, stderr string, cause error, out string, pushed, perRefErrors []string, report *PushReport) (*PushResult, error) {
 	if opts.Atomic && pushAtomicUnsupported(out) {
-		return pushResultOrNil(pushed, perRefErrors), newGitError("Push", repoPath, stderr, ErrAtomicPushUnsupported)
+		return pushResultOrNil(pushed, perRefErrors, report), newGitError("Push", repoPath, stderr, ErrAtomicPushUnsupported)
 	}
-	return pushResultOrNil(pushed, perRefErrors), newGitError("Push", repoPath, stderr, cause)
+	return pushResultOrNil(pushed, perRefErrors, report), newGitError("Push", repoPath, stderr, cause)
 }
 
 // pushResultOrNil returns a partial PushResult only when the report carried
 // anything; otherwise the historical nil-on-error shape is preserved.
-func pushResultOrNil(pushed, perRefErrors []string) *PushResult {
-	if len(pushed) == 0 && len(perRefErrors) == 0 {
+func pushResultOrNil(pushed, perRefErrors []string, report *PushReport) *PushResult {
+	if len(pushed) == 0 && len(perRefErrors) == 0 && (report == nil || len(report.Results) == 0) {
 		return nil
 	}
-	return &PushResult{PushedRefs: pushed, Errors: perRefErrors}
+	return &PushResult{PushedRefs: pushed, Errors: perRefErrors, Report: report}
 }
 
 // pushAtomicUnsupported reports git's stable capability refusal for a

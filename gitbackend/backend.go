@@ -133,6 +133,12 @@ type PushOptions struct {
 	// 服务端未通告 atomic 能力时会静默省略该选项,无法保证全有或全无)。
 	// 单 ref push 无差别,多 ref(tags/多分支)才有意义。
 	Atomic bool
+	// DryRun previews the push without updating remote refs (git push
+	// --dry-run): PushResult.Report carries the per-ref statuses the real
+	// push would produce, and PushedRefs lists the refs it would update.
+	// It is a preview only — it does not replace ForceWithLease (server-side
+	// CAS). gogit returns ErrDryRunUnsupported (go-git has no dry-run mode).
+	DryRun bool
 	// ForceWithLease 目标端 CAS:仅当远端 ref 仍等于期望 SHA 时才允许覆盖
 	// (等价 git push --force-with-lease=<ref>:<sha>)。key 是远端 ref 全名
 	// (如 refs/heads/main),value 是期望 SHA。远端在此期间被推进 ⇒ push
@@ -374,6 +380,11 @@ type PushResult struct {
 	PushedRefs []string
 	// Errors collects per-ref errors reported by the remote (if any).
 	Errors []string
+	// Report is the structured per-ref outcome (status, reason, old/new SHA)
+	// when the backend can produce one. It is additive: PushedRefs/Errors keep
+	// their historical shape. nil when no per-ref report is available (for
+	// example a failure before git emitted its push report).
+	Report *PushReport
 }
 
 // CommitInfo represents a git commit.

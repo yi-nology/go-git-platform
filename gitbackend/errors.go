@@ -47,6 +47,10 @@ var (
 	ErrForceWithLeaseMultiUnsupported = oekiterrors.New("force-with-lease supports one ref on the gogit backend")
 	// ErrForceWithLeaseInvalid 期望 ref/SHA 形态非法,或与 --mirror 组合。
 	ErrForceWithLeaseInvalid = oekiterrors.New("invalid force-with-lease expectation")
+	// ErrDryRunUnsupported gogit 无法在不更新远端的前提下模拟推送:
+	// go-git v5 的 PushOptions 没有 dry-run 能力。fail-closed,绝不把
+	// DryRun 请求静默执行成真实推送。
+	ErrDryRunUnsupported = oekiterrors.New("dry-run push is not supported by the gogit backend")
 )
 
 // GitError is a structured error from a git operation.

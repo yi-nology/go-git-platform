@@ -134,6 +134,11 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		// every other operation error (callers use errors.As/errors.Is).
 		return nil, newGitError("Push", opts.RepoPath, "", ErrAtomicPushUnsupported)
 	}
+	if opts.DryRun {
+		// go-git v5 has no dry-run mode. Fail closed: a preview request must
+		// never execute the real push.
+		return nil, newGitError("Push", opts.RepoPath, "", ErrDryRunUnsupported)
+	}
 	if verr := validateForceWithLease(opts); verr != nil {
 		return nil, newGitError("Push", opts.RepoPath, "", verr)
 	}
@@ -206,6 +211,14 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	}
 
 	localRefs := localHashRefs(repo)
+	headHash := plumbing.ZeroHash
+	if head, herr := repo.Head(); herr == nil && head != nil {
+		headHash = head.Hash()
+	}
+	var reqs []pushRefRequest
+	if !opts.Mirror {
+		reqs = requestedPushRefs(refSpecs)
+	}
 	// Mirror parity: go-git's own Prune with a refs/* wildcard miscomputes the
 	// source set and tries to delete the remote's current branch. Compute the
 	// stale refs ourselves and append explicit delete refspecs to the same
@@ -240,14 +253,48 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		// "already up-to-date" 表示远端已与本地一致(无变化),是幂等成功,
 		// 不是错误;否则重复同步同一 commit 会被误判为失败。
 		if errors.Is(err, git.NoErrAlreadyUpToDate) {
-			return &PushResult{PushedRefs: nil}, nil
+			report := buildGoGitPushReport(opts, reqs, before, localRefs, headHash, git.NoErrAlreadyUpToDate)
+			return &PushResult{Report: report}, nil
 		}
-		return nil, newGitError("Push", opts.RepoPath, "", err)
+		report := buildGoGitPushReport(opts, reqs, before, localRefs, headHash, err)
+		return pushReportOrNil(report), newGitError("Push", opts.RepoPath, "", err)
 	}
 	if opts.Mirror {
-		return &PushResult{PushedRefs: mirrorPushedRefs(localRefs, before)}, nil
+		return &PushResult{
+			PushedRefs: mirrorPushedRefs(localRefs, before),
+			Report:     buildGoGitMirrorReport(before, localRefs),
+		}, nil
 	}
-	return &PushResult{PushedRefs: pushedRefsAfter(repo, before, rs)}, nil
+	return &PushResult{
+		PushedRefs: pushedRefsAfter(repo, before, rs),
+		Report:     buildGoGitPushReport(opts, reqs, before, localRefs, headHash, nil),
+	}, nil
+}
+
+// pushReportOrNil preserves the historical nil-on-error shape unless the
+// report actually carries a per-ref verdict (lease conflict or a rejection
+// attributed by go-git). All-Unknown rows (auth/network failures) are not
+// enough to fabricate a partial result. Rejection lines are mirrored into
+// Errors so the aggregate view stays consistent with the native backend.
+func pushReportOrNil(report *PushReport) *PushResult {
+	if report == nil {
+		return nil
+	}
+	res := &PushResult{Report: report}
+	hasVerdict := false
+	for _, row := range report.Results {
+		if row.Status == PushStatusUnknown {
+			continue
+		}
+		hasVerdict = true
+		if row.Status == PushStatusRejected || row.Status == PushStatusConflict {
+			res.Errors = append(res.Errors, rejectionLine(row.Ref, row.Reason))
+		}
+	}
+	if !hasVerdict {
+		return nil
+	}
+	return res
 }
 
 // localHashRefs snapshots the repository's hash references by full name.

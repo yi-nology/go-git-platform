@@ -4229,6 +4229,11 @@ const AuthNone AuthType = "none"
 const AuthSSH AuthType = "ssh"
 const EncodingBase64 BlobEncoding = "base64"
 const EncodingUTF8 BlobEncoding = "utf-8"
+const PushStatusConflict PushStatus = "conflict"
+const PushStatusRejected PushStatus = "rejected"
+const PushStatusSucceeded PushStatus = "succeeded"
+const PushStatusUnknown PushStatus = "unknown"
+const PushStatusUpToDate PushStatus = "up-to-date"
 const StatusAdded StatusCode = 'A'
 const StatusCopied StatusCode = 'C'
 const StatusDeleted StatusCode = 'D'
@@ -4647,6 +4652,8 @@ type PushOptions struct {
 
 	Atomic	bool
 
+	DryRun	bool
+
 	ForceWithLease	map[string]string
 
 	Mirror		bool
@@ -4655,10 +4662,31 @@ type PushOptions struct {
 
 	Progress	io.Writer
 }
+type PushReport struct {
+	DryRun	bool
+
+	Atomic	bool
+
+	Results	[]RefPushResult
+}
 type PushResult struct {
 	PushedRefs	[]string
 
 	Errors	[]string
+
+	Report	*PushReport
+}
+type PushStatus string
+type RefPushResult struct {
+	Ref	string
+
+	OldSHA	string
+
+	NewSHA	string
+
+	Status	PushStatus
+
+	Reason	string
 }
 type RemoteOps interface {
 	GetRemotes(ctx context.Context, repoPath string) ([]string, error)
@@ -4750,6 +4778,7 @@ var ErrBranchInUse = ...
 var ErrBranchNotFound = ...
 var ErrConfigKeyNotFound = ...
 var ErrDirtyWorktree = ...
+var ErrDryRunUnsupported = ...
 var ErrFileNotFound = ...
 var ErrForceAndLeaseConflict = ...
 var ErrForceWithLeaseInvalid = ...

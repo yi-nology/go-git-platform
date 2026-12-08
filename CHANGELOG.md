@@ -16,6 +16,36 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
   ⇒ 整次拒绝、另一分支也不被更新。
 
+## [v1.11.0] - 2026-12-09
+
+### Added
+
+- **结构化逐 ref 推送报告**（issue #195）：`PushResult.Report *PushReport`
+  + `RefPushResult`（`Ref` / `OldSHA` / `NewSHA` / `Status` / `Reason`）
+  + `PushStatus`（`succeeded` / `up-to-date` / `rejected` / `conflict` /
+  `unknown`）。native 走 `git push --porcelain`；gogit 用推送前远端快照
+  归因，lease 失败与服务端拒绝分别映射 conflict/rejected。
+  `PushedRefs` / `Errors` 历史形态不变。
+- **`PushOptions.DryRun`**：native `--dry-run` 预览（`PushReport.DryRun`
+  为 true，`PushedRefs` 列出「会更新」的 ref，远端零变更）；gogit
+  fail-closed 返回 `ErrDryRunUnsupported`。DryRun 只做预览，不替代
+  `ForceWithLease` 的服务端 CAS。
+- **沙箱 push E2E**（issue #196）：Gitea/Forgejo 真实 receive-pack 覆盖
+  成功/up-to-date/dry-run、双客户端 stale lease、atomic 全拒绝与非原子
+  部分成功，native/gogit 双后端矩阵。
+
+### Changed
+
+- native push 内部改用 `git push --porcelain` 解析；公开字段与错误形态
+  不变。
+
+### Fixed
+
+- **原子推送失败的逐 ref 完整性**：Gitea/Forgejo 的 receive-pack 在
+  atomic 失败时只回报触发失败的 ref；报告现在为同组每个未回报的 ref
+  补一行（本地与远端一致 ⇒ `up-to-date`，否则 `rejected` +
+  `atomic push failed`），不再留空白。
+
 ## [v1.10.0] - 2026-12-09
 
 ### Added
