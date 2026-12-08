@@ -63,6 +63,20 @@ cfg := gpprovider.Config{
   数字段与长 hex 段折叠成 `{id}`，仓库名保留（部署内有界，且通常正是要
   切片的维度）。多租户宿主可传 `otel.WithClassifier` 自定义折叠。
 
+## 与 oekit/tracing 的关系
+
+- `oekit/tracing` 负责 OTel **初始化/导出**（全局 TracerProvider /
+  MeterProvider、OTLP、传播器）。用它 `tracing.Init` 之后，把
+  `otel.GetMeterProvider().Meter("go-git-platform")` 传给本包的
+  `NewRecorder` 即可，本模块不重复初始化（`otel` 是 OTel API 包）。
+- 本模块只做 `transport/metrics.Recorder` → OTel meter 的适配：根 SDK 必须
+  保持零 OTel 依赖，而 `oekit/tracing/httpotel` 的 `RoundTripper` 封装接不进
+  SDK（`provider.Config` 只有 Hooks，没有 Transport 注入点）。
+- 上游提案 [oekit/tracing#253](https://github.com/oekit/tracing/issues/253)
+  计划提供通用 `hookmetrics` 适配（`Observer` 接口 + 与
+  `transport.ResponseHook` 同形的返回值）。落地后本模块与 `otel/vX.Y.Z`
+  版本线将删除/迁移到 `oekit/tracing`，下游不再需要独立适配包。
+
 ## 版本与依赖纪律
 
 - OTel 四个模块（api / metric / sdk / sdk-metric）按上游要求**同版锁定**。
