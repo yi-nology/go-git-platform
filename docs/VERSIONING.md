@@ -49,6 +49,18 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   Release notes 中显式记录其 SDK 依赖版本，并同步更新
   [COMPATIBILITY.md](COMPATIBILITY.md) §3；不要求两条版本线永远同号。
 
+## 2.1 otel 可选适配模块
+
+- `otel/` 是**独立 go module**（`github.com/yi-nology/go-git-platform/otel`），
+  把 `transport/metrics` 的 `Recorder` 接到 OpenTelemetry。根模块与 mcp
+  的依赖图**零 OTel**；只有本模块引入 `go.opentelemetry.io/otel*`。
+- 版本线为 **`otel/vX.Y.Z`**；无二进制发布（库模块，模块代理即分发渠道）。
+  当前 `otel/v0.1.0` 针对 SDK `v1.12.0` 构建。
+- `otel/go.mod` 钉一个已发布的根 SDK 版本；父仓发版后抬 require +
+  `GOWORK=off go mod tidy`，提交后打 `otel/vX.Y.Z`。CI 的 `otel` job 以
+  发布图（GOWORK=off）验证。
+- 指标名/属性/错误分类是稳定契约；变更规则见 [otel/README.md](../otel/README.md)。
+
 ## 3. v1 金样纪律（API 面冻结）
 
 - 公共 API 冻结面 = `docs/api-surface-v1.txt` 金样（按 spec §3.1 清单逐包
@@ -69,6 +81,9 @@ go get github.com/yi-nology/go-git-platform@latest
 
 # MCP 服务器（源码安装；标签语义见 §2）
 go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@latest
+
+# 可选 OpenTelemetry 适配层（独立模块；标签语义见 §2.1）
+go get github.com/yi-nology/go-git-platform/otel@latest
 ```
 
 平台兼容面（平台 × 能力矩阵、Go 地板、平台实测覆盖面）见

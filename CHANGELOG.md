@@ -16,6 +16,39 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
   ⇒ 整次拒绝、另一分支也不被更新。
 
+## [v1.12.0] - 2026-12-09
+
+### Added
+
+- **可选 OpenTelemetry 适配层**（issue #200）：新增独立模块 `otel/`
+  （`github.com/yi-nology/go-git-platform/otel`，版本线 `otel/vX.Y.Z`）。
+  `NewRecorder(meter)` 实现 `transport/metrics.Recorder`，`rec.Hook()` 挂到
+  `provider.Config.Hooks` 即观测每次 API 交换；三指标
+  `git_platform.http.client.requests` / `.duration` / `.failures`，属性含
+  method、低基数 `url.template`、status/class 与有界 `error.type`。根模块与
+  mcp 依赖图零 OTel；CI 新增 `otel` job（tidy/build/vet/test/lint/govulncheck）。
+- **性能基线 + 回归可见性**（issue #201）：新增 transport（backoff/
+  Retry-After/ClassifyPath）、runtime（pageiter）与 gitbackend（status/
+  diff/diffnames/commits，native+gogit）benchmark；`make bench`；
+  `benchmark.yml` 每周一 + PR 路径跑 benchstat 对比
+  `docs/benchmarks/baseline-<goos>-<goarch>.txt`（report-only，
+  `BENCH_STRICT=true` 开严格阈值）。首批 darwin 基线已入库。
+- **可运行集成示例**（issue #202）：`examples/gitferry`（本地 bare repo 的
+  逐 ref 镜像同步：dry-run 预览、成功/up-to-date、并发写者 stale lease；
+  native+gogit 双后端，测试进 CI）；`examples/agent-workflow`（读 CR + CI
+  状态 → 评论 → 策略允许才 merge；只读/高风险显式授权形态）。
+
+### Changed
+
+- **gogit 空远端首推报告**：`rem.List` 返回
+  `transport.ErrEmptyRemoteRepository` 时按空快照处理（而不是 unknown），
+  首推的逐 ref 报告给出 succeeded/NewSHA，不再整列 unknown。
+
+### Docs
+
+- VERSIONING / COMPATIBILITY / README / AGENTS 增补 `otel/` 模块与版本线、
+  benchmark 基线流程；根模块依赖白名单不变。
+
 ## [v1.11.0] - 2026-12-09
 
 ### Added

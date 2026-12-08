@@ -416,8 +416,8 @@ func TestImportEdges(t *testing.T) {
 				return nil
 			}
 			name := d.Name()
-			if name == "mcp" || strings.HasPrefix(name, ".") {
-				return fs.SkipDir // mcp 独立模块；.git/.worktrees/.github 等
+			if name == "mcp" || name == "otel" || strings.HasPrefix(name, ".") {
+				return fs.SkipDir // mcp/otel 独立模块；.git/.worktrees/.github 等
 			}
 			rel, rerr := filepath.Rel(root, path)
 			if rerr != nil {
@@ -469,10 +469,12 @@ func TestImportEdges(t *testing.T) {
 			if tgt == "internal" || strings.HasPrefix(tgt, "internal/") {
 				continue
 			}
-			// mcp 是独立 go module，根模块源码不得 import 它（tidy/install CI 另守）。
-			if tgt == "mcp" || strings.HasPrefix(tgt, "mcp/") {
+			// mcp/otel 是独立 go module（各自的 go.mod 与 CI job 守依赖面），
+			// 根模块源码不得 import 它们。
+			if tgt == "mcp" || strings.HasPrefix(tgt, "mcp/") ||
+				tgt == "otel" || strings.HasPrefix(tgt, "otel/") {
 				violations = append(violations,
-					fmt.Sprintf("%s → mcp（%s: import %q，mcp 是独立模块不进本守卫）", row, relSlash, ip))
+					fmt.Sprintf("%s → %s（%s: import %q，mcp/otel 是独立模块不进本守卫）", row, tgt, relSlash, ip))
 				continue
 			}
 			// 非跨层边：外部测试包自导入 / 子包 import 父包（见函数注释）。

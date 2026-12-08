@@ -174,7 +174,8 @@ In CI, dispatch the **smoke** workflow manually (`workflow_dispatch`, platform/o
 - **ETag 条件请求** (`Config.ConditionalRequests`, 默认关): GET 自动 `If-None-Match`, 304 透明回放缓存的 200 —— 轮询型负载在 GitHub 上不消耗限流配额; 共享 token 多租户形态用 `transport.WithKeyScope` 把租户维度并入缓存键（缺省键逐字节不变, #172）
 - **期望态助手**: `EnsureWebhook` / `EnsureBranchProtection` / `EnsureDeployKey` 幂等收敛 (created/updated/unchanged)
 - **泛型分页迭代器**: `runtime.Each` / `Collect`(带 Bounded 变体)逐页惰性遍历, 空页终止 + 页预算硬错误, 不再手写 page++ 循环
-- **版本可观测**: `provider.Version()` + 默认 `User-Agent: ...go-git-platform/<ver>` 产品标识; `transport/metrics` 零依赖观测接口 (Recorder/ResponseHook/ClassifyPath)
+- **版本可观测**: `provider.Version()` + 默认 `User-Agent: ...go-git-platform/<ver>` 产品标识; `transport/metrics` 零依赖观测接口 (Recorder/ResponseHook/ClassifyPath); 可选 OpenTelemetry 适配层在独立模块 [`otel/`](otel/README.md)(根模块零 OTel 依赖)
+- **性能基线**: `make bench` + `benchmark` workflow(每周一/PR 路径)对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`; 严格模式由仓库变量 `BENCH_STRICT` 控制
 - **安全默认**:
   - HTTPS 令牌经**临时 credential helper** 注入 git —— 不进 argv、不进子进程环境变量、绝不落盘到主机凭证库 (钥匙串/~/.git-credentials)
   - SSH **主机密钥指纹钉扎** 在两个后端都真正生效 (native 走 keyscan 预校验 + 临时 known_hosts, fail-closed; gogit 内存中直接比对)
@@ -628,6 +629,8 @@ go-git-platform/
 │   ├── server.go / tools_*.go   # toolsets + 能力门控 + 读写分离
 │   └── cmd/go-git-platform-mcp/ # stdio 入口
 │
+├── otel/                        # 可选 OTel 适配层 (独立 go.mod; 根模块零 OTel)
+│
 ├── internal/
 │   ├── version/                 # 构建版本标识 (buildinfo)
 │   └── tools/genledger/         # 分歧台账再生成器 (go generate)
@@ -635,9 +638,10 @@ go-git-platform/
 ├── docs/
 │   ├── divergence-ledger.md     # 渲染后的分歧台账 (go generate 再生成)
 │   ├── error-classification.md  # 错误分类单源文档
+│   ├── benchmarks/              # 性能基线 (benchmark workflow 对比)
 │   └── v1.0-readiness.md        # 1.0 路线
 ├── smoke/                       # 环境变量门控的真环境只读探针
-├── examples/                    # automation/capabilities/credential/gitbackend/logging/notification/provider/reaction/webhook
+├── examples/                    # automation/capabilities/credential/gitferry/agent-workflow/logging/...
 ├── Makefile                     # test/lint/fmt/cover 等命令
 ├── .golangci.yml                # lint 配置
 └── go.mod / go.work

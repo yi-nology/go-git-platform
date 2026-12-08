@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/transport"
 )
 
 // --- Core operations ---
@@ -198,12 +199,18 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	var listErr error
 	if rem, rerr := repo.Remote(remoteName); rerr == nil && rem != nil {
 		refs, lerr := rem.List(&git.ListOptions{Auth: am, InsecureSkipTLS: insecure})
-		if lerr == nil {
+		switch {
+		case lerr == nil:
 			before = make(map[string]plumbing.Hash, len(refs))
 			for _, r := range refs {
 				before[r.Name().String()] = r.Hash()
 			}
-		} else {
+		case errors.Is(lerr, transport.ErrEmptyRemoteRepository):
+			// First push to an empty repository: the snapshot is empty, not
+			// unknown. This lets the structured report classify every
+			// requested ref as a new success instead of "unknown".
+			before = make(map[string]plumbing.Hash)
+		default:
 			listErr = lerr
 		}
 	} else if rerr != nil {

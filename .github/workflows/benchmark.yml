@@ -1,0 +1,128 @@
+# Performance baseline patrol (issue #201).
+#
+# Runs the curated benchmark set on a clean ubuntu runner, compares it with
+# the committed platform baseline (docs/benchmarks/baseline-<goos>-<goarch>.txt)
+# and publishes the benchstat table in the job summary. Report-only by
+# default; set the repository variable BENCH_STRICT=true to fail on a
+# regression above BENCH_THRESHOLD_PCT (default 50%).
+#
+# The baseline must come from this same runner class: benchmark noise on a
+# shared host is large, so a developer-machine baseline is only a reference.
+# When no matching baseline exists the run prints instructions and uploads
+# bench.txt; commit it as docs/benchmarks/baseline-linux-amd64.txt.
+name: benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      benchtime:
+        description: 'Go -benchtime (per benchmark)'
+        required: false
+        default: '200ms'
+      count:
+        description: 'Samples per benchmark'
+        required: false
+        default: '6'
+  schedule:
+    # Mondays 04:43 UTC, an hour after the smoke patrol.
+    - cron: '43 4 * * 1'
+  pull_request:
+    paths:
+      - 'transport/**'
+      - 'runtime/**'
+      - 'gitbackend/**'
+      - 'mcp/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.github/workflows/benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GOWORK: 'off'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Show Go version
+        run: go version
+
+      - name: Run root benchmarks
+        run: |
+          go test -run '^$' -bench . -benchmem \
+            -benchtime=${{ github.event.inputs.benchtime || '200ms' }} \
+            -count=${{ github.event.inputs.count || '6' }} \
+            ./transport/... ./runtime/... ./gitbackend/... | tee bench-root.txt
+
+      - name: Run mcp benchmarks
+        working-directory: mcp
+        run: |
+          go test -run '^$' -bench . -benchmem \
+            -benchtime=${{ github.event.inputs.benchtime || '200ms' }} \
+            -count=${{ github.event.inputs.count || '6' }} \
+            ./... | tee ../bench-mcp.txt
+
+      # Pinned: a moving reporting tool makes the comparison non-reproducible.
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261208171149-96dec0409c4f
+
+      - name: Compare with baseline
+        run: |
+          cat bench-root.txt bench-mcp.txt > bench.txt
+          base="docs/benchmarks/baseline-$(go env GOOS)-$(go env GOARCH).txt"
+          if [ -f "$base" ]; then
+            benchstat "$base" bench.txt | tee comparison.txt
+          else
+            echo "No committed baseline $base." | tee comparison.txt
+            echo "This run can be committed as that file (see docs/benchmarks/README.md)." | tee -a comparison.txt
+          fi
+
+      - name: Publish summary
+        if: always()
+        run: |
+          {
+            echo "## Benchmark comparison"
+            echo '```'
+            cat comparison.txt 2>/dev/null || echo "comparison not produced"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Opt-in gate: shared-runner variance is real; only fail when the
+      # operator asked for strict mode. Any "+N%" cell above the threshold
+      # (sec/op, B/op or allocs/op) trips it.
+      - name: Strict regression gate
+        if: vars.BENCH_STRICT == 'true'
+        run: |
+          if [ ! -f comparison.txt ]; then
+            exit 0
+          fi
+          threshold="${{ vars.BENCH_THRESHOLD_PCT || 50 }}"
+          bad="$(grep -Eo '\+[0-9]+(\.[0-9]+)?%' comparison.txt | tr -d '+%' | awk -v t="$threshold" '$1 > t' | wc -l | tr -d ' ')"
+          if [ "$bad" != "0" ]; then
+            echo "::error::$bad benchmark cell(s) regressed by more than ${threshold}%"
+            exit 1
+          fi
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks
+          path: |
+            bench.txt
+            comparison.txt
+            bench-root.txt
+            bench-mcp.txt
+          retention-days: 30

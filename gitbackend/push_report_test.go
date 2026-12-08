@@ -347,3 +347,36 @@ func TestPushDryRunUnsupportedByGoGit(t *testing.T) {
 		t.Fatalf("gogit DryRun error = %v, want ErrDryRunUnsupported", err)
 	}
 }
+
+func TestGoGit_PushReportEmptyRemote(t *testing.T) {
+	b := newTestGoGitBackend(t)
+	origin := bareOrigin(t)
+	seed := t.TempDir()
+	gitOutput(t, seed, "init", "--initial-branch=main")
+	gitOutput(t, seed, "config", "user.email", "test@test.com")
+	gitOutput(t, seed, "config", "user.name", "Test")
+	gitOutput(t, seed, "remote", "add", "origin", origin)
+	commitFile(t, seed, "base.txt", "base", "base")
+	gitOutput(t, seed, "push", "-q", "origin", "main")
+
+	clone := t.TempDir()
+	cloneRepo(t, origin, clone)
+	empty := bareOrigin(t)
+	gitOutput(t, clone, "remote", "add", "empty", empty)
+	want := gitOutput(t, clone, "rev-parse", "refs/heads/main")
+
+	res, err := b.Push(context.Background(), PushOptions{
+		RepoPath: clone, Remote: "empty",
+		RefSpecs: []string{"refs/heads/main:refs/heads/main"},
+	})
+	if err != nil {
+		t.Fatalf("gogit first push to empty remote: %v", err)
+	}
+	row := reportRow(t, res.Report, "refs/heads/main")
+	if row.Status != PushStatusSucceeded || row.OldSHA != "" || row.NewSHA != want {
+		t.Fatalf("empty-remote row = %+v, want succeeded new=%s", row, want)
+	}
+	if !slices.Contains(res.PushedRefs, "main") {
+		t.Fatalf("PushedRefs = %v, want main", res.PushedRefs)
+	}
+}

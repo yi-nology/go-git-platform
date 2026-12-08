@@ -1,0 +1,188 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/yi-nology/go-git-platform/transport
+cpu: Apple M5
+BenchmarkDoNoopLogger-10              	    1630	    199954 ns/op	   62958 B/op	     124 allocs/op
+BenchmarkDoNoopLogger-10              	    1426	    180597 ns/op	   63000 B/op	     124 allocs/op
+BenchmarkDoNoopLogger-10              	    1330	    237080 ns/op	   62978 B/op	     124 allocs/op
+BenchmarkDoNoopLogger-10              	    1087	    379552 ns/op	   62995 B/op	     124 allocs/op
+BenchmarkDoNoopLogger-10              	    1129	    429907 ns/op	   62980 B/op	     124 allocs/op
+BenchmarkDoNoopLogger-10              	    1047	    225591 ns/op	   62985 B/op	     124 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     568	    397894 ns/op	   82500 B/op	     136 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     607	    418978 ns/op	   82589 B/op	     136 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     477	    474995 ns/op	   82692 B/op	     136 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     522	    443098 ns/op	   82486 B/op	     136 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     618	    561973 ns/op	   82452 B/op	     136 allocs/op
+BenchmarkDoJSONNoopLogger-10          	     699	    477213 ns/op	   82405 B/op	     136 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	14855806	        16.12 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	18985777	        12.48 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	17240810	        18.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	15263575	        56.97 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	 3093224	        93.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-1-10    	12130222	        20.91 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 6982612	        37.15 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 6560252	        36.55 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 9986043	        25.84 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 9735781	        26.84 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 6355603	        31.72 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-3-10    	 8936744	        26.34 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 6177582	        60.24 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 7859156	        30.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 8894446	       109.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 3637329	       133.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 8184646	        58.46 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-5-10    	 4315543	        53.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 8810040	        26.40 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 8269825	        32.36 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 6193441	        38.15 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 5383896	        44.32 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 7565269	        30.36 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoff/attempt-10-10   	 9392763	        26.39 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 2407053	       119.4 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 1492334	       169.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 1994835	       137.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 1000000	       227.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 1000000	       251.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRetryBackoffRetryAfter-10    	 1000000	       251.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	12390826	        27.71 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	18780382	        32.35 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	17613062	        32.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	17564187	        46.69 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	17117384	        33.65 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/seconds-10   	15822740	        24.98 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  920288	       659.2 ns/op	      80 B/op	       2 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  761541	       516.4 ns/op	      80 B/op	       2 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  816129	       421.6 ns/op	      80 B/op	       2 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  787594	       387.8 ns/op	      80 B/op	       2 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  724706	       315.2 ns/op	      80 B/op	       2 allocs/op
+BenchmarkParseRetryAfter/http-date-10 	  976056	       279.3 ns/op	      80 B/op	       2 allocs/op
+PASS
+ok  	github.com/yi-nology/go-git-platform/transport	23.877s
+goos: darwin
+goarch: arm64
+pkg: github.com/yi-nology/go-git-platform/transport/metrics
+cpu: Apple M5
+BenchmarkClassifyPath-10    	  953247	       242.0 ns/op	     188 B/op	       3 allocs/op
+BenchmarkClassifyPath-10    	  915972	       233.8 ns/op	     188 B/op	       3 allocs/op
+BenchmarkClassifyPath-10    	 1000000	       269.7 ns/op	     188 B/op	       3 allocs/op
+BenchmarkClassifyPath-10    	 1000000	       229.5 ns/op	     188 B/op	       3 allocs/op
+BenchmarkClassifyPath-10    	 1000000	       256.7 ns/op	     188 B/op	       3 allocs/op
+BenchmarkClassifyPath-10    	 1000000	       239.6 ns/op	     188 B/op	       3 allocs/op
+PASS
+ok  	github.com/yi-nology/go-git-platform/transport/metrics	1.659s
+goos: darwin
+goarch: arm64
+pkg: github.com/yi-nology/go-git-platform/runtime
+cpu: Apple M5
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    2598	     90365 ns/op	   90259 B/op	    1015 allocs/op
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    2263	    106580 ns/op	   90232 B/op	    1015 allocs/op
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    2166	    114900 ns/op	   90226 B/op	    1015 allocs/op
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    2131	    150208 ns/op	   90227 B/op	    1015 allocs/op
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    2029	    121686 ns/op	   90226 B/op	    1015 allocs/op
+BenchmarkBatch1kItemsDefaultConcurrency-10     	    1910	    212294 ns/op	   90226 B/op	    1015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     205	   1224322 ns/op	  891320 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     201	   1330404 ns/op	  891412 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     200	   1234027 ns/op	  891339 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     194	   1716520 ns/op	  891353 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     194	   1105841 ns/op	  891337 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsDefaultConcurrency-10    	     212	   1130444 ns/op	  891338 B/op	   10015 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     210	   2040603 ns/op	  892630 B/op	   10039 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     192	   1181716 ns/op	  892598 B/op	   10039 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     159	   1389517 ns/op	  892598 B/op	   10039 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     189	   1618576 ns/op	  892592 B/op	   10039 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     201	   1233765 ns/op	  892602 B/op	   10039 allocs/op
+BenchmarkBatch10kItemsMaxConcurrency-10        	     184	   1197495 ns/op	  892602 B/op	   10039 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6672	     44836 ns/op	   47904 B/op	      62 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6256	     43619 ns/op	   47900 B/op	      62 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6128	     37657 ns/op	   47904 B/op	      62 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6441	     40548 ns/op	   47902 B/op	      62 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6565	     51252 ns/op	   47904 B/op	      62 allocs/op
+BenchmarkPageIterCollect10Pages-10             	    6115	     43516 ns/op	   47904 B/op	      62 allocs/op
+BenchmarkPageIterEach10Pages-10                	    8613	     35443 ns/op	   22672 B/op	      50 allocs/op
+BenchmarkPageIterEach10Pages-10                	    9465	     30664 ns/op	   22672 B/op	      50 allocs/op
+BenchmarkPageIterEach10Pages-10                	    9520	     35799 ns/op	   22671 B/op	      50 allocs/op
+BenchmarkPageIterEach10Pages-10                	    7845	     38141 ns/op	   22672 B/op	      50 allocs/op
+BenchmarkPageIterEach10Pages-10                	    8659	     52757 ns/op	   22672 B/op	      50 allocs/op
+BenchmarkPageIterEach10Pages-10                	    9604	     25904 ns/op	   22673 B/op	      50 allocs/op
+PASS
+ok  	github.com/yi-nology/go-git-platform/runtime	11.326s
+goos: darwin
+goarch: arm64
+pkg: github.com/yi-nology/go-git-platform/gitbackend
+cpu: Apple M5
+BenchmarkGitBackendOperations/native/status-clean-10         	       4	  80176844 ns/op	   71248 B/op	     238 allocs/op
+BenchmarkGitBackendOperations/native/status-clean-10         	       3	 132311444 ns/op	   70605 B/op	     237 allocs/op
+BenchmarkGitBackendOperations/native/status-clean-10         	       2	 102837292 ns/op	   71264 B/op	     238 allocs/op
+BenchmarkGitBackendOperations/native/status-clean-10         	       3	 100222097 ns/op	   70445 B/op	     236 allocs/op
+BenchmarkGitBackendOperations/native/status-clean-10         	       4	 124733615 ns/op	   70488 B/op	     236 allocs/op
+BenchmarkGitBackendOperations/native/status-clean-10         	       4	  52474250 ns/op	   70848 B/op	     237 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      28	  10972324 ns/op	 1139744 B/op	   19626 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      25	   8510473 ns/op	 1111759 B/op	   19620 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      40	   7599460 ns/op	 1130443 B/op	   19623 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      31	   8424317 ns/op	 1131441 B/op	   19624 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      38	   9692130 ns/op	 1127714 B/op	   19623 allocs/op
+BenchmarkGitBackendOperations/gogit/status-clean-10          	      31	   7005258 ns/op	 1124189 B/op	   19622 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       6	  39552875 ns/op	   79042 B/op	     246 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       6	  50295174 ns/op	   78840 B/op	     246 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       5	  41831400 ns/op	   79360 B/op	     247 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       6	  38004986 ns/op	   79381 B/op	     247 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       6	  39691028 ns/op	   78784 B/op	     246 allocs/op
+BenchmarkGitBackendOperations/native/status-dirty-10         	       6	  75156812 ns/op	   78784 B/op	     246 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      19	  13886925 ns/op	 2929621 B/op	   21557 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      20	  12856619 ns/op	 2967594 B/op	   21565 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      19	  11752445 ns/op	 2952593 B/op	   21562 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      16	  24863651 ns/op	 2977788 B/op	   21567 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      30	   9221204 ns/op	 2931411 B/op	   21557 allocs/op
+BenchmarkGitBackendOperations/gogit/status-dirty-10          	      32	   9201415 ns/op	 2948512 B/op	   21560 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	      10	  28440188 ns/op	   46475 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	      10	  25239958 ns/op	   46464 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	       9	  29824685 ns/op	   46464 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	       9	  27383028 ns/op	   46464 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	       6	  43346403 ns/op	   46784 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diff-10-commits-10      	       7	  36004500 ns/op	   46464 B/op	      83 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	      10	  29008300 ns/op	   29936 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	       7	  53734619 ns/op	   29936 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	       9	  22632366 ns/op	   29989 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	      15	  19294947 ns/op	   29936 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	      10	  53498333 ns/op	   29936 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/diffnames-10-commits-10 	      13	  15948237 ns/op	   29936 B/op	      86 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      12	  17965587 ns/op	   39259 B/op	      91 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      16	  12679857 ns/op	   39160 B/op	      90 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      19	  13890410 ns/op	   39208 B/op	      90 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      19	  11977991 ns/op	   39381 B/op	      91 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      18	  14076319 ns/op	   39203 B/op	      90 allocs/op
+BenchmarkGitBackendOperations/native/commits-30-10           	      16	  16452065 ns/op	   39199 B/op	      90 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      18	  12395072 ns/op	 1917067 B/op	   16372 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      22	  12595411 ns/op	 1934489 B/op	   16375 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      16	  13953279 ns/op	 1919344 B/op	   16373 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      15	  13401869 ns/op	 1903305 B/op	   16370 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      20	  15414621 ns/op	 1948407 B/op	   16378 allocs/op
+BenchmarkGitBackendOperations/gogit/diff-10-commits-10       	      15	  13853381 ns/op	 1915947 B/op	   16372 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      52	   4011325 ns/op	  752520 B/op	    8854 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      64	   5219382 ns/op	  749507 B/op	    8853 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      54	   3928532 ns/op	  746900 B/op	    8853 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      68	   3660257 ns/op	  748846 B/op	    8853 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      73	   3414553 ns/op	  746886 B/op	    8853 allocs/op
+BenchmarkGitBackendOperations/gogit/diffnames-10-commits-10  	      57	   3689374 ns/op	  759652 B/op	    8855 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      48	   4967404 ns/op	  658078 B/op	    6994 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      56	   6799467 ns/op	  655354 B/op	    6994 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      37	   6422075 ns/op	  666311 B/op	    6996 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      45	   7235450 ns/op	  649742 B/op	    6993 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      37	   6878143 ns/op	  663878 B/op	    6996 allocs/op
+BenchmarkGitBackendOperations/gogit/commits-30-10            	      37	   8390947 ns/op	  669386 B/op	    6997 allocs/op
+PASS
+ok  	github.com/yi-nology/go-git-platform/gitbackend	24.234s
+goos: darwin
+goarch: arm64
+pkg: github.com/yi-nology/go-git-platform/mcp
+cpu: Apple M5
+BenchmarkNewServer-10    	      12	  17341194 ns/op	 7255424 B/op	  163241 allocs/op
+BenchmarkNewServer-10    	      14	  19296753 ns/op	 7234321 B/op	  163232 allocs/op
+BenchmarkNewServer-10    	      12	  19400142 ns/op	 7247098 B/op	  163232 allocs/op
+BenchmarkNewServer-10    	      10	  29929117 ns/op	 7236975 B/op	  163231 allocs/op
+BenchmarkNewServer-10    	      12	  20001135 ns/op	 7241614 B/op	  163233 allocs/op
+BenchmarkNewServer-10    	      10	  20032429 ns/op	 7269495 B/op	  163248 allocs/op
+PASS
+ok  	github.com/yi-nology/go-git-platform/mcp	2.226s
+PASS
+ok  	github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp	0.291s

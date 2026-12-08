@@ -27,7 +27,7 @@ GOWORK ?= off
 GITEA_IMAGE   ?= gitea/gitea:28.4
 FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:17.0.1
 
-.PHONY: all build test test-short cover cover-domains lint fmt vet tidy check check-mcp e2e clean install-tools
+.PHONY: all build test test-short cover cover-domains lint fmt vet tidy check check-mcp check-otel bench e2e clean install-tools
 
 all: build
 
@@ -91,6 +91,17 @@ check-mcp:
 	cd mcp && $(GO) vet ./...
 	cd mcp && $(GO) test $(TEST_FLAGS) ./...
 	cd mcp && $(GOLANGCI_LINT) run ./...
+
+## check-otel runs the OTel adapter module's gate (workspace mode, local SDK).
+check-otel:
+	cd otel && $(GO) vet ./...
+	cd otel && $(GO) test $(TEST_FLAGS) ./...
+	cd otel && $(GOLANGCI_LINT) run ./...
+
+## bench runs the curated benchmark set (no tests). Redirect stdout to a file
+## for benchstat; the benchmark workflow does exactly that.
+bench:
+	GOWORK=$(GOWORK) $(GO) test -run '^$$' -bench . -benchmem -count=1 ./transport/... ./runtime/... ./gitbackend/...
 
 ## clean removes generated artifacts.
 clean:

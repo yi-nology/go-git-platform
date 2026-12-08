@@ -19,6 +19,10 @@ oekit 五层架构取最底层，避免拖入传递依赖）：
 **禁止引入** oekit 上层模块（httpx / bootstrap / hertz / kitex / gorm / redis /
 registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
 
+**可选适配模块例外**：`otel/` 独立子模块允许 `go.opentelemetry.io/otel*`
+（用户已批准的可选观测适配层）。根模块与 mcp 的 go.mod 依赖白名单不变，
+禁止把 OTel 引入根模块/mcp。
+
 三条具体规则：
 
 1. **错误处理**：需要保留 cause 链的包装一律
@@ -486,6 +490,12 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   checksums + provenance，`--latest=false` 不抢父仓 Latest 徽标；MCP 二进制
   唯一发布渠道）。workflow 会校验 `mcp/go.mod` 的 require 与标签版本一致，
   未对齐直接失败。
+- **`otel/` 可选模块发版（`otel/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，把
+  `otel/go.mod` 的 SDK require 抬到该版本并 `GOWORK=off go mod tidy`，提交后
+  打 `otel/vX.Y.Z`；库模块无二进制/Release workflow，模块代理即分发渠道。
+- 性能基线：`make bench`（transport/runtime/gitbackend；mcp 在子模块单独跑）
+  + `benchmark.yml` 每周/PR 对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`；
+  严格模式由仓库变量 `BENCH_STRICT` 控制。
 - `CHANGELOG.md` 必须同步（Keep a Changelog 格式）；0.x 下 breaking 用 minor
   承载并在 CHANGELOG 写迁移说明。
 - 收尾验证顺序：`make check` → **全仓** `golangci-lint run ./...`（含
@@ -505,6 +515,11 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   lint / govulncheck。goimports 用 `-local github.com/yi-nology/go-git-platform`。
   根 `go.work` 已入库承接本地协同；CI 与 `make check` 用 `GOWORK=off` 保持
   分模块验证，`make check-mcp` 走 workspace 模式测本地 SDK。
+- **`otel/` 是独立 go module**（`github.com/yi-nology/go-git-platform/otel`）：
+  根模块 `go test ./...` / `golangci-lint run ./...` 不覆盖它；在 `otel/` 内
+  `GOWORK=off` build/test/lint/govulncheck（CI `otel` job），`make check-otel`
+  走 workspace 模式。版本线 `otel/vX.Y.Z`，无二进制。根 `go.work` 已含
+  `./otel`；根模块必须保持零 OTel 依赖。
 - **分层依赖（机器强制）**：`model` 是叶子；`provider` 只准向下看 `model`；
   `runtime` 看 `provider+model`；`adapter` 看 `provider+runtime+model` +
   自家 `adapter/internal`；`contracttest` 看 `provider+runtime+model`；反向
