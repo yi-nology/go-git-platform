@@ -6,8 +6,10 @@
 //
 //   - Toolsets group tools by domain (core, crs, issues, status, search,
 //     releases) and can be selected at construction time.
-//   - Read/write separation: every mutating tool carries a
-//     "mutating: ..." annotation; Options.ReadOnly drops them all.
+//   - Read/write separation: every tool carries MCP annotation hints
+//     (ReadOnly/Destructive/Idempotent); Options.ReadOnly drops all write
+//     tools, and Options.DenyHighRisk drops merge/delete/revoke tools even
+//     when writes are otherwise enabled.
 //   - Capability gating: a tool is only registered when the connected
 //     provider's Capabilities() declares the underlying capability, so
 //     the model never sees tools that would fail with
@@ -39,6 +41,12 @@ type Options struct {
 	// ReadOnly drops every mutating tool at registration time: the model
 	// never sees (and cannot call) the mutations.
 	ReadOnly bool
+	// DenyHighRisk drops high-risk tools (merge/delete/revoke/access-grant/
+	// force-sync) at registration time, independently of ReadOnly. The HTTP
+	// listener defaults to denying them (see the cmd package's
+	// --high-risk-tools flag); stdio keeps the historical allow-by-default
+	// behavior unless the operator opts in.
+	DenyHighRisk bool
 	// Name/Version reported in the MCP initialize handshake; defaults
 	// to "go-git-platform" / the module version.
 	Name string
@@ -53,9 +61,10 @@ type toolset struct {
 
 // state carries everything the tool handlers need.
 type state struct {
-	p        provider.Provider
-	readonly bool
-	toolset  string // 正在注册的 toolset 名（add() 记账用）
+	p            provider.Provider
+	readonly     bool
+	denyHighRisk bool
+	toolset      string // 正在注册的 toolset 名（add() 记账用）
 }
 
 // NewServer builds an MCP server over the given provider. The provider
@@ -70,7 +79,7 @@ func NewServer(p provider.Provider, opts Options) (*mcp.Server, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: name, Version: Version()}, nil)
 
-	st := &state{p: p, readonly: opts.ReadOnly}
+	st := &state{p: p, readonly: opts.ReadOnly, denyHighRisk: opts.DenyHighRisk}
 	selected := map[string]bool{}
 	for _, t := range opts.Toolsets {
 		if !knownToolsets[t] {

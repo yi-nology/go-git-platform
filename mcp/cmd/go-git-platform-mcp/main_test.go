@@ -90,6 +90,44 @@ func TestForceReadOnly(t *testing.T) {
 	}
 }
 
+// TestResolveHighRiskPolicy pins the high-risk gate: explicit allow/deny
+// wins, an HTTP listener defaults to deny (agents can reach it), and stdio
+// keeps the historical allow-by-default behavior.
+func TestResolveHighRiskPolicy(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    string
+		explicit bool
+		http     bool
+		want     string
+		wantErr  bool
+	}{
+		{"stdio default allow", "allow", false, false, "allow", false},
+		{"stdio explicit deny", "deny", true, false, "deny", false},
+		{"http default deny", "allow", false, true, "deny", false},
+		{"http explicit allow", "allow", true, true, "allow", false},
+		{"value normalized", " DENY ", false, false, "deny", false},
+		{"invalid value", "sometimes", true, false, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := resolveHighRiskPolicy(c.value, c.explicit, c.http)
+			if c.wantErr {
+				if err == nil {
+					t.Fatalf("resolveHighRiskPolicy(%q, %v, %v) = %q, want error", c.value, c.explicit, c.http, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveHighRiskPolicy(%q, %v, %v): %v", c.value, c.explicit, c.http, err)
+			}
+			if got != c.want {
+				t.Fatalf("resolveHighRiskPolicy(%q, %v, %v) = %q, want %q", c.value, c.explicit, c.http, got, c.want)
+			}
+		})
+	}
+}
+
 // TestResolveHTTPMode covers the combined policy: token source precedence,
 // loopback vs remote bind, and the remote read-only default.
 func TestResolveHTTPMode(t *testing.T) {

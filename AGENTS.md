@@ -477,13 +477,15 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
 ## 规则三：迭代与发布套路
 
 - 提交信息：中文 conventional commits，版本号写在标题末尾 `（vX.Y.Z）`，打同名
-  git tag，push main+tag 触发 Release（测试 → `gh release create
-  --generate-notes`）。**纯 docs/examples 提交不打 tag**，直接 push main。
+  git tag，push main+tag 触发 Release（完整 CI 门禁 + 沙箱 E2E →
+  tag-on-main 校验 → `gh release create --generate-notes`；SDK Release 只发
+  模块与源码，不产二进制）。**纯 docs/examples 提交不打 tag**，直接 push main。
 - **`mcp/` 独立发版（`mcp/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，提交把
   `mcp/go.mod` 的 SDK require 抬到该版本并 push main；随后给该提交打
   `mcp/vX.Y.Z` 标签，触发 `MCP Release` workflow（6 二进制 + SBOM +
-  checksums + provenance，`--latest=false` 不抢父仓 Latest 徽标）。
-  workflow 会校验 `mcp/go.mod` 的 require 与标签版本一致，未对齐直接失败。
+  checksums + provenance，`--latest=false` 不抢父仓 Latest 徽标；MCP 二进制
+  唯一发布渠道）。workflow 会校验 `mcp/go.mod` 的 require 与标签版本一致，
+  未对齐直接失败。
 - `CHANGELOG.md` 必须同步（Keep a Changelog 格式）；0.x 下 breaking 用 minor
   承载并在 CHANGELOG 写迁移说明。
 - 收尾验证顺序：`make check` → **全仓** `golangci-lint run ./...`（含

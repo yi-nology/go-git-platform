@@ -1,3 +1,11 @@
+# SDK release pipeline (评审 2026-12-09 P1 #193 / P2 #198).
+#
+# 发布门禁复用 CI 的单一真源：release 只在完整质量门（lint/vet/race/
+# coverage 四域/govulncheck/mcp）与沙箱 E2E 全绿后才创建 GitHub Release，
+# 不再走「go test + go build 就发布」的缩减门禁。
+#
+# SDK Release 只发布模块版本与源码。MCP 二进制由 mcp/vX.Y.Z 的 MCP Release
+# 唯一发布（见 mcp-release.yml）——两条版本线不再各自构建同一批产物。
 name: Release
 
 on:
@@ -8,33 +16,47 @@ on:
 permissions:
   contents: write
 
+# One publish per tag; never cancel an in-flight release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  # 完整 CI 门禁（lint / vuln / race + 覆盖率地板 / mcp / mcp-install）。
+  # 调用的是 tag 指向的同一棵树，质量证据与发布物同 commit。
+  quality:
+    name: Quality gates
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  # Gitea/Forgejo 一次性容器写往返；tag 发布不跳过。
+  e2e:
+    name: Sandbox E2E
+    uses: ./.github/workflows/e2e.yml
+    permissions:
+      contents: read
+
   release:
     name: Release
+    needs: [quality, e2e]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Show Go version
-        run: go version
-
-      - name: Download dependencies
-        run: go mod download
-
-      - name: Run tests
-        run: go test -race ./...
-
-      - name: Build
-        run: go build ./...
+      # Release tags must point at commits that landed on main: a tag on an
+      # unmerged branch would publish code that never went through main's CI.
+      - name: Verify tag commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::release tags must point at a commit on main"
+            exit 1
+          fi
 
       - name: Detect prerelease
         id: prerelease
@@ -55,76 +77,3 @@ jobs:
             --title "$TAG" \
             --generate-notes \
             ${{ steps.prerelease.outputs.flag }}
-
-  # ---- MCP binary build（4期 T3）----
-  # 两步窗口在构建时自动闭合：mcp/go.mod 的 require 先抬到本 tag（构建完即弃，
-  # 不 commit），再编译 6 目标二进制；产物（6 二进制 + SBOM + checksums）挂同一
-  # Release 并附 build provenance。版本元数据走 go version -m 内建（构建信息已
-  # 含父模块依赖版本——internal/version 无导出 Tag/Version 变量，无 ldflags 注入）。
-  mcp-dist:
-    name: MCP dist
-    needs: release # Release（含 gh release create）先行——upload 需 Release 已存在
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # gh release upload
-      id-token: write # attest-build-provenance 需要 OIDC token
-      attestations: write # attest-build-provenance 落证还需 attestations: write（首跑 403 教训）
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Bump mcp require to this tag（构建时自动闭合两步窗口，构建完即弃）
-        env:
-          GOPROXY: direct  # 刚 push 的 tag 在 proxy 传播有延迟——直连源必然可解析（S8 实操先例）
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          sed -i -E "s|github.com/yi-nology/go-git-platform v[0-9.][0-9.A-Za-z.-]*|github.com/yi-nology/go-git-platform ${TAG}|" mcp/go.mod
-          cd mcp && GOWORK=off go mod tidy
-
-      - name: Build 6 targets
-        run: |
-          mkdir -p dist
-          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            os="${t%%/*}"; arch="${t##*/}"
-            out="dist/go-git-platform-mcp_${os}_${arch}"
-            [ "$os" = "windows" ] && out="${out}.exe"
-            (cd mcp && GOWORK=off CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "../$out" ./cmd/go-git-platform-mcp)
-          done
-
-      # SBOM（CycloneDX）：扫描 dist 内 6 个二进制的 Go 构建信息——产物清单即二进制
-      # 实际编译进来的依赖集。anchore/sbft-action（spec 原名）不存在（2026-11-17
-      # 实测 404），现役 action 为 anchore/sbom-action；本仓自管 upload（SBOM 先落
-      # dist/ 让 checksums 覆盖，再统一 gh release upload），故关掉 action 自带的
-      # artifact/release 上传。
-      - name: SBOM (CycloneDX over built binaries)
-        uses: anchore/sbom-action@v0
-        with:
-          path: dist
-          format: cyclonedx-json
-          output-file: dist/go-git-platform-mcp-sbom.cdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
-      - name: Checksums
-        run: cd dist && sha256sum -- * > ../checksums.txt && mv ../checksums.txt .
-
-      - name: Upload to release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
-
-      # subjects = 6 二进制 + SBOM + checksums（dist/* 全量）；spec 原文 @v2 已过
-      # 时（2026-11-17 实测现役 major 为 v4，subject-path 语义不变）。
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: |
-            dist/*

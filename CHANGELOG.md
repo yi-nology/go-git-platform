@@ -16,15 +16,44 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
   ⇒ 整次拒绝、另一分支也不被更新。
 
-## [Unreleased]
+## [v1.10.0] - 2026-12-09
+
+### Added
+
+- **MCP 工具风险分级与高风险门控**：每个工具现在写全 MCP annotations
+  （`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；
+  新增 `--high-risk-tools=allow|deny`，HTTP 监听默认 `deny`（stdio 默认
+  `allow` 保持兼容），注册期丢弃 merge / delete / revoke / access-grant /
+  sync 工具。风险表与真实注册面双向机检（`mcp/risk_test.go`），新增危险
+  工具未登记即红。
+- **发布门禁复用完整 CI**（issue #193）：`ci.yml` / `e2e.yml` 增加
+  `workflow_call`；`v*` tag 的 Release 在创建 release 前执行 lint / vet /
+  race + 覆盖率四域地板 / govulncheck / mcp 模块检查 + 沙箱 E2E，并校验
+  tag 提交在 `main` 上。MCP Release 同步补 lint 与 govulncheck。
+- **GitHub 周巡真实执行**（issue #194）：smoke workflow 的 github 单元回退
+  内置 `GITHUB_TOKEN`，周巡默认跑 token 可读的 repo / cr / pagination /
+  errors 四家族；Job Summary 记录平台、目标、家族与结果。
 
 ### Changed
 
+- **SDK 与 MCP 发布资产分离**（issue #198）：`release.yml` 删除 `mcp-dist`
+  job，SDK Release 只发布模块版本与源码；MCP 二进制唯一由 `mcp/vX.Y.Z` 的
+  MCP Release 发布（6 二进制 + SBOM + checksums + provenance）。
+  `docs/VERSIONING.md` 与 `docs/COMPATIBILITY.md` 同步标签语义、`@latest`
+  解析与当前 1:1 兼容矩阵。
 - **`mcp/go.mod` require 抬到 `v1.8.1`**——MCP 模块独立版本收尾为
   `mcp/v1.8.1`（含 v1.7.0/v1.8.0 的 ForceWithLease 能力、v1.8.1 lint
   修复，以及 concurrency v0.44.0 / go-git v5.19.4）。
 - **`mcp/go.mod` require 抬到 `v1.8.2`**——MCP 模块独立版本收尾为
   `mcp/v1.8.2`（继承 v1.8.2 的脱敏/TLS 降级/缓存与冲突预检修复）。
+
+### Fixed
+
+- **文档与代码漂移**（issue #199）：`docs/VERSIONING.md` 不再声称“不发
+  `mcp/` 前缀 tag”或 `@latest` 解析为伪版本；`gitbackend/backend.go` 与
+  `native_core.go` 的 go-git 单 ref lease 注释改为多 ref 现实；
+  `ErrForceWithLeaseMultiUnsupported` 标注 Deprecated（v1.9.0 起不可达，
+  仅为兼容保留）。
 
 ## [v1.8.2] - 2026-12-07
 

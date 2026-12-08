@@ -48,6 +48,10 @@ on:
       - 'go.sum'
       - 'Makefile'
       - '.github/workflows/e2e.yml'
+  # Release workflow reuses the sandbox write roundtrips as a publish gate
+  # (issue #193). workflow_call ignores the push/pull_request paths filters by
+  # design: a tag release always runs the full sandbox suite.
+  workflow_call:
 
 permissions:
   contents: read

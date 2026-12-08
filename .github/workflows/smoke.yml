@@ -7,7 +7,7 @@
 # errors | connection — no writes ever.
 #
 # Secrets (spec §5 list — the repository currently has NONE configured):
-#   GIT_PLATFORM_SMOKE_TOKEN_GITHUB      patrol token for GitHub
+#   GIT_PLATFORM_SMOKE_TOKEN_GITHUB      PAT for GitHub (repo_hook/user scope)
 #   GIT_PLATFORM_SMOKE_TOKEN_GITLAB      patrol token for GitLab
 #   GIT_PLATFORM_SMOKE_TOKEN_GITEA       patrol token for Gitea
 #   GIT_PLATFORM_SMOKE_TOKEN_FORGEJO     patrol token for Forgejo
@@ -16,6 +16,9 @@
 #   GIT_PLATFORM_SMOKE_TOKEN_TENCENTCODE patrol token for TencentCode
 #   SMOKE_TOKEN                          fallback for any platform
 # Add one with: gh secret set GIT_PLATFORM_SMOKE_TOKEN_GITHUB   (etc.)
+# The github matrix unit falls back to the workflow's built-in GITHUB_TOKEN,
+# so the weekly patrol runs without a PAT for the four families that token
+# can read (repo / cr / pagination / errors).
 # Dispatch: platform=all + families=all runs the full 7×6 patrol matrix.
 #
 # Strict mode (评审 2026-12-06 P2): a run that cannot probe must not report
@@ -25,8 +28,10 @@
 #
 # Weekly patrol: set the repository variable SMOKE_PATROL_ENABLED=true to
 # activate it. Until then scheduled runs are *skipped* (grey, not green and
-# not red). The patrol probes THIS repository on GitHub with all six
-# families, so it needs GIT_PLATFORM_SMOKE_TOKEN_GITHUB (or SMOKE_TOKEN).
+# not red). The patrol probes THIS repository on GitHub with the four
+# families the built-in token can read; webhook and connection need a PAT
+# with repo_hook / user scope — add GIT_PLATFORM_SMOKE_TOKEN_GITHUB to
+# enable them.
 
 name: smoke
 
@@ -61,6 +66,9 @@ on:
 
 permissions:
   contents: read
+  # The cr family lists pull/merge requests; the built-in GITHUB_TOKEN only
+  # has the scopes granted here (unspecified scopes are none).
+  pull-requests: read
 
 concurrency:
   group: smoke-${{ github.event.inputs.platform }}-${{ github.event.inputs.owner }}
@@ -74,6 +82,15 @@ jobs:
     # Weekly patrol is opt-in: without SMOKE_PATROL_ENABLED the scheduled run
     # is skipped (grey), never a green-but-untested pass.
     if: github.event_name != 'schedule' || vars.SMOKE_PATROL_ENABLED == 'true'
+    # Scheduled-run defaults live here so the probe step and the evidence
+    # summary read the same values. The weekly patrol targets this repository
+    # and only the four families the built-in GITHUB_TOKEN can read.
+    env:
+      SMOKE_PLATFORM: ${{ matrix.platform }}
+      SMOKE_FAMILIES: ${{ github.event.inputs.families || (github.event_name == 'schedule' && 'repo,cr,pagination,errors' || 'repo') }}
+      SMOKE_OWNER: ${{ github.event.inputs.owner || github.repository_owner }}
+      SMOKE_REPO: ${{ github.event.inputs.repo || github.event.repository.name }}
+      SMOKE_URL: ${{ github.event.inputs.url }}
     strategy:
       # Patrol semantics: one platform going red must not cancel the rest
       # of the matrix — every unit reports its own verdict.
@@ -84,7 +101,7 @@ jobs:
         # unit (default 'github' = the historical single run, zero behavior
         # change for existing dispatchers); '' or 'all' fans out to the
         # seven-platform matrix. The scheduled patrol is always GitHub-only
-        # and targets this repository (free github token secret).
+        # and targets this repository (built-in token fallback).
         platform: ${{ github.event_name == 'schedule' && fromJSON('["github"]') || ((github.event.inputs.platform == '' || github.event.inputs.platform == 'all') && fromJSON('["github","gitlab","gitea","forgejo","gitee","gitcode","tencentcode"]') || fromJSON(format('["{0}"]', github.event.inputs.platform))) }}
     steps:
       - name: Checkout
@@ -100,17 +117,15 @@ jobs:
         run: go version
 
       # Token selection: GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM> secret when it
-      # exists, falling back to SMOKE_TOKEN. Default dispatch skips when the
-      # secret is missing; strict mode (require_token=true, or any scheduled
-      # patrol) fails instead — a patrol that cannot run must never be green.
+      # exists, falling back to SMOKE_TOKEN. The github unit additionally
+      # falls back to the workflow's built-in GITHUB_TOKEN, so the scheduled
+      # patrol runs without a PAT for the four readable families. Default
+      # dispatch skips when the secret is missing; strict mode
+      # (require_token=true, or any scheduled patrol) fails instead — a
+      # patrol that cannot run must never be green.
       - name: Run smoke test
         env:
-          GIT_PLATFORM_SMOKE_PLATFORM: ${{ matrix.platform }}
-          GIT_PLATFORM_SMOKE_FAMILIES: ${{ github.event.inputs.families }}
-          GIT_PLATFORM_SMOKE_OWNER: ${{ github.event.inputs.owner }}
-          GIT_PLATFORM_SMOKE_REPO: ${{ github.event.inputs.repo }}
-          GIT_PLATFORM_SMOKE_URL: ${{ github.event.inputs.url }}
-          GIT_PLATFORM_SMOKE_TOKEN_GITHUB: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_GITHUB }}
+          GIT_PLATFORM_SMOKE_TOKEN_GITHUB: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_GITHUB || github.token }}
           GIT_PLATFORM_SMOKE_TOKEN_GITLAB: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_GITLAB }}
           GIT_PLATFORM_SMOKE_TOKEN_GITEA: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_GITEA }}
           GIT_PLATFORM_SMOKE_TOKEN_FORGEJO: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_FORGEJO }}
@@ -119,7 +134,7 @@ jobs:
           GIT_PLATFORM_SMOKE_TOKEN_TENCENTCODE: ${{ secrets.GIT_PLATFORM_SMOKE_TOKEN_TENCENTCODE }}
           SMOKE_TOKEN: ${{ secrets.SMOKE_TOKEN }}
         run: |
-          platform="$(echo "${GIT_PLATFORM_SMOKE_PLATFORM}" | tr '[:lower:]' '[:upper:]')"
+          platform="$(echo "${SMOKE_PLATFORM}" | tr '[:lower:]' '[:upper:]')"
           token_var="GIT_PLATFORM_SMOKE_TOKEN_${platform}"
           token="${!token_var:-${SMOKE_TOKEN}}"
 
@@ -128,13 +143,11 @@ jobs:
             require=1
           fi
 
-          # Scheduled patrol: default to this repository on GitHub, all
-          # families. Manual dispatch keeps the operator-supplied target.
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            export GIT_PLATFORM_SMOKE_OWNER="${GIT_PLATFORM_SMOKE_OWNER:-${GITHUB_REPOSITORY%/*}}"
-            export GIT_PLATFORM_SMOKE_REPO="${GIT_PLATFORM_SMOKE_REPO:-${GITHUB_REPOSITORY#*/}}"
-            export GIT_PLATFORM_SMOKE_FAMILIES="${GIT_PLATFORM_SMOKE_FAMILIES:-all}"
-          fi
+          export GIT_PLATFORM_SMOKE_PLATFORM="${SMOKE_PLATFORM}"
+          export GIT_PLATFORM_SMOKE_FAMILIES="${SMOKE_FAMILIES}"
+          export GIT_PLATFORM_SMOKE_OWNER="${SMOKE_OWNER}"
+          export GIT_PLATFORM_SMOKE_REPO="${SMOKE_REPO}"
+          export GIT_PLATFORM_SMOKE_URL="${SMOKE_URL}"
 
           if [ -z "${token}" ]; then
             if [ "${require}" = "1" ]; then
@@ -146,3 +159,17 @@ jobs:
           export GIT_PLATFORM_SMOKE_TOKEN="${token}"
           export GIT_PLATFORM_SMOKE_REQUIRE="${require}"
           go test ./smoke/ -v -run TestSmoke -count=1
+
+      # Evidence visible from the run page: platform, target, families and the
+      # final job verdict — a skipped/failed patrol must not fade into grey.
+      - name: Patrol summary
+        if: always()
+        run: |
+          {
+            echo "### Smoke patrol: ${SMOKE_PLATFORM}"
+            echo ""
+            echo "- target: \`${SMOKE_OWNER}/${SMOKE_REPO}\`"
+            echo "- families: \`${SMOKE_FAMILIES}\`"
+            echo "- base URL: ${SMOKE_URL:-public host}"
+            echo "- result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

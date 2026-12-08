@@ -8,8 +8,9 @@
 ## 1. 主模块 tag 语义
 
 主模块 `github.com/yi-nology/go-git-platform` 按 SemVer 打 `vX.Y.Z` tag；tag
-push 触发 Release workflow（测试 → `gh release create --generate-notes` →
-MCP 构建段，见 `.github/workflows/release.yml`）。版本段含义：
+push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校验 →
+`gh release create --generate-notes`；v1.10.0 起不再构建 MCP 二进制，见
+`.github/workflows/release.yml`）。版本段含义：
 
 | 版本段 | 内容 | 先例 |
 |---|---|---|
@@ -25,22 +26,28 @@ MCP 构建段，见 `.github/workflows/release.yml`）。版本段含义：
 ## 2. mcp 子模块
 
 - `mcp/` 是**独立 go module**（`github.com/yi-nology/go-git-platform/mcp`），
-  **不发 `mcp/` 前缀 tag**（2026-11-17 实测：`v*` tag 全部无 `mcp/`
-  前缀——既定实践）。
+  独立版本线用 **`mcp/vX.Y.Z` 标签**（首个独立发布 `mcp/v1.4.0`；当前
+  `mcp/v1.8.2`）。标签 push 触发 `MCP Release` workflow。
 - `mcp/go.mod` 对父模块的 require **人工跟随**：父模块发版后由维护者把
-  require 抬到新父 tag 并 `GOWORK=off go mod tidy`。
+  require 抬到新父 tag 并 `GOWORK=off go mod tidy`，随后给该提交打
+  `mcp/vX.Y.Z`。MCP Release 会校验 require 与标签版本一致，未对齐直接失败。
 - **两步窗口**：父 tag 发布与 mcp require 抬版之间存在窗口期，期间
   `mcp/go.mod` 仍指上一版父模块；窗口随抬版闭合。从源码构建 mcp 时请基于
-  require 已抬至目标父版本的提交。发布产物不受窗口影响——Release 构建段在
-  workflow 内临时抬版闭窗、构建完即弃（release.yml 的 `mcp-dist` job）。
-- **MCP 二进制挂父 tag 的 GitHub Release**（构建段在 release.yml 的
-  `mcp-dist` job：6 目标二进制 + SBOM + checksums + build provenance；第 4 期
-  v1.0 准备落地）。二进制的运行时版本串经 Go 构建信息自动解析（父模块依赖
-  版本），无额外注入依赖。
+  require 已抬至目标父版本的提交。发布产物不受窗口影响——MCP Release 在
+  校验通过的提交上构建。
+- **MCP 二进制只由 MCP Release 发布**（`mcp/vX.Y.Z` tag：6 目标二进制 +
+  CycloneDX SBOM + checksums + build provenance）。父模块 `vX.Y.Z` Release
+  只发布 SDK 模块与源码，不再附 MCP 二进制（v1.10.0 起；此前由 release.yml
+  的 `mcp-dist` job 附带）。二进制运行时版本串经 Go 构建信息自动解析
+  （父模块依赖版本），无额外注入依赖。
 - 源码安装：`go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@latest`
-  ——mcp 无独立 tag，`@latest` 解析为默认分支**最新提交的伪版本**
-  （`v0.0.0-<时间戳>-<hash>`；2026-11-17 对 proxy.golang.org 实测）。需要
-  确定性安装时用 `@<commit-sha>`，或直接取父 tag Release 的预构建二进制。
+  ——`@latest` 解析到**最新 `mcp/vX.Y.Z` 标签**（标签对应的模块版本）。
+  需要确定性安装时用 `@vX.Y.Z`（对应标签 `mcp/vX.Y.Z`），或直接取 MCP
+  Release 的预构建二进制。
+- **SDK ↔ MCP 兼容矩阵**：当前 1:1——`mcp/vX.Y.Z` 必须针对 SDK
+  `vX.Y.Z` 构建（workflow 强校验）。后续如需只发 MCP 修复，可在 MCP
+  Release notes 中显式记录其 SDK 依赖版本，并同步更新
+  [COMPATIBILITY.md](COMPATIBILITY.md) §3；不要求两条版本线永远同号。
 
 ## 3. v1 金样纪律（API 面冻结）
 
@@ -60,7 +67,7 @@ MCP 构建段，见 `.github/workflows/release.yml`）。版本段含义：
 # 主模块（SDK）
 go get github.com/yi-nology/go-git-platform@latest
 
-# MCP 服务器（源码安装；伪版本语义见 §2）
+# MCP 服务器（源码安装；标签语义见 §2）
 go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@latest
 ```
 

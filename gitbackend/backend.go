@@ -140,8 +140,10 @@ type PushOptions struct {
 	// 条件写入,不依赖接收服务自定义校验。
 	//
 	// 与 Force 互斥(ErrForceAndLeaseConflict)、与 Mirror 不兼容;
-	// native 支持任意多 ref;gogit 仅支持单 ref 且仅 SHA-1
-	// (ErrForceWithLeaseMultiUnsupported / ErrForceWithLeaseInvalid)。
+	// native 与 gogit 均支持多 ref 逐 ref 期望值(v1.9.0 起 gogit 经
+	// go-git RequireRemoteRefs 实现),仅 SHA-1 是 gogit 的限制
+	// (ErrForceWithLeaseInvalid)。历史哨兵
+	// ErrForceWithLeaseMultiUnsupported 自 v1.9.0 起不再返回,仅为兼容保留。
 	ForceWithLease map[string]string
 	// Mirror pushes all refs as a mirror (--mirror).
 	Mirror          bool

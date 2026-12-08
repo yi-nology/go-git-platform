@@ -87,6 +87,21 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
+      # 发布门禁与 CI 同源（issue #193）：mcp 自己的 lint 与漏洞扫描不能
+      # 只靠 main 分支的 CI 间接覆盖。
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14.0
+          working-directory: mcp
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+
+      - name: Run govulncheck
+        working-directory: mcp
+        run: govulncheck ./...
+
       - name: Vet
         working-directory: mcp
         run: go vet ./...

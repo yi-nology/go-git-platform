@@ -86,8 +86,9 @@ func run() error {
 		tokenEnv     = flag.String("token-env", "GIT_PLATFORM_TOKEN", "environment variable holding the API token")
 		skipTLS      = flag.Bool("skip-tls", false, "skip TLS verification for self-hosted instances (not recommended)")
 		readOnly     = flag.Bool("read-only", false, "mount read tools only")
+		highRisk     = flag.String("high-risk-tools", "allow", "allow|deny: mount high-risk tools (merge/delete/revoke/access-grant/sync); HTTP listeners default to deny unless explicitly set")
 		toolsets     = flag.String("toolsets", "", "comma-separated subset of "+strings.Join(mcpserver.ToolsetNames(), ",")+" (empty = all)")
-		httpAddr     = flag.String("http", "", "serve streamable HTTP on this address instead of stdio: \":port\" binds loopback only; non-loopback requires an HTTP bearer token and defaults to read-only")
+		httpAddr     = flag.String("http", "", "serve streamable HTTP on this address instead of stdio: \":port\" binds loopback only; non-loopback requires an HTTP bearer token and defaults to read-only; high-risk tools stay denied unless --high-risk-tools=allow")
 		httpToken    = flag.String("http-token", "", "require Authorization: Bearer <token> on the HTTP endpoint (visible in argv; prefer --http-token-env)")
 		httpTokenEnv = flag.String("http-token-env", "MCP_HTTP_TOKEN", "environment variable holding the HTTP bearer token (used when --http-token is unset)")
 	)
@@ -118,6 +119,15 @@ func run() error {
 		return err
 	}
 
+	// High-risk tools (merge/delete/revoke/access-grant/sync) are a second
+	// gate on top of ReadOnly. The HTTP listener can be reached by agents, so
+	// it denies them unless the operator explicitly opts in; stdio keeps the
+	// historical allow-by-default behavior.
+	highRiskPolicy, err := applyHighRiskPolicy(*highRisk, explicit["high-risk-tools"], listen)
+	if err != nil {
+		return err
+	}
+
 	cfg := provider.Config{
 		Platform: model.Platform(*platform),
 		BaseURL:  *baseURL,
@@ -129,7 +139,7 @@ func run() error {
 		return oekiterrors.Wrap(err, "build provider")
 	}
 
-	opts := mcpserver.Options{ReadOnly: *readOnly}
+	opts := mcpserver.Options{ReadOnly: *readOnly, DenyHighRisk: highRiskPolicy == "deny"}
 	if *toolsets != "" {
 		for _, t := range strings.Split(*toolsets, ",") {
 			if t = strings.TrimSpace(t); t != "" {
@@ -249,6 +259,35 @@ func resolveHTTPBearer(flagValue, envName string) string {
 // are mounted only when the operator explicitly passed --read-only=false.
 func forceReadOnly(explicit bool) bool {
 	return !explicit
+}
+
+// resolveHighRiskPolicy validates --high-risk-tools and applies the HTTP
+// default: a listener reachable by agents denies high-risk tools unless the
+// operator explicitly opts in. stdio keeps the historical allow-by-default
+// behavior (zero behavior change for local agents).
+func resolveHighRiskPolicy(flagValue string, explicit, httpListener bool) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(flagValue))
+	if v != "allow" && v != "deny" {
+		return "", fmt.Errorf("--high-risk-tools must be allow or deny, got %q", flagValue)
+	}
+	if httpListener && !explicit {
+		return "deny", nil
+	}
+	return v, nil
+}
+
+// applyHighRiskPolicy is run()'s single call site: it resolves the policy and
+// logs the HTTP safety default when the operator did not choose explicitly.
+func applyHighRiskPolicy(flagValue string, explicit bool, listen string) (string, error) {
+	policy, err := resolveHighRiskPolicy(flagValue, explicit, listen != "")
+	if err != nil {
+		return "", err
+	}
+	if listen != "" && !explicit {
+		logger.Warn("HTTP listener defaults to denying high-risk tools; pass --high-risk-tools=allow to expose merge/delete/revoke/access-grant/sync tools",
+			"addr", listen)
+	}
+	return policy, nil
 }
 
 // isLoopbackHost reports whether host is a loopback literal (IP or

@@ -39,8 +39,11 @@ var (
 	// ErrForceAndLeaseConflict Force 与 ForceWithLease 同时设置:无条件覆盖
 	// 会绕过 lease 检查,语义冲突,fail-fast 而不是让后端自行取舍。
 	ErrForceAndLeaseConflict = oekiterrors.New("Force and ForceWithLease are mutually exclusive")
-	// ErrForceWithLeaseMultiUnsupported gogit 的 go-git v5 PushOptions 只能
-	// 携带一个 ForceWithLease;多 ref 时 fail-fast(native 支持任意多 ref)。
+	// ErrForceWithLeaseMultiUnsupported 是 gogit 单 ref lease 时代的兼容
+	// 哨兵。v1.9.0 起 gogit 经 go-git RequireRemoteRefs 支持多 ref,本哨兵
+	// 不再被任何代码路径返回,仅保留导出符号避免破坏既有 errors.Is 代码。
+	//
+	// Deprecated: gogit 已支持多 ref;用 SupportsMultiRefForceWithLease 探测。
 	ErrForceWithLeaseMultiUnsupported = oekiterrors.New("force-with-lease supports one ref on the gogit backend")
 	// ErrForceWithLeaseInvalid 期望 ref/SHA 形态非法,或与 --mirror 组合。
 	ErrForceWithLeaseInvalid = oekiterrors.New("invalid force-with-lease expectation")

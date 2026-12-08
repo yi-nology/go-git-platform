@@ -59,9 +59,12 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 
 ## 3. mcp ↔ 父模块耦合
 
-- mcp 是独立 go module，对父模块的 require **人工跟随**（父模块发版后抬版
-  + `GOWORK=off go mod tidy`）；两步窗口规则与发布形态见
+- mcp 是独立 go module，版本线为 `mcp/vX.Y.Z` 标签；对父模块的 require
+  **人工跟随**（父模块发版后抬版 + `GOWORK=off go mod tidy`），MCP Release
+  强校验 require 与标签同号。两步窗口规则与发布形态见
   [VERSIONING.md](VERSIONING.md) §2。
+- **当前 1:1 兼容矩阵**：`mcp/vX.Y.Z` 针对 SDK `vX.Y.Z` 构建。MCP 二进制
+  只由 MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
   mcp 时注意两步窗口（require 未抬版期间仍指上一版父模块）。
 - mcp 不进主模块的 v1 金样冻结面（独立模块；冻结面见 VERSIONING.md §3）。
@@ -72,7 +75,7 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 |---|---|---|---|
 | wire 契约 | `contracttest.Run` 挂在七平台 `adapter/<platform>/contract_test.go`（httptest wire 面） | GitHub / GitLab / Gitea / Forgejo / Gitee / GitCode / TencentCode | `go test ./...` 常跑 |
 | 沙箱写路径 E2E | `make e2e`（`-tags=e2e ./e2e/...`）；镜像钉死 Makefile 变量 `GITEA_IMAGE ?= gitea/gitea:28.4`、`FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:17.0.1`（可覆盖）；本地一次性起容器（无 Docker 跳过并说明），CI 注入 `E2E_GITEA_URL` / `E2E_FORGEJO_URL` + tokens | Gitea / Forgejo 写往返 | `make e2e` / e2e workflow |
-| 巡检（只读探针） | smoke workflow 手动 dispatch，7 平台 × 6 家族（repo / cr / webhook / pagination / errors / connection）；fail-fast=false，单平台红不串扰 | 七平台只读；`GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` secrets 未配时 SKIP（待配——无 secrets 的 dispatch 是 no-op） | `.github/workflows/smoke.yml` |
+| 巡检（只读探针） | smoke workflow：手动 dispatch 7 平台 × 6 家族；每周一自动 patrol（`SMOKE_PATROL_ENABLED=true`，GitHub 单元用内置 `GITHUB_TOKEN` 跑 repo / cr / pagination / errors 四家族）；fail-fast=false，单平台红不串扰 | GitHub 周巡真实执行；webhook / connection 与其余六平台需 `GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` secret（缺失时严格模式显式失败，不假绿） | `.github/workflows/smoke.yml` |
 | 能力声明对账 | README 矩阵 ↔ `Capabilities()` 逐格机检（见 §1） | 七平台声明面 | `go test ./adapter/all/` |
 | 公共面冻结 | 金样 `docs/api-surface-v1.txt` + `internal/apisurface` 守卫 | 按 spec §3.1 清单逐包冻结（见 VERSIONING.md §3） | `go test ./...`（第 4 期落地） |
 

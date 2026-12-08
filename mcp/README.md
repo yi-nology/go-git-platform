@@ -30,6 +30,11 @@ AI agent 可直接调用的工具面。
 上下文经济设计(承接 [github/github-mcp-server] 的 toolset 实践):
 
 - `--read-only` 在**注册期**直接丢弃全部写工具,模型看不见也就调不了;
+- `--high-risk-tools=deny` 在注册期丢弃高风险工具(merge / delete /
+  revoke / access-grant / sync);**任何 HTTP 监听默认 deny**(要暴露需显式
+  `--high-risk-tools=allow`),stdio 默认 allow 保持既有行为。每个工具同时
+  带 MCP annotations(`readOnlyHint` / `destructiveHint` / `idempotentHint` /
+  `openWorldHint`),客户端可据此做二次策略;
 - `list_crs` / `list_issues` 支持 `fields` 投影参数(复用
   [model/projection](../model/projection)),大列表只取
   `["number","title","head.ref"]` 这类字段,不再为 50 个 PR 烧掉整段上下文;
@@ -83,12 +88,14 @@ GIT_PLATFORM_TOKEN=xxx ./go-git-platform-mcp \
 ```
 
 Flags:`--platform`(必填)`--base-url` `--token` / `--token-env`
-`--skip-tls` `--read-only` `--toolsets core,status,releases`(逗号分隔子集)
+`--skip-tls` `--read-only` `--high-risk-tools=allow|deny`
+`--toolsets core,status,releases`(逗号分隔子集)
 `--http :8080`(改为 streamable HTTP,端点在 `/mcp`)
 `--http-token <bearer>` / `--http-token-env MCP_HTTP_TOKEN`(HTTP 模式的
 Bearer 门禁;非 loopback 绑定必须提供,且优先用环境变量——flag 值会
-出现在进程 argv 里;任何 HTTP 监听默认只读,含 loopback 反代形态;
-`create_repo_from_template` 省略 `private` 时默认创建私有仓库)。
+出现在进程 argv 里;任何 HTTP 监听默认只读且默认拒绝高风险工具,含
+loopback 反代形态;`create_repo_from_template` 省略 `private` 时默认
+创建私有仓库)。
 
 HTTP 远程部署(对齐 GitHub 官方 MCP 的 remote server 形态):
 
@@ -98,7 +105,9 @@ export MCP_HTTP_TOKEN="$(cat /run/secrets/mcp_bearer)"
 ./go-git-platform-mcp --platform github --token-env GITHUB_TOKEN \
   --http :8080 --http-token-env MCP_HTTP_TOKEN
 # MCP endpoint: http://host:8080/mcp (监听为明文 HTTP,公网请前置 TLS 反代)
-# HTTP 监听默认只读(含 loopback 反代形态);需要写工具时显式追加 --read-only=false
+# HTTP 监听默认只读且默认拒绝高风险工具(含 loopback 反代形态);
+# 需要写工具时显式追加 --read-only=false,需要 merge/delete 等再显式
+# 追加 --high-risk-tools=allow
 # 配置 Bearer 后 SDK 的 localhost Host 校验会让位给恒定时间认证,
 # 同机反代可保留公网 Host;否则反代应连接 127.0.0.1:8080。
 ```
@@ -107,10 +116,13 @@ export MCP_HTTP_TOKEN="$(cat /run/secrets/mcp_bearer)"
 
 `--http ":port"` 只绑定 `127.0.0.1`;绑到 `0.0.0.0` 或任何非 loopback
 地址必须提供 HTTP Bearer 令牌(`--http-token` 或 `--http-token-env`),
-否则进程拒绝启动;**任何 HTTP 监听(含 loopback 反代形态)默认只读**
-——要暴露写工具必须显式传 `--read-only=false`(stdio 默认行为不变)。对外
-部署时请在前面再套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签
-内网实例调试时使用。
+否则进程拒绝启动;**任何 HTTP 监听(含 loopback 反代形态)默认只读且
+默认拒绝高风险工具**——要暴露写工具必须显式传 `--read-only=false`,
+要再暴露 merge/delete/revoke/access-grant/sync 必须显式传
+`--high-risk-tools=allow`(stdio 默认行为不变:写工具与高风险工具均
+按 `--read-only` / `--high-risk-tools` 显式配置)。对外部署时请在前面
+再套 TLS 终结(监听器是明文 HTTP),`--skip-tls` 只应在自签内网实例调试
+时使用。
 
 ## 测试
 

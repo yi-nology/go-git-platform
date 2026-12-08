@@ -5,6 +5,10 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  # Release workflow reuses this as its quality gate (issue #193): the tag
+  # release must run the same lint/vet/race/coverage/vuln/mcp checks as main,
+  # not a reduced subset.
+  workflow_call:
 
 permissions:
   contents: read

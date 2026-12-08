@@ -110,6 +110,8 @@ func pageNum(n int) int {
 // add mounts one tool. write tools (write=true) are dropped entirely
 // under ReadOnly: the model should not see (and cannot call) mutations
 // it is not allowed to make — the strongest form of read-only mode.
+// High-risk tools are additionally dropped under DenyHighRisk, even when
+// writes are otherwise enabled.
 func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write bool, h func(context.Context, In) (Out, error)) {
 	// 注册进工具面台账（toolset → 工具名）：README 工具表的对账机检
 	// （readme_tools_test.go，issue #122）从这里取注册面真源——手工清单
@@ -119,10 +121,13 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 	if write && st.readonly {
 		return
 	}
+	if st.denyHighRisk && riskClassOf(name, write) == RiskHigh {
+		return
+	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        name,
 		Description: desc,
-		Annotations: &mcp.ToolAnnotations{Title: title},
+		Annotations: annotationsFor(name, title, write),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		out, err := h(ctx, in)
 		if err != nil {
