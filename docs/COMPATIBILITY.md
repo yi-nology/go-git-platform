@@ -74,7 +74,7 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 | 层 | 形态 | 覆盖面 | 入口 |
 |---|---|---|---|
 | wire 契约 | `contracttest.Run` 挂在七平台 `adapter/<platform>/contract_test.go`（httptest wire 面） | GitHub / GitLab / Gitea / Forgejo / Gitee / GitCode / TencentCode | `go test ./...` 常跑 |
-| 沙箱写路径 E2E | `make e2e`（`-tags=e2e ./e2e/...`）；镜像钉死 Makefile 变量 `GITEA_IMAGE ?= gitea/gitea:28.4`、`FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:17.0.1`（可覆盖）；本地一次性起容器（无 Docker 跳过并说明），CI 注入 `E2E_GITEA_URL` / `E2E_FORGEJO_URL` + tokens | Gitea / Forgejo 写往返 | `make e2e` / e2e workflow |
+| 沙箱写路径 E2E | `make e2e`（`-tags=e2e ./e2e/...`）；镜像钉死 Makefile 变量 `GITEA_IMAGE ?= gitea/gitea:28.4`、`FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:17.0.1`（可覆盖）；本地一次性起容器（无 Docker 跳过并说明），CI 注入 `E2E_GITEA_URL` / `E2E_FORGEJO_URL` + tokens | Gitea / Forgejo 写往返 + gitbackend push 矩阵（atomic 全拒绝/非原子部分成功/stale lease/dry-run，native 与 gogit 双后端） | `make e2e` / e2e workflow |
 | 巡检（只读探针） | smoke workflow：手动 dispatch 7 平台 × 6 家族；每周一自动 patrol（`SMOKE_PATROL_ENABLED=true`，GitHub 单元用内置 `GITHUB_TOKEN` 跑 repo / cr / pagination / errors 四家族）；fail-fast=false，单平台红不串扰 | GitHub 周巡真实执行；webhook / connection 与其余六平台需 `GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` secret（缺失时严格模式显式失败，不假绿） | `.github/workflows/smoke.yml` |
 | 能力声明对账 | README 矩阵 ↔ `Capabilities()` 逐格机检（见 §1） | 七平台声明面 | `go test ./adapter/all/` |
 | 公共面冻结 | 金样 `docs/api-surface-v1.txt` + `internal/apisurface` 守卫 | 按 spec §3.1 清单逐包冻结（见 VERSIONING.md §3） | `go test ./...`（第 4 期落地） |
