@@ -16,6 +16,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
   ⇒ 整次拒绝、另一分支也不被更新。
 
+## [Unreleased]
+
+### Changed
+
+- **MCP 版本线与父仓解耦**（评审 2026-12-09 P2）：`mcp/vX.Y.Z` 只表示 MCP
+  模块版本，SDK 依赖由 `mcp/go.mod` 钉住并在 Release notes 记录；MCP Release
+  校验依赖可解析，不再要求与标签同号。MCP 只在自身变更或需要新 SDK 能力时
+  发版；兼容矩阵见 `docs/COMPATIBILITY.md` §3。
+
 ## [v1.12.0] - 2026-12-09
 
 ### Added

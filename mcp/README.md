@@ -52,6 +52,9 @@ AI agent 可直接调用的工具面。
 
 MCP 模块有自己的版本线（GitHub 标签 `mcp/vX.Y.Z`），可确定性安装/回滚：
 
+> MCP 版本线与 SDK 版本线**独立**：`mcp/vX.Y.Z` 的 SDK 依赖以 Release notes
+> 与 `mcp/go.mod` 为准（可以是更早的 SDK 版本；MCP-only 修复不强制抬 SDK）。
+
 ```bash
 go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@v1.4.0
 # 或跟随最新：@latest

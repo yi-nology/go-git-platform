@@ -1,16 +1,16 @@
-# MCP 独立模块发布（评审 2026-12-06 P2）。
+# MCP 独立模块发布（评审 2026-12-09 P2：版本线与父仓解耦）。
 #
 # 嵌套模块 github.com/yi-nology/go-git-platform/mcp 走自己的版本线
-# （mcp/vX.Y.Z 标签），外部消费方可以确定性安装/回滚，不必依赖父仓
-# 伪版本。发布编排（AGENTS.md 规则三）：
+# （mcp/vX.Y.Z 标签）。标签只表示 **MCP 模块版本**，SDK 依赖由 mcp/go.mod
+# 钉住并在 Release notes 记录——不要求与父仓同号。发布编排：
 #
-#   1. 父仓 vX.Y.Z 先由 Release workflow 发布；
-#   2. 后续提交把 mcp/go.mod 的 SDK require 抬到 vX.Y.Z 并入库；
-#   3. 给该提交打 mcp/vX.Y.Z 标签并 push —— 本 workflow 构建/发布 MCP
-#      资产（6 二进制 + SBOM + checksums + provenance）。
+#   1. 需要发 MCP 时，确认 mcp/go.mod 的 SDK require 指向一个已发布版本；
+#   2. 给 main 上的提交打 mcp/vX.Y.Z 标签并 push；
+#   3. 本 workflow 校验依赖可解析、跑完整门禁并发布资产
+#      （6 二进制 + SBOM + checksums + provenance）。
 #
-# 第 2 步若跳过，下面的 require 校验会直接失败：mcp 版本必须针对同号 SDK
-# 发布物构建，而不是悄悄回落到旧版本。
+# 标签号与 SDK require 不同是允许的（例如 MCP-only 修复沿用旧 SDK require）；
+# require 缺失或不可解析才失败。
 name: MCP Release
 
 on:
@@ -65,21 +65,39 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          tag="${GITHUB_REF_NAME}"          # mcp/v1.4.0
-          ver="${tag#mcp/}"                 # v1.4.0
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "version=${ver}" >> "$GITHUB_OUTPUT"
-
-      # An mcp release must build against its matching SDK release. A
-      # mismatch is a process slip (step 2 skipped), not a warning.
-      - name: Verify mcp require matches the release
-        run: |
-          want="${{ steps.version.outputs.version }}"
-          got="$(awk '$1=="github.com/yi-nology/go-git-platform"{print $2; exit}' mcp/go.mod)"
-          if [ "$got" != "$want" ]; then
-            echo "::error::mcp/go.mod requires the SDK at ${got:-<none>}, want ${want} — bump the require and commit before tagging"
+          tag="${GITHUB_REF_NAME}"          # mcp/v1.12.0
+          ver="${tag#mcp/}"                 # v1.12.0
+          sdk="$(awk '$1=="github.com/yi-nology/go-git-platform"{print $2; exit}' mcp/go.mod)"
+          if [ -z "$sdk" ]; then
+            echo "::error::mcp/go.mod does not require github.com/yi-nology/go-git-platform"
             exit 1
           fi
+          {
+            echo "tag=${tag}"
+            echo "version=${ver}"
+            echo "sdk=${sdk}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The mcp tag is the MCP module version; the SDK pin may differ. Verify
+      # the pinned SDK is a real, resolvable release instead of requiring the
+      # tag and the require to match.
+      - name: Verify mcp SDK dependency
+        working-directory: mcp
+        run: |
+          sdk="${{ steps.version.outputs.sdk }}"
+          case "$sdk" in
+            v*) ;;
+            *) echo "::error::mcp/go.mod SDK require ${sdk} is not a version"; exit 1 ;;
+          esac
+          for i in 1 2 3 4 5; do
+            if go mod download "github.com/yi-nology/go-git-platform@${sdk}"; then
+              exit 0
+            fi
+            echo "::warning::SDK ${sdk} proxy propagation race (attempt $i/5), retrying in 20s"
+            sleep 20
+          done
+          echo "::error::mcp/go.mod pins SDK ${sdk}, which does not resolve"
+          exit 1
 
       - name: Tidy check
         working-directory: mcp
@@ -166,7 +184,7 @@ jobs:
           MCP 独立模块发布 ${tag}。
 
           模块路径：\`github.com/yi-nology/go-git-platform/mcp\`
-          SDK 依赖：\`github.com/yi-nology/go-git-platform ${ver}\`
+          SDK 依赖：\`github.com/yi-nology/go-git-platform ${{ steps.version.outputs.sdk }}\`
 
           安装：\`go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@${ver}\`
 

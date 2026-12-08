@@ -27,14 +27,13 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
 
 - `mcp/` 是**独立 go module**（`github.com/yi-nology/go-git-platform/mcp`），
   独立版本线用 **`mcp/vX.Y.Z` 标签**（首个独立发布 `mcp/v1.4.0`；当前
-  `mcp/v1.8.2`）。标签 push 触发 `MCP Release` workflow。
-- `mcp/go.mod` 对父模块的 require **人工跟随**：父模块发版后由维护者把
-  require 抬到新父 tag 并 `GOWORK=off go mod tidy`，随后给该提交打
-  `mcp/vX.Y.Z`。MCP Release 会校验 require 与标签版本一致，未对齐直接失败。
-- **两步窗口**：父 tag 发布与 mcp require 抬版之间存在窗口期，期间
-  `mcp/go.mod` 仍指上一版父模块；窗口随抬版闭合。从源码构建 mcp 时请基于
-  require 已抬至目标父版本的提交。发布产物不受窗口影响——MCP Release 在
-  校验通过的提交上构建。
+  `mcp/v1.12.0`）。标签 push 触发 `MCP Release` workflow。
+- `mcp/go.mod` 对父模块的 require **人工维护**：MCP 需要新 SDK 能力/修复时
+  抬到目标已发布版本并 `GOWORK=off go mod tidy`。MCP 版本线与父仓**不要求
+  同号**：MCP Release 校验 require 可解析，并在 Release notes 记录实际 SDK
+  依赖。
+- **依赖窗口**：mcp require 由维护者显式更新；从源码构建 mcp 时以
+  `mcp/go.mod` 为准。发布产物在标签提交上构建，不受窗口影响。
 - **MCP 二进制只由 MCP Release 发布**（`mcp/vX.Y.Z` tag：6 目标二进制 +
   CycloneDX SBOM + checksums + build provenance）。父模块 `vX.Y.Z` Release
   只发布 SDK 模块与源码，不再附 MCP 二进制（v1.10.0 起；此前由 release.yml
@@ -44,10 +43,10 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   ——`@latest` 解析到**最新 `mcp/vX.Y.Z` 标签**（标签对应的模块版本）。
   需要确定性安装时用 `@vX.Y.Z`（对应标签 `mcp/vX.Y.Z`），或直接取 MCP
   Release 的预构建二进制。
-- **SDK ↔ MCP 兼容矩阵**：当前 1:1——`mcp/vX.Y.Z` 必须针对 SDK
-  `vX.Y.Z` 构建（workflow 强校验）。后续如需只发 MCP 修复，可在 MCP
-  Release notes 中显式记录其 SDK 依赖版本，并同步更新
-  [COMPATIBILITY.md](COMPATIBILITY.md) §3；不要求两条版本线永远同号。
+- **SDK ↔ MCP 兼容矩阵**：`mcp/vX.Y.Z` 的 SDK 依赖以 `mcp/go.mod` /
+  Release notes 为准，不强制同号。当前已知：`mcp/v1.11.0 → SDK v1.11.0`、
+  `mcp/v1.12.0 → SDK v1.12.0`。MCP-only 修复可保持原 SDK require，只递增
+  MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。
 
 ## 2.1 otel 可选适配模块
 

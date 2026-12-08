@@ -60,13 +60,16 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 ## 3. mcp ↔ 父模块耦合
 
 - mcp 是独立 go module，版本线为 `mcp/vX.Y.Z` 标签；对父模块的 require
-  **人工跟随**（父模块发版后抬版 + `GOWORK=off go mod tidy`），MCP Release
-  强校验 require 与标签同号。两步窗口规则与发布形态见
+  **人工维护**（需要新 SDK 能力/修复时抬版 + `GOWORK=off go mod tidy`）。
+  MCP 版本线**不与父仓同号绑定**；MCP Release 校验 require 可解析并在
+  Release notes 记录实际 SDK 依赖。发布形态见
   [VERSIONING.md](VERSIONING.md) §2。
-- **当前 1:1 兼容矩阵**：`mcp/vX.Y.Z` 针对 SDK `vX.Y.Z` 构建。MCP 二进制
-  只由 MCP Release 发布；SDK Release 只发布模块与源码。
+- **兼容矩阵**：`mcp/vX.Y.Z` 的 SDK 依赖以 `mcp/go.mod` / Release notes 为准。
+  当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`。
+  MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
+  MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
-  mcp 时注意两步窗口（require 未抬版期间仍指上一版父模块）。
+  mcp 时以 `mcp/go.mod` 的 require 为准。
 - mcp 不进主模块的 v1 金样冻结面（独立模块；冻结面见 VERSIONING.md §3）。
 - **OTel 适配层是独立模块**（`otel/`，版本线 `otel/vX.Y.Z`）：根模块依赖图
   零 OTel；`otel/v0.1.x` 针对 SDK `v1.12.x`。指标名/属性/错误分类见

@@ -484,12 +484,13 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   git tag，push main+tag 触发 Release（完整 CI 门禁 + 沙箱 E2E →
   tag-on-main 校验 → `gh release create --generate-notes`；SDK Release 只发
   模块与源码，不产二进制）。**纯 docs/examples 提交不打 tag**，直接 push main。
-- **`mcp/` 独立发版（`mcp/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，提交把
-  `mcp/go.mod` 的 SDK require 抬到该版本并 push main；随后给该提交打
-  `mcp/vX.Y.Z` 标签，触发 `MCP Release` workflow（6 二进制 + SBOM +
-  checksums + provenance，`--latest=false` 不抢父仓 Latest 徽标；MCP 二进制
-  唯一发布渠道）。workflow 会校验 `mcp/go.mod` 的 require 与标签版本一致，
-  未对齐直接失败。
+- **`mcp/` 独立发版（`mcp/vX.Y.Z`）**：MCP 版本线**按自身变更发版**，不与父仓
+  同号绑定（评审 2026-12-09 P2）。发版时确认 `mcp/go.mod` 的 SDK require 指向
+  一个已发布版本（可以是更早的父版本），给 main 上的提交打 `mcp/vX.Y.Z` 标签，
+  触发 `MCP Release` workflow（6 二进制 + SBOM + checksums + provenance，
+  `--latest=false` 不抢父仓 Latest 徽标；MCP 二进制唯一发布渠道）。workflow
+  校验 require 可解析并在 Release notes 记录实际 SDK 依赖，不再要求与标签同号；
+  兼容矩阵见 `docs/COMPATIBILITY.md` §3。
 - **`otel/` 可选模块发版（`otel/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，把
   `otel/go.mod` 的 SDK require 抬到该版本并 `GOWORK=off go mod tidy`，提交后
   打 `otel/vX.Y.Z`；库模块无二进制/Release workflow，模块代理即分发渠道。
