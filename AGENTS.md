@@ -493,6 +493,9 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
 - **`otel/` 可选模块发版（`otel/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，把
   `otel/go.mod` 的 SDK require 抬到该版本并 `GOWORK=off go mod tidy`，提交后
   打 `otel/vX.Y.Z`；库模块无二进制/Release workflow，模块代理即分发渠道。
+  **冻结点（2026-12-09）**：上游 [oekit/tracing#253](https://github.com/oekit/tracing/issues/253)
+  （通用 hookmetrics 适配）落地前，本模块不再新增能力、不发新 tag；落地后删除
+  `otel/` 与 `otel/vX.Y.Z` 版本线，迁移到 `oekit/tracing`。
 - 性能基线：`make bench`（transport/runtime/gitbackend；mcp 在子模块单独跑）
   + `benchmark.yml` 每周/PR 对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`；
   严格模式由仓库变量 `BENCH_STRICT` 控制。
