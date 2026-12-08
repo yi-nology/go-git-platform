@@ -40,6 +40,17 @@ func requestedPushRefs(specs []string) []pushRefRequest {
 	return out
 }
 
+// The reason texts the gogit report shares with the native backend, so the
+// two report the same wording for the same outcome.
+const (
+	// reasonUpToDate is the native backend's own wording for the "="
+	// porcelain line.
+	reasonUpToDate = "up to date"
+	// reasonPushRefused marks a ref that a refused push left untouched:
+	// go-git refused the whole push before sending any command.
+	reasonPushRefused = "push refused before this ref was applied"
+)
+
 // hashString renders a plumbing.Hash, with the zero hash as the empty string.
 func hashString(h plumbing.Hash) string {
 	if h == plumbing.ZeroHash {
@@ -86,28 +97,13 @@ func buildGoGitPushReport(opts PushOptions, reqs []pushRefRequest, before, local
 				OldSHA: old,
 				NewSHA: sha,
 				Status: PushStatusUpToDate,
+				Reason: reasonUpToDate,
 			})
 		}
 		return report
 	}
 	if pushErr != nil {
-		rejectedRef, reason := commandErrorRef(pushErr)
-		for _, req := range reqs {
-			row := RefPushResult{
-				Ref:    req.dst,
-				OldSHA: hashString(before[req.dst]),
-				Status: PushStatusUnknown,
-				Reason: "status not reported by go-git",
-			}
-			if rejectedRef == req.dst {
-				row.Status = PushStatusRejected
-				if isConflictReason(reason) {
-					row.Status = PushStatusConflict
-				}
-				row.Reason = reason
-			}
-			report.Results = append(report.Results, row)
-		}
+		report.Results = refusedRows(reqs, before, local, head, pushErr)
 		return report
 	}
 	if before == nil {
@@ -133,6 +129,7 @@ func buildGoGitPushReport(opts PushOptions, reqs []pushRefRequest, before, local
 		case old != "" && old == localSHA:
 			row.Status = PushStatusUpToDate
 			row.NewSHA = localSHA
+			row.Reason = reasonUpToDate
 		default:
 			row.Status = PushStatusSucceeded
 			row.NewSHA = localSHA
@@ -140,6 +137,54 @@ func buildGoGitPushReport(opts PushOptions, reqs []pushRefRequest, before, local
 		report.Results = append(report.Results, row)
 	}
 	return report
+}
+
+// refusedRows reports a refused push.
+//
+// go-git refuses the WHOLE push client-side when a ref is not a
+// fast-forward ("non-fast-forward update: <ref>") — it sends no command at
+// all, so a sibling ref that could have advanced was NOT applied. The native
+// backend sends every ref command and lets the remote accept the ones it
+// can, so the same situation may advance the sibling there. The two
+// backends genuinely differ on that point, and the report says which one
+// happened instead of hiding it.
+//
+// A failure that names no ref (network, authentication, ...) says nothing
+// about any single ref: those rows stay Unknown, and the caller keeps the
+// historical "no result" shape for an unattributable failure.
+func refusedRows(reqs []pushRefRequest, before, local map[string]plumbing.Hash, head plumbing.Hash, pushErr error) []RefPushResult {
+	failedRef, reason := commandErrorRef(pushErr)
+	rows := make([]RefPushResult, 0, len(reqs))
+	for _, req := range reqs {
+		row := RefPushResult{Ref: req.dst, OldSHA: hashString(before[req.dst])}
+		switch {
+		case failedRef == "":
+			row.Status = PushStatusUnknown
+			row.Reason = "status not reported by go-git"
+		case req.dst == failedRef:
+			row.Status = PushStatusRejected
+			if isConflictReason(reason) {
+				row.Status = PushStatusConflict
+			}
+			row.Reason = reason
+		case before == nil:
+			row.Status = PushStatusUnknown
+			row.Reason = "remote ref snapshot unavailable"
+		case hashString(before[req.dst]) != "" && hashString(before[req.dst]) == goGitLocalSHA(req.src, local, head):
+			// The remote already held the value: whether the push was
+			// refused or not, that ref did not change.
+			row.Status = PushStatusUpToDate
+			row.NewSHA = goGitLocalSHA(req.src, local, head)
+			row.Reason = reasonUpToDate
+		default:
+			// go-git refused the push before sending any command, so this
+			// ref was not applied.
+			row.Status = PushStatusRejected
+			row.Reason = reasonPushRefused
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // leaseConflictRows reports a pre-push RequireRemoteRefs failure: go-git
@@ -231,20 +276,34 @@ func isLeaseCheckError(err error) bool {
 		(strings.Contains(s, "remote ref") && strings.Contains(s, "required to be"))
 }
 
-// commandErrorRef extracts the ref and status from go-git's
-// "command error on <ref>: <status>" report string.
+// commandErrorRef extracts the ref and status from go-git's push failure
+// reports.
+//
+// go-git v5.19.4 has two shapes, and BOTH name the ref that could not be
+// updated:
+//
+//   - server-side refusal: "command error on <ref>: <status>"
+//     (plumbing/protocol/packp/report_status.go)
+//   - client-side fast-forward refusal: "non-fast-forward update: <ref>"
+//     (remote.go)
+//
+// Without that name the caller cannot tell which ref was refused, and the
+// whole report degrades to "unknown" for every ref.
 func commandErrorRef(err error) (string, string) {
-	const prefix = "command error on "
 	s := err.Error()
-	i := strings.Index(s, prefix)
-	if i < 0 {
-		return "", ""
+	const commandPrefix = "command error on "
+	if i := strings.Index(s, commandPrefix); i >= 0 {
+		ref, reason, ok := strings.Cut(s[i+len(commandPrefix):], ": ")
+		if !ok {
+			return "", ""
+		}
+		return strings.TrimSpace(ref), strings.TrimSpace(reason)
 	}
-	ref, reason, ok := strings.Cut(s[i+len(prefix):], ": ")
-	if !ok {
-		return "", ""
+	const nonFFPrefix = "non-fast-forward update: "
+	if i := strings.Index(s, nonFFPrefix); i >= 0 {
+		return strings.TrimSpace(s[i+len(nonFFPrefix):]), "non-fast-forward"
 	}
-	return strings.TrimSpace(ref), strings.TrimSpace(reason)
+	return "", ""
 }
 
 // isConflictReason classifies a go-git command status as a conflict (the
