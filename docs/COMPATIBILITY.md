@@ -71,7 +71,10 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   Release notes 记录实际 SDK 依赖。发布形态见
   [VERSIONING.md](VERSIONING.md) §2。
 - **兼容矩阵**：`mcp/vX.Y.Z` 的 SDK 依赖以 `mcp/go.mod` / Release notes 为准。
-  当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`。
+  当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`、
+  `mcp/v1.12.1 → SDK v1.12.0`（随 SDK v1.12.1 同步安全地板：Go 地板 1.27.5 +
+  `golang.org/x/net` v0.64.0；MCP 不消费 SDK v1.12.1 的 gogit 推送报告面 ⇒
+  SDK require 按「需要新 SDK 能力/修复时才抬」的规则保持 v1.12.0）。
   MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
   MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
