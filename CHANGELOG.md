@@ -4,22 +4,34 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.9.0] - 2026-12-07
+## [v1.12.1] - 2026-12-11
+
+### Fixed
+
+- **gogit 推送被拒时整份报告丢失**（issue #195 验收补齐）：go-git 在客户端
+  拒绝非快进推送时返回的 `non-fast-forward update: <ref>` 此前不被识别
+  ⇒ 被拒的 ref 无法归因、所有行退化为 `unknown` ⇒ 报告被整体丢弃，
+  调用方拿到的是 `nil` 结果（native 在同一场景返回完整报告）。现在两种
+  go-git 失败形态（`command error on <ref>: <status>` 与
+  `non-fast-forward update: <ref>`）都能定位到 ref：被拒的 ref 记
+  `rejected`/`conflict`，同批其余 ref 按快照记 `up-to-date` 或
+  `rejected`（go-git 在发命令前整次拒绝，这些 ref 未被应用）。
+- **gogit 的 up-to-date 行补齐 reason**：与 native 同词 `up to date`，
+  此前为空 ⇒「每个请求的 ref 都有带原因的行」在 gogit 侧不成立。
 
 ### Added
 
-- **gogit 多 ref 条件推送**：`GoGitBackend.SupportsMultiRefForceWithLease()`
-  改为 true —— 通过 go-git 的 `RequireRemoteRefs`（`<sha>:<ref>` 列表）
-  实现多个 ref 的旧值期望校验：任一远端 ref 与期望不符 ⇒ 整次推送拒绝，
-  更新命令的 old-oid 再由服务端校验。仅 SHA-1（go-git 限制，64 位期望值
-  仍 fail-fast `ErrForceWithLeaseInvalid`）。
-- 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
-  ⇒ 整次拒绝、另一分支也不被更新。
-
-## [Unreleased]
+- **跨后端一致性测试**（issue #195 验收项「tests pin native vs gogit
+  consistency for success, up-to-date, rejected and lease-conflict
+  cases」）：同一场景分别喂给 native / gogit，逐 ref 比对状态；另单列一测
+  钉住两者唯一真实的行为差异（native 的逐 ref 命令由远端各自裁决 ⇒ 可
+  部分生效；gogit 在客户端整次拒绝 ⇒ 一个都不动），并实测远端到底动没动。
 
 ### Changed
 
+- **CHANGELOG 段落顺序修正**：`v1.11.0` / `v1.10.0` 段此前误置于
+  `v1.9.0` 之后，恢复降序排列（段落内容未改）；本次一并把
+  `v1.9.0` 段移到 `v1.10.0` 之后，全表恢复严格降序。
 - **MCP 版本线与父仓解耦**（评审 2026-12-09 P2）：`mcp/vX.Y.Z` 只表示 MCP
   模块版本，SDK 依赖由 `mcp/go.mod` 钉住并在 Release notes 记录；MCP Release
   校验依赖可解析，不再要求与标签同号。MCP 只在自身变更或需要新 SDK 能力时
@@ -126,6 +138,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `native_core.go` 的 go-git 单 ref lease 注释改为多 ref 现实；
   `ErrForceWithLeaseMultiUnsupported` 标注 Deprecated（v1.9.0 起不可达，
   仅为兼容保留）。
+
+## [v1.9.0] - 2026-12-07
+
+### Added
+
+- **gogit 多 ref 条件推送**：`GoGitBackend.SupportsMultiRefForceWithLease()`
+  改为 true —— 通过 go-git 的 `RequireRemoteRefs`（`<sha>:<ref>` 列表）
+  实现多个 ref 的旧值期望校验：任一远端 ref 与期望不符 ⇒ 整次推送拒绝，
+  更新命令的 old-oid 再由服务端校验。仅 SHA-1（go-git 限制，64 位期望值
+  仍 fail-fast `ErrForceWithLeaseInvalid`）。
+- 实测：gogit 两条非快进分支全部期望匹配 ⇒ 条件强推成功；任一远端前进
+  ⇒ 整次拒绝、另一分支也不被更新。
 
 ## [v1.8.2] - 2026-12-07
 
