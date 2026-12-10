@@ -37,6 +37,31 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   校验依赖可解析，不再要求与标签同号。MCP 只在自身变更或需要新 SDK 能力时
   发版；兼容矩阵见 `docs/COMPATIBILITY.md` §3。
 
+### Security
+
+- **Go 地板 1.27.4 → 1.27.5：标准库 5 条已披露漏洞修复**。本仓 CI 的
+  `govulncheck` 面在 Go 1.27.4 下判红（`Vulnerability check` 与 `MCP module`
+  两个 job 同一步骤 exit 3），根因是 Go 1.27.0–1.27.4 的标准库带 5 条
+  advisory，修复版本均为 **go1.27.5**：
+  - GO-2026-7052 — `net/http/httputil` ReverseProxy 转发大量 trailer 时 CPU
+    过高（`net/http/internal/http2@go1.27.4` → `go1.27.5`）
+  - GO-2026-7051 — `net/http` IDNA 处理 CPU 消耗（`net/http@go1.27.4` → `go1.27.5`）
+  - GO-2026-7049 — HTTPS 代理下 HTTP/2 连接按目标 authority 复用
+    （`net/http@go1.27.4` → `go1.27.5`）
+  - GO-2026-7038 — `encoding/json` 解码未用 JSON 错误的内存放大
+    （`encoding/json@go1.27.4` → `go1.27.5`）
+  - GO-2026-7037 — `net/http` / `net/http/httputil` / `mime/multipart` media
+    type 解析的过量分配（`net/http@go1.27.4` → `go1.27.5`）
+
+  五个条目的 affected 区间均为 `introduced 1.27.0-0 / fixed 1.27.5` ⇒ 任何
+  Go 1.27.0–1.27.4 工具链都受影响。地板抬到 **go1.27.5**（同 minor 的 patch
+  版本，不改语言语义与 API 面）后，根模块、`mcp/`、`otel/` 三个模块的
+  `govulncheck` 扫描均回到「No vulnerabilities found.」。
+- **`golang.org/x/net` v0.62.0 → v0.64.0**：修 GO-2026-7052 / GO-2026-7051 的
+  模块侧（`x/net` 的 affected 区间为 `introduced 0 / fixed 0.64.0`）；
+  `golang.org/x/crypto` 因 MVS 联动 v0.59.0 → v0.60.0。
+- 无公共 API 面变化 ⇒ `docs/api-surface-v1.txt` 金样无需重生成。
+
 ## [v1.12.0] - 2026-12-09
 
 ### Added

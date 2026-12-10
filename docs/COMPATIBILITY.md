@@ -53,9 +53,15 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 
 ## 2. Go 版本地板
 
-主模块与 mcp 模块的 `go.mod` 均声明 `go 1.27.4`——消费方需要
-**Go ≥ 1.27.4**。CI 以 `go-version-file: go.mod` 取工具链版本；go.mod 顶行
-即真源。
+主模块、`mcp/`、`otel/` 三个模块的 `go.mod` 均声明 `go 1.27.5`——消费方
+需要 **Go ≥ 1.27.5**。CI 以 `go-version-file: go.mod` 取工具链版本；go.mod
+顶行即真源。
+
+> **地板变更（2026-12-11，随 v1.12.1）**：1.27.4 → 1.27.5。Go 1.27.0–1.27.4
+> 的标准库带 5 条已披露漏洞（GO-2026-7052 / GO-2026-7051 / GO-2026-7049 /
+> GO-2026-7038 / GO-2026-7037），修复版本均为 go1.27.5；本仓 CI 的
+> `govulncheck` 面在 1.27.4 下判红。1.27.5 是同 minor 的 patch 版本，不改变
+> 语言语义与 API 面，模块间依赖契约不变。
 
 ## 3. mcp ↔ 父模块耦合
 
@@ -65,7 +71,10 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   Release notes 记录实际 SDK 依赖。发布形态见
   [VERSIONING.md](VERSIONING.md) §2。
 - **兼容矩阵**：`mcp/vX.Y.Z` 的 SDK 依赖以 `mcp/go.mod` / Release notes 为准。
-  当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`。
+  当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`、
+  `mcp/v1.12.1 → SDK v1.12.0`（随 SDK v1.12.1 同步安全地板：Go 地板 1.27.5 +
+  `golang.org/x/net` v0.64.0；MCP 不消费 SDK v1.12.1 的 gogit 推送报告面 ⇒
+  SDK require 按「需要新 SDK 能力/修复时才抬」的规则保持 v1.12.0）。
   MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
   MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建

@@ -45,7 +45,9 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   Release 的预构建二进制。
 - **SDK ↔ MCP 兼容矩阵**：`mcp/vX.Y.Z` 的 SDK 依赖以 `mcp/go.mod` /
   Release notes 为准，不强制同号。当前已知：`mcp/v1.11.0 → SDK v1.11.0`、
-  `mcp/v1.12.0 → SDK v1.12.0`。MCP-only 修复可保持原 SDK require，只递增
+  `mcp/v1.12.0 → SDK v1.12.0`、`mcp/v1.12.1 → SDK v1.12.0`（随 SDK v1.12.1
+  同步安全地板：Go 地板 1.27.5 + `golang.org/x/net` v0.64.0）。MCP-only 修复可
+  保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。
 
 ## 2.1 otel 可选适配模块
