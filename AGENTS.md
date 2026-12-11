@@ -19,9 +19,11 @@ oekit 五层架构取最底层，避免拖入传递依赖）：
 **禁止引入** oekit 上层模块（httpx / bootstrap / hertz / kitex / gorm / redis /
 registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
 
-**可选适配模块例外**：`otel/` 独立子模块允许 `go.opentelemetry.io/otel*`
-（用户已批准的可选观测适配层）。根模块与 mcp 的 go.mod 依赖白名单不变，
-禁止把 OTel 引入根模块/mcp。
+**可选适配模块例外（已废止，2026-12-11）**：`otel/` 独立子模块已随上游
+[oekit/tracing#253](https://github.com/oekit/tracing/issues/253) 落地
+（`hookotel`，tracing v0.6.0）按预案整体删除、迁移上游。根模块与 mcp 的
+go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测适配经
+`oekit/tracing/hookotel` 消费（上游模块，不进本仓 go.mod）。
 
 三条具体规则：
 
@@ -465,6 +467,43 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   gitbackend 纯 Go 后端被动受益。双模块同步升级，mcp 的 go-git 版本随
   SDK require 抬升继承（v1.7.0 起）。验证 make check/check-mcp/双
   govulncheck 全绿。
+- **pkg v0.72–v0.76 / concurrency v0.45 / logx v0.15.1 / tracing v0.6–v0.7
+  增量审计与 hookotel 迁移（2026-12-11，先行审计再动工；本条即结论存档）**。
+  背景：上游 oekit/tracing#253（hook 型 HTTP SDK 通用 OTel 观测适配）于
+  2026-12-08 闭单落地——`hookotel` 子包（tracing v0.6.0；当前 v0.7.0）：
+  `Hook()` 返回未命名函数类型直挂 `transport.ResponseHook`、`Recorder` 三指标
+  （http.client.requests/duration/failures）+ 恒定五属性、`pathx.ClassifyPath`
+  低基数口径、`StatusClass`/`ErrorType` 有界分类——源码级核实非仅 CHANGELOG
+  声称（#198 教训纪律）。冻结点条件达成，**`otel/` 模块与 `otel/vX.Y.Z` 版本
+  线按预案删除**（目录/go.work/Makefile check-otel/CI otel job/layering 守卫
+  例外/README/COMPATIBILITY 全链路，11 单日历日），观测适配迁移上游。迁移
+  差异面（CHANGELOG 载迁移指南）：指标名去 `git_platform.` 前缀、属性集从
+  「按 instrument 裁剪」收敛为恒定五键、error.type 词表收敛（`error`→`other`、
+  `http_4xx`/`http_5xx` 归 4xx/5xx status_class、`network` 语义由 status==0
+  保障收窄）、失败判定 `status==0||>=400||err!=nil` → `err!=nil||status>=400`
+  （本仓 transport 形态 resp==nil 恒伴 err 非 nil，行为面等价）。收编两处：
+  ① `auth/githubapp/installationsource.go` mint 脱钩刷新
+  `WithTimeout(WithoutCancel(ctx), 30s)` 两步拼装 →
+  `async.DetachedWithTimeout`（conc v0.45 #459；DetachedContext=
+  WithoutCancel+可选 trace enricher，values 保留等价、enricher 为增量收益）；
+  ② `gitbackend/backend.go` readGitdirTarget 首行提取 → `stringx.FirstLine`
+  （pkg v0.76 #724）。三行同升 pkg v0.71→v0.76 / concurrency v0.44→v0.45 /
+  logx v0.15→v0.15.1（双模块）；gitlab client-go v3.59→v3.63（additive +
+  重复 pagination Link header 修复被动受益）。**BREAKING 核查全绿**：pkg
+  v0.72–v0.76 零 BREAKING（v0.71 slicex.Chunk 删除上轮已审）；concurrency
+  v0.45 additive（Realert/DetachedWithTimeout，ratelimit 无消费点）；logx
+  v0.15.1 纯 docs/CI。**定性不引入（无消费点/形态不匹配，勿再评估）**：
+  envx（K=V 清单纪律——gitbackend 子进程 env 是 append-override 语义（exec
+  去重后者胜），MergeKVNoOverride 键冲突即拒语义相反；Experimental）；
+  convert.MapGet*（webhook 载荷全走强类型 struct 解码，仓内零 map[string]any
+  宽松取值点）；encoding.Sha256Tee（零流式 tee 哈希点）；
+  stringx.TruncTailBytes（零尾截断点——logtail 走 bufiox.TailLines 行式）；
+  slicex.AppendIfAbsent（零消费点，detect.go 已用 container.Slice 形态）；
+  contextx.Alive（ctx.Err() 是 stdlib 直调非手写等价物，零能力增益不迁）；
+  secretx.KeyRing（v2 密文单主钥 argon2id，无轮换形态）；cache.
+  GetOrLoadWithSourceTTLKeyed（#353 自建单飞维持不变）；httpjson RawResponse
+  （httpjson 不在白名单消费路径）；procx.WaitOrKill（procx 维持不引入）。
+  tracing v0.7.0 BREAKING（OpenTracing 传播器摘除）对 hookotel 消费面零触达。
 
 ## 规则二：公共契约红线
 
@@ -491,12 +530,10 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   `--latest=false` 不抢父仓 Latest 徽标；MCP 二进制唯一发布渠道）。workflow
   校验 require 可解析并在 Release notes 记录实际 SDK 依赖，不再要求与标签同号；
   兼容矩阵见 `docs/COMPATIBILITY.md` §3。
-- **`otel/` 可选模块发版（`otel/vX.Y.Z`）**：父仓 `vX.Y.Z` 发布后，把
-  `otel/go.mod` 的 SDK require 抬到该版本并 `GOWORK=off go mod tidy`，提交后
-  打 `otel/vX.Y.Z`；库模块无二进制/Release workflow，模块代理即分发渠道。
-  **冻结点（2026-12-09）**：上游 [oekit/tracing#253](https://github.com/oekit/tracing/issues/253)
-  （通用 hookmetrics 适配）落地前，本模块不再新增能力、不发新 tag；落地后删除
-  `otel/` 与 `otel/vX.Y.Z` 版本线，迁移到 `oekit/tracing`。
+- **`otel/` 模块已删除（2026-12-11）**：冻结点上游 tracing#253 已闭单落地
+  （`hookotel`，tracing v0.6.0，源码级核实），`otel/` 目录与 `otel/vX.Y.Z`
+  版本线按预案删除（终止于 `otel/v0.1.0`），观测适配迁移
+  `oekit/tracing/hookotel`；迁移口径见 CHANGELOG v1.13.1。无后续发版动作。
 - 性能基线：`make bench`（transport/runtime/gitbackend；mcp 在子模块单独跑）
   + `benchmark.yml` 每周/PR 对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`；
   严格模式由仓库变量 `BENCH_STRICT` 控制。
@@ -519,11 +556,9 @@ registry 等）——本仓是公共 SDK，依赖会传递给全部下游。
   lint / govulncheck。goimports 用 `-local github.com/yi-nology/go-git-platform`。
   根 `go.work` 已入库承接本地协同；CI 与 `make check` 用 `GOWORK=off` 保持
   分模块验证，`make check-mcp` 走 workspace 模式测本地 SDK。
-- **`otel/` 是独立 go module**（`github.com/yi-nology/go-git-platform/otel`）：
-  根模块 `go test ./...` / `golangci-lint run ./...` 不覆盖它；在 `otel/` 内
-  `GOWORK=off` build/test/lint/govulncheck（CI `otel` job），`make check-otel`
-  走 workspace 模式。版本线 `otel/vX.Y.Z`，无二进制。根 `go.work` 已含
-  `./otel`；根模块必须保持零 OTel 依赖。
+- **`otel/` 模块已删除（2026-12-11）**：观测适配迁移上游
+  `oekit/tracing/hookotel`；`go.work`/Makefile check-otel/CI otel job/
+  layering 守卫例外已同步摘除。根模块必须保持零 OTel 依赖（白名单未变）。
 - **分层依赖（机器强制）**：`model` 是叶子；`provider` 只准向下看 `model`；
   `runtime` 看 `provider+model`；`adapter` 看 `provider+runtime+model` +
   自家 `adapter/internal`；`contracttest` 看 `provider+runtime+model`；反向

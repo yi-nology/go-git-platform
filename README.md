@@ -174,7 +174,7 @@ In CI, dispatch the **smoke** workflow manually (`workflow_dispatch`, platform/o
 - **ETag 条件请求** (`Config.ConditionalRequests`, 默认关): GET 自动 `If-None-Match`, 304 透明回放缓存的 200 —— 轮询型负载在 GitHub 上不消耗限流配额; 共享 token 多租户形态用 `transport.WithKeyScope` 把租户维度并入缓存键（缺省键逐字节不变, #172）
 - **期望态助手**: `EnsureWebhook` / `EnsureBranchProtection` / `EnsureDeployKey` 幂等收敛 (created/updated/unchanged)
 - **泛型分页迭代器**: `runtime.Each` / `Collect`(带 Bounded 变体)逐页惰性遍历, 空页终止 + 页预算硬错误, 不再手写 page++ 循环
-- **版本可观测**: `provider.Version()` + 默认 `User-Agent: ...go-git-platform/<ver>` 产品标识; `transport/metrics` 零依赖观测接口 (Recorder/ResponseHook/ClassifyPath); 可选 OpenTelemetry 适配层在独立模块 [`otel/`](otel/README.md)(根模块零 OTel 依赖)
+- **版本可观测**: `provider.Version()` + 默认 `User-Agent: ...go-git-platform/<ver>` 产品标识; `transport/metrics` 零依赖观测接口 (Recorder/ResponseHook/ClassifyPath); OpenTelemetry 观测经上游 [`oekit/tracing/hookotel`](https://pkg.go.dev/github.com/oekit/tracing/hookotel) 接入（v1.13.1 起，仓内不再自带适配模块）
 - **性能基线**: `make bench` + `benchmark` workflow(每周一/PR 路径)对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`; 严格模式由仓库变量 `BENCH_STRICT` 控制
 - **安全默认**:
   - HTTPS 令牌经**临时 credential helper** 注入 git —— 不进 argv、不进子进程环境变量、绝不落盘到主机凭证库 (钥匙串/~/.git-credentials)
@@ -628,8 +628,6 @@ go-git-platform/
 ├── mcp/                         # MCP server 独立模块 (独立 go.mod)
 │   ├── server.go / tools_*.go   # toolsets + 能力门控 + 读写分离
 │   └── cmd/go-git-platform-mcp/ # stdio 入口
-│
-├── otel/                        # 可选 OTel 适配层 (独立 go.mod; 根模块零 OTel)
 │
 ├── internal/
 │   ├── version/                 # 构建版本标识 (buildinfo)

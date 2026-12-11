@@ -4,9 +4,9 @@ go 1.27.5
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
-	github.com/oekit/concurrency v0.44.0
-	github.com/oekit/logx v0.15.0
-	github.com/oekit/pkg v0.71.0
+	github.com/oekit/concurrency v0.45.0
+	github.com/oekit/logx v0.15.1
+	github.com/oekit/pkg v0.76.0
 	github.com/yi-nology/go-git-platform v1.12.0
 )
 
@@ -46,7 +46,7 @@ require (
 	github.com/yi-nology/go-gitcode v0.18.0 // indirect
 	github.com/yi-nology/go-gongfeng v0.6.0 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	gitlab.com/gitlab-org/api/client-go/v3 v3.59.0 // indirect
+	gitlab.com/gitlab-org/api/client-go/v3 v3.63.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect

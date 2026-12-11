@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/pkg/secretx"
 
 	"github.com/yi-nology/go-git-platform/transport"
@@ -147,7 +148,9 @@ func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
 // caller's cancellation (bounded by refreshTimeout) so that caller's deadline
 // cannot abort the attempt everyone is waiting on.
 func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (string, error) {
-	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
+	// DetachedWithTimeout（concurrency#459）= WithoutCancel + WithTimeout 两步
+	// 拼装的单源原语：脱离发起方取消、保留 values/trace、30s 截止上界不变。
+	fctx, cancel := async.DetachedWithTimeout(ctx, refreshTimeout)
 	defer cancel()
 	token, expiresAt, err := fetchInstallationToken(fctx, s.APIBase, s.AppID, s.InstallationID, s.PrivateKeyPEM)
 
