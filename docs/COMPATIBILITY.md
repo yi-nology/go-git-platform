@@ -74,7 +74,10 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   当前已知：`mcp/v1.11.0 → SDK v1.11.0`、`mcp/v1.12.0 → SDK v1.12.0`、
   `mcp/v1.12.1 → SDK v1.12.0`（随 SDK v1.12.1 同步安全地板：Go 地板 1.27.5 +
   `golang.org/x/net` v0.64.0；MCP 不消费 SDK v1.12.1 的 gogit 推送报告面 ⇒
-  SDK require 按「需要新 SDK 能力/修复时才抬」的规则保持 v1.12.0）。
+  SDK require 按「需要新 SDK 能力/修复时才抬」的规则保持 v1.12.0）、
+  `mcp/v1.13.1 → SDK v1.13.1`（同步依赖刷新：oekit 三行 v0.76/v0.45/v0.15.1
+  + gitlab client-go v3.63；SDK v1.13.1 即含 otel/ 删除——观测适配走上游
+  `oekit/tracing/hookotel`，对 mcp 依赖图零影响）。
   MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
   MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
