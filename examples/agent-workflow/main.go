@@ -16,6 +16,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/oekit/pkg/stringx"
+
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
 )
@@ -127,13 +129,13 @@ func run(ctx context.Context, p workflowPlatform, cfg Config) (Result, error) {
 
 func comment(ctx context.Context, p workflowPlatform, cfg Config, cr *model.ChangeRequest, body string) (bool, error) {
 	if cfg.ReadOnly {
-		fmt.Printf("read-only policy: would comment on %s: %s\n", cr.Number, firstLine(body))
+		fmt.Printf("read-only policy: would comment on %s: %s\n", cr.Number, stringx.FirstLine(body))
 		return false, nil
 	}
 	if _, err := p.CreateNote(ctx, cfg.Owner, cfg.Repo, cr.Number, body); err != nil {
 		return false, fmt.Errorf("comment on %s: %w", cr.Number, err)
 	}
-	fmt.Printf("commented on %s: %s\n", cr.Number, firstLine(body))
+	fmt.Printf("commented on %s: %s\n", cr.Number, stringx.FirstLine(body))
 	return true, nil
 }
 
@@ -175,13 +177,6 @@ func statusSummary(statuses []model.CommitStatus) string {
 		lines = append(lines, fmt.Sprintf("- %s: %s", st.Context, st.State))
 	}
 	return strings.Join(lines, "\n")
-}
-
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }
 
 // --- in-memory fake platform (runs without credentials) ---
