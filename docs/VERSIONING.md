@@ -48,17 +48,14 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   `mcp/v1.12.0 → SDK v1.12.0`。MCP-only 修复可保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。
 
-## 2.1 otel 可选适配模块
+## 2.1 otel 可选适配模块（已删除）
 
-- `otel/` 是**独立 go module**（`github.com/yi-nology/go-git-platform/otel`），
-  把 `transport/metrics` 的 `Recorder` 接到 OpenTelemetry。根模块与 mcp
-  的依赖图**零 OTel**；只有本模块引入 `go.opentelemetry.io/otel*`。
-- 版本线为 **`otel/vX.Y.Z`**；无二进制发布（库模块，模块代理即分发渠道）。
-  当前 `otel/v0.1.0` 针对 SDK `v1.12.0` 构建。
-- `otel/go.mod` 钉一个已发布的根 SDK 版本；父仓发版后抬 require +
-  `GOWORK=off go mod tidy`，提交后打 `otel/vX.Y.Z`。CI 的 `otel` job 以
-  发布图（GOWORK=off）验证。
-- 指标名/属性/错误分类是稳定契约；变更规则见 [otel/README.md](../otel/README.md)。
+- `otel/` 模块与 `otel/vX.Y.Z` 版本线**已于 SDK v1.13.0 删除**（终止于
+  `otel/v0.1.0`）：上游 [oekit/tracing#253](https://github.com/oekit/tracing/issues/253)
+  落地（`hookotel`，tracing v0.6.0），按预案迁移上游。观测适配改经
+  `oekit/tracing/hookotel` 消费，迁移指南见 CHANGELOG v1.13.0。
+- 根模块与 mcp 的依赖图**零 OTel** 纪律不变；仓内任何模块禁止引入
+  `go.opentelemetry.io/otel*`。
 
 ## 3. v1 金样纪律（API 面冻结）
 

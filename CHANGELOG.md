@@ -18,12 +18,56 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v1.13.0] - 2026-12-11
+
+### Removed
+
+- **`otel/` 可选 OTel 适配模块删除，迁移上游 `oekit/tracing/hookotel`**
+  （冻结点达成：上游 [tracing#253](https://github.com/oekit/tracing/issues/253)
+  已闭单落地——`hookotel` 子包 tracing v0.6.0 起提供，当前 v0.7.0）。
+  `otel/vX.Y.Z` 版本线终止于 `otel/v0.1.0`；CI `otel` job、`make check-otel`、
+  `go.work` 引用、layering 守卫例外同步摘除。根模块与 mcp 依赖图零 OTel 的
+  纪律不变（OTel 依赖只存在于上游 tracing 模块，不进本仓任何 go.mod）。
+  迁移指南（消费方）：
+  `go get github.com/oekit/tracing` 后
+  ```go
+  // 旧（v1.12.x otel/ 模块）:
+  rec, err := otel.NewRecorder(mp.Meter("go-git-platform"))
+  hooks.Response = append(hooks.Response, rec.Hook())
+
+  // 新（oekit/tracing/hookotel）:
+  rec, err := hookotel.NewRecorder(meter)
+  hooks.Response = append(hooks.Response, hookotel.Hook(rec, nil))
+  ```
+  语义差异清单（仪表盘迁移注意）：
+  - 指标名 `git_platform.http.client.requests/.duration/.failures` →
+    `http.client.requests/.duration/.failures`（上游通用口径，无 SDK 前缀）。
+  - 属性集：旧实现按 instrument 路径裁剪（duration 2 键 / requests 4 键 /
+    failures 3 键）；hookotel 三 instrument 恒定五键（method / url.template /
+    status_code / status_class / error.type）——时序更稳定。
+  - `error.type` 词表：`error` → `other`；`http_4xx`/`http_5xx` 由
+    `http.response.status_class`（4xx/5xx）承担；`network` 收敛进
+    status==0 形态（status_class=unknown + error.type 按错误链分类）。
+  - 失败判定 `status==0 || >=400 || err!=nil` → `err!=nil || status>=400`
+    （本仓 transport 形态 resp==nil 恒伴 err 非 nil，行为面等价）。
+  - statusClass 越界值 `error` → `unknown`。
+
 ### Changed
 
 - **MCP 版本线与父仓解耦**（评审 2026-12-09 P2）：`mcp/vX.Y.Z` 只表示 MCP
   模块版本，SDK 依赖由 `mcp/go.mod` 钉住并在 Release notes 记录；MCP Release
   校验依赖可解析，不再要求与标签同号。MCP 只在自身变更或需要新 SDK 能力时
   发版；兼容矩阵见 `docs/COMPATIBILITY.md` §3。
+- oekit 底座三行同升：pkg v0.71.0→v0.76.0、concurrency v0.44.0→v0.45.0、
+  logx v0.15.0→v0.15.1（主模块与 mcp 同步）；gitlab client-go
+  v3.59.0→v3.63.0（additive + 重复分页 Link header 修复被动受益）。
+- **收编两处**（oekit 底座红利，手写面归一）：
+  `auth/githubapp` InstallationTokenSource 脱钩刷新
+  `WithTimeout(WithoutCancel(ctx), 30s)` 两步拼装委托
+  `async.DetachedWithTimeout`（concurrency v0.45 #459）——语义逐字等价
+  （脱钩取消 + 30s 上界 + values/trace 保留）；`gitbackend`
+  readGitdirTarget 手写首行提取委托 `stringx.FirstLine`（pkg v0.76 #724），
+  行为逐字节等价。
 
 ## [v1.12.0] - 2026-12-09
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	oekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 )
 
 // This file defines the public surface of the gitbackend package: the
@@ -264,7 +265,7 @@ func readGitdirTarget(worktree string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	line := strings.TrimSpace(strings.SplitN(string(data), "\n", 2)[0])
+	line := stringx.FirstLine(string(data))
 	const prefix = "gitdir:"
 	if !strings.HasPrefix(line, prefix) {
 		return "", false

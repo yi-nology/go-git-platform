@@ -71,9 +71,10 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
   mcp 时以 `mcp/go.mod` 的 require 为准。
 - mcp 不进主模块的 v1 金样冻结面（独立模块；冻结面见 VERSIONING.md §3）。
-- **OTel 适配层是独立模块**（`otel/`，版本线 `otel/vX.Y.Z`）：根模块依赖图
-  零 OTel；`otel/v0.1.x` 针对 SDK `v1.12.x`。指标名/属性/错误分类见
-  [otel/README.md](../otel/README.md)。
+- **OTel 观测走上游**：仓内自维护的 `otel/` 适配模块已于 SDK v1.13.0 删除
+  （版本线 `otel/vX.Y.Z` 终止于 `otel/v0.1.0`），迁移到
+  [`oekit/tracing/hookotel`](https://pkg.go.dev/github.com/oekit/tracing/hookotel)
+  （tracing v0.6.0 起，#253 落地）。迁移口径与差异清单见 CHANGELOG v1.13.0。
 
 ## 4. 平台实测覆盖面
 
@@ -83,7 +84,7 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 | 沙箱写路径 E2E | `make e2e`（`-tags=e2e ./e2e/...`）；镜像钉死 Makefile 变量 `GITEA_IMAGE ?= gitea/gitea:28.4`、`FORGEJO_IMAGE ?= codeberg.org/forgejo/forgejo:17.0.1`（可覆盖）；本地一次性起容器（无 Docker 跳过并说明），CI 注入 `E2E_GITEA_URL` / `E2E_FORGEJO_URL` + tokens | Gitea / Forgejo 写往返 + gitbackend push 矩阵（atomic 全拒绝/非原子部分成功/stale lease/dry-run，native 与 gogit 双后端） | `make e2e` / e2e workflow |
 | 巡检（只读探针） | smoke workflow：手动 dispatch 7 平台 × 6 家族；每周一自动 patrol（`SMOKE_PATROL_ENABLED=true`，GitHub 单元用内置 `GITHUB_TOKEN` 跑 repo / cr / pagination / errors 四家族）；fail-fast=false，单平台红不串扰 | GitHub 周巡真实执行；webhook / connection 与其余六平台需 `GIT_PLATFORM_SMOKE_TOKEN_<PLATFORM>` secret（缺失时严格模式显式失败，不假绿） | `.github/workflows/smoke.yml` |
 | 性能基线 | benchmark workflow：每周一 + PR 路径（transport/runtime/gitbackend/mcp），benchstat 对比 `docs/benchmarks/baseline-<goos>-<goarch>.txt`；report-only，`BENCH_STRICT=true` 开启严格阈值 | transport / runtime / gitbackend / mcp；基线按平台匹配 | `.github/workflows/benchmark.yml` |
-| 可选可观测 | `otel/` 独立模块把 `transport/metrics.Recorder` 接到 OTel meter（requests/duration/failures 三指标） | 根模块零 OTel 依赖；CI `otel` job 以发布图验证 | `otel/README.md` |
+| 可选可观测 | 上游 `oekit/tracing/hookotel` 把 `transport` 响应 hook 接到 OTel meter（requests/duration/failures 三指标 + 五属性） | 根模块零 OTel 依赖不变；观测适配单源在上游 | `hookotel` godoc |
 | 能力声明对账 | README 矩阵 ↔ `Capabilities()` 逐格机检（见 §1） | 七平台声明面 | `go test ./adapter/all/` |
 | 公共面冻结 | 金样 `docs/api-surface-v1.txt` + `internal/apisurface` 守卫 | 按 spec §3.1 清单逐包冻结（见 VERSIONING.md §3） | `go test ./...`（第 4 期落地） |
 
