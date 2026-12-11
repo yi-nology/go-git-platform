@@ -128,8 +128,27 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 		Name:        name,
 		Description: desc,
 		Annotations: annotationsFor(name, title, write),
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		out, err := h(ctx, in)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, out Out, err error) {
+		// Panic recovery is mandatory here: the MCP SDK (go-sdk v1.9.0,
+		// internal/jsonrpc2) dispatches each request on a bare goroutine
+		// with no recover, and net/http's per-connection recovery does not
+		// cover SDK-internal goroutines. One panicking handler would take
+		// down the whole server process (streamable HTTP = every session).
+		// House rule "panic becomes a per-item Err, never a dead process"
+		// closes at this single choke point: the panic surfaces as an
+		// IsError result the model can react to. The panic value itself is
+		// not echoed (it may carry internal structure details).
+		defer func() {
+			if r := recover(); r != nil {
+				var zero Out
+				res = &mcp.CallToolResult{
+					IsError: true,
+					Content: []mcp.Content{&mcp.TextContent{Text: "internal error: tool handler panicked"}},
+				}
+				out, err = zero, nil
+			}
+		}()
+		out, err = h(ctx, in)
 		if err != nil {
 			// Provider failures are tool outcomes, not protocol errors:
 			// surface them as IsError text the model can read and react
@@ -137,10 +156,11 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 			// zeroed so clients never see a success-shaped body paired
 			// with an error.
 			var zero Out
-			return &mcp.CallToolResult{
+			res = &mcp.CallToolResult{
 				IsError: true,
 				Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			}, zero, nil
+			}
+			return res, zero, nil
 		}
 		return nil, out, nil
 	})

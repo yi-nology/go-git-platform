@@ -103,9 +103,13 @@ func (c *ttlCache[V]) getOrBuild(key string, build func() (V, error)) (V, error)
 	for {
 		// 快路径：命中即返（含值为 nil 的真值命中，照上游 #203 口径早退）。
 		// 能力探测读委托 cache.GetExOrGet（pkg v0.67 单源：PeekGetter →
-		// HitGetter → Get 降级 + nil 真值判定）；未命中恰好计一次 miss；
+		// HitGetter → Get 方向降级 + nil 真值判定）；未命中恰好计一次 miss；
 		// 加载/等待路径不再触碰内层计数——一次查找恰好计入命中或未命中之一
-		// （对外计数契约不变）。
+		// （对外计数契约不变）。已知豁免：waiter 在 flight 等待期间遭遇
+		// remove/purge（世代失配）重试时会再计一次 miss（GetExOrGet 的
+		// Peek 每次调用必计），即一次逻辑查找可能计两次 miss——方向保守
+		// （命中率被低估）、窗口窄（remove 恰落在等待期），按「重试 =
+		// 新一次查找」口径豁免，不改内层计数行为。
 		value, hit, err := cache.GetExOrGet(ctx, c.sf, key)
 		if err == nil && hit {
 			if value == nil {

@@ -217,14 +217,20 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		listErr = rerr
 	}
 
-	localRefs := localHashRefs(repo)
+	localRefs, lerr := localHashRefs(repo)
+	if lerr != nil {
+		return nil, newGitError("Push", opts.RepoPath, "", lerr)
+	}
 	headHash := plumbing.ZeroHash
 	if head, herr := repo.Head(); herr == nil && head != nil {
 		headHash = head.Hash()
 	}
 	var reqs []pushRefRequest
 	if !opts.Mirror {
-		reqs = requestedPushRefs(refSpecs)
+		reqs = requestedPushRefs(refSpecs, func(name string) bool {
+			_, ok := localRefs[name]
+			return ok
+		})
 	}
 	// Mirror parity: go-git's own Prune with a refs/* wildcard miscomputes the
 	// source set and tries to delete the remote's current branch. Compute the
@@ -262,6 +268,15 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		if errors.Is(err, git.NoErrAlreadyUpToDate) {
 			report := buildGoGitPushReport(opts, reqs, before, localRefs, headHash, git.NoErrAlreadyUpToDate)
 			return &PushResult{Report: report}, nil
+		}
+		if opts.Mirror {
+			// Mirror failure: reqs is nil, so the plain report builder would
+			// return an empty report and the server-named failed ref would
+			// be dropped entirely (2026-12-11 audit: mirror failures lost
+			// the whole report where the native backend kept every porcelain
+			// row). Report the named ref as a single honest row instead.
+			report := buildGoGitMirrorErrorReport(before, err)
+			return pushReportOrNil(report), newGitError("Push", opts.RepoPath, "", err)
 		}
 		report := buildGoGitPushReport(opts, reqs, before, localRefs, headHash, err)
 		return pushReportOrNil(report), newGitError("Push", opts.RepoPath, "", err)
@@ -305,19 +320,26 @@ func pushReportOrNil(report *PushReport) *PushResult {
 }
 
 // localHashRefs snapshots the repository's hash references by full name.
-func localHashRefs(repo *git.Repository) map[string]plumbing.Hash {
+// Errors are returned, not swallowed (2026-12-11 audit): a silently-empty or
+// partial snapshot fed the mirror prune (which fabricates delete refspecs
+// for "remote refs missing locally" — a wrong snapshot deletes live remote
+// branches) and the report's SHA attribution. Fail fast instead.
+func localHashRefs(repo *git.Repository) (map[string]plumbing.Hash, error) {
 	out := map[string]plumbing.Hash{}
 	refs, err := repo.References()
 	if err != nil {
-		return out
+		return nil, oekiterrors.Wrap(err, "snapshot local refs")
 	}
-	_ = refs.ForEach(func(r *plumbing.Reference) error {
+	ferr := refs.ForEach(func(r *plumbing.Reference) error {
 		if r.Type() == plumbing.HashReference && strings.HasPrefix(r.Name().String(), "refs/") {
 			out[r.Name().String()] = r.Hash()
 		}
 		return nil
 	})
-	return out
+	if ferr != nil {
+		return nil, oekiterrors.Wrap(ferr, "iterate local refs")
+	}
+	return out, nil
 }
 
 // mirrorPushedRefs reports the destination short names that a mirror push

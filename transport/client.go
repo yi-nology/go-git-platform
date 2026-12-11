@@ -515,6 +515,13 @@ func isTLSDowngrade(req *http.Request) bool {
 // refuseBodyOnTLSDowngrade rejects a 307/308 replay onto cleartext: the body
 // may carry credentials (deploy keys, webhook secrets), and stripping headers
 // or query cannot fix that.
+//
+// 刻意**不**拒绝跨宿主同协议（https→https / http→http）的 307/308 body 重放
+// （2026-12-11 审计裁决）：发布资产类上传会被平台合法地 307 到对象存储宿主
+// （S3 形态，region 变更重定向本就跨宿主重放 body），拒绝即破坏真实上传流。
+// 安全界线取「TLS 保护下的跨宿主重放（机密性在传输中保持，目标宿主由平台
+// 自身的重定向决定）允许；降级到明文的新宿主重放拒绝」——两条执行面
+// （RT 与 backendutil CheckRedirect）同口径。
 func refuseBodyOnTLSDowngrade(req *http.Request) error {
 	if isTLSDowngrade(req) && req.Body != nil && req.Body != http.NoBody {
 		return fmt.Errorf("transport: refusing https→http redirect for a request with a body")

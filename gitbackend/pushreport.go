@@ -150,10 +150,17 @@ func statusFromPorcelain(flag byte, reason string) PushStatus {
 }
 
 // resolveLocalSHA looks up a source ref in the pre-push ref snapshot. src may
-// be a full ref, a short branch/tag name, or HEAD.
+// be a full ref, a short branch/tag name, or HEAD. A full SHA literal is its
+// own value (probe-pinned 2026-12-11: porcelain's from field carries the
+// literal for SHA sources — `git push origin <sha>:refs/heads/x` reported
+// `<sha>:refs/heads/x` — and an unresolvable src left success rows with an
+// empty NewSHA).
 func resolveLocalSHA(src string, refs map[string]string) string {
 	if src == "" || refs == nil {
 		return ""
+	}
+	if isFullSHA(src) {
+		return src
 	}
 	for _, candidate := range []string{src, "refs/heads/" + src, "refs/tags/" + src} {
 		if sha, ok := refs[candidate]; ok {
@@ -213,23 +220,27 @@ func buildNativePushReport(opts PushOptions, remote string, lines []pushPorcelai
 	if failed && opts.Atomic {
 		// Some receive-pack implementations report only the ref whose
 		// rejection tripped the atomic group. The missing refs were still
-		// not updated, so give each one an explicit verdict instead of
-		// leaving the caller to guess.
-		for _, req := range requestedPushRefs(opts.RefSpecs) {
+		// not updated by this push — under all-or-nothing semantics the
+		// whole group was rejected server-side — so give each one the
+		// conservative honest verdict. The old remote-tracking based
+		// up-to-date refinement is gone (2026-12-11 audit): the snapshot
+		// can be stale under a concurrent writer, and "remote already held
+		// this value" asserted from a stale mirror is exactly the kind of
+		// fabricated history the report contract forbids.
+		for _, req := range requestedPushRefs(opts.RefSpecs, func(name string) bool {
+			_, ok := refs[name]
+			return ok
+		}) {
 			if seen[req.dst] {
 				continue
 			}
-			localSHA := resolveLocalSHA(req.src, refs)
-			old := oldSHAFor(remote, req.dst, refs)
-			row := RefPushResult{Ref: req.dst, OldSHA: old}
-			if localSHA != "" && old == localSHA {
-				row.Status = PushStatusUpToDate
-				row.NewSHA = localSHA
-			} else {
-				row.Status = PushStatusRejected
-				row.Reason = "atomic push failed"
-				perRefErrors = append(perRefErrors, rejectionLine(req.dst, row.Reason))
+			row := RefPushResult{
+				Ref:    req.dst,
+				OldSHA: oldSHAFor(remote, req.dst, refs),
+				Status: PushStatusRejected,
+				Reason: "atomic push failed",
 			}
+			perRefErrors = append(perRefErrors, rejectionLine(req.dst, row.Reason))
 			report.Results = append(report.Results, row)
 			seen[req.dst] = true
 		}

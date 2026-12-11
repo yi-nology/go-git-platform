@@ -47,7 +47,8 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   Release notes 为准，不强制同号。当前已知：`mcp/v1.11.0 → SDK v1.11.0`、
   `mcp/v1.12.0 → SDK v1.12.0`、`mcp/v1.12.1 → SDK v1.12.0`（随 SDK v1.12.1
   同步安全地板：Go 地板 1.27.5 + `golang.org/x/net` v0.64.0）、
-  `mcp/v1.13.1 → SDK v1.13.1`（同步依赖刷新 + otel/ 删除迁移上游）。
+  `mcp/v1.13.1 → SDK v1.13.1`（同步依赖刷新 + otel/ 删除迁移上游）、
+  `mcp/v1.13.2 → SDK v1.13.1`（mcp 自身修复轮，require 不抬）。
   MCP-only 修复可
   保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。
@@ -82,8 +83,6 @@ go get github.com/yi-nology/go-git-platform@latest
 # MCP 服务器（源码安装；标签语义见 §2）
 go install github.com/yi-nology/go-git-platform/mcp/cmd/go-git-platform-mcp@latest
 
-# 可选 OpenTelemetry 适配层（独立模块；标签语义见 §2.1）
-go get github.com/yi-nology/go-git-platform/otel@latest
 ```
 
 平台兼容面（平台 × 能力矩阵、Go 地板、平台实测覆盖面）见

@@ -54,6 +54,14 @@ func SDKHTTPClient(tc *transport.Client, skipTLS bool) *http.Client {
 		// `access_token` query 参数里,且**每一跳都重新加**(它包在
 		// http.Client 的 Transport 外层)⇒ 平台 302 到 CDN 时令牌会外泄。
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			// 10-跳上限：安装非 nil 的 CheckRedirect 会把 stdlib 缺省策略
+			// （含其 10 连跳上限）整体替换——没有这一条，重定向环只受
+			// 30s 单请求超时兜底（每跳都是真实请求，对环目标放大流量）；
+			// 外部消费方把 NewRetryingRoundTripper 接进无 Timeout 的自有
+			// client 时则完全无界。取 stdlib 缺省策略同值同语义。
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
 			// 与认证目标(链头,即发起请求)比较,不与紧邻上一跳比较(issue #65):
 			// 「平台 → 第三方 → 第三方同域再跳」链形的第二跳若只比上一跳,
 			// 会因同 host 而跳过剥除 ⇒ 平台令牌随第二跳外泄第三方主机。

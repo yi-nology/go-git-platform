@@ -247,6 +247,9 @@ func runGit(dir string, args ...string) (string, error) {
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=gitferry", "GIT_AUTHOR_EMAIL=gitferry@example.local",
 		"GIT_COMMITTER_NAME=gitferry", "GIT_COMMITTER_EMAIL=gitferry@example.local",
+		// AGENTS 规则四：真 git 夹具不得依赖宿主全局身份/配置（gpgsign、
+		// hooksPath、templateDir 等会侵入并使 CI 在配置过的机器上必败）。
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
 	)
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimRight(string(out), "\n")

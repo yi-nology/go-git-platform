@@ -24,6 +24,13 @@ func registerTencentCode(s *mcp.Server, st *state) {
 		return
 	}
 
+	// validTCReviewStates gates the 工蜂-native review state filter at the
+	// tool boundary (same pattern as validCRStates) so a typo surfaces as
+	// a readable tool error instead of a platform-side 4xx.
+	validTCReviewStates := map[string]bool{
+		"approving": true, "change_required": true, "closed": true,
+	}
+
 	type listReviewsIn struct {
 		Owner   string `json:"owner"`
 		Repo    string `json:"repo"`
@@ -32,6 +39,9 @@ func registerTencentCode(s *mcp.Server, st *state) {
 		PerPage int    `json:"per_page,omitempty"`
 	}
 	add(s, st, "list_code_reviews", "List native code reviews", "List the repository's 工蜂-native code reviews (the /review workflow, distinct from merge requests).", false, func(ctx context.Context, in listReviewsIn) ([]*tencentcode.CodeReview, error) {
+		if in.State != "" && !validTCReviewStates[in.State] {
+			return nil, fmt.Errorf("invalid state %q (approving|change_required|closed)", in.State)
+		}
 		return tc.ListCodeReviews(ctx, in.Owner, in.Repo, tencentcode.ListCodeReviewsOptions{
 			State: in.State, Page: pageNum(in.Page), PerPage: perPage(in.PerPage),
 		})

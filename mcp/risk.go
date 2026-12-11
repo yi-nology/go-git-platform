@@ -23,6 +23,15 @@ const (
 // a registered tool (TestHighRiskTableMatchesRegistry), and every tool whose
 // name carries a destructive prefix (delete_/remove_/merge_) must be listed
 // here — a new dangerous tool cannot land without a policy decision.
+//
+// Explicit exemptions (decided at v1.10.0 table design, re-affirmed in the
+// 2026-12-11 audit): ensure_branch_protection and update_webhook stay
+// RiskWrite even though a hostile call can weaken a protection rule (e.g.
+// allow_force_pushes=true) or retarget a webhook to another host. Both are
+// reversible by a follow-up call (re-ensure / re-target), unlike the five
+// axes above which are irreversible or access-granting. Deny-high-risk
+// deployments that must also gate these should deny at a proxy/gateway
+// layer or drop the "protection"/"webhooks" toolsets via Options.Toolsets.
 var highRiskTools = map[string]bool{
 	"add_collaborator":         true, // grants repository access
 	"delete_branch_protection": true, // removes a protection rule

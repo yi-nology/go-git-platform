@@ -4,6 +4,78 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.13.2] - 2026-12-11
+
+### Fixed
+
+对抗性深挖轮（四路 code-reviewer 分区审计 v1.9–v1.13.1 新面；13 条发现逐条
+探针/源码亲验后落修，P0 零发现）：
+
+**gitbackend 推送报告（P1×2 + P2×4，跨后端一致性）**
+
+- **gogit 服务端部分拒绝时兄弟 ref 被伪报「未应用」**：go-git 的 server 侧
+  `command error on <ref>` 在全部命令发送并处理完毕后返回（服务端已逐条应
+  用，go-git 只透出第一条失败状态），此前与 client 侧 `non-fast-forward
+  update`（发送前拒绝、确实未应用）共用同一 default 分支 ⇒ 兄弟 ref 被
+  伪报 rejected/"push refused before this ref was applied"。修复按形态分
+  流：server 侧兄弟 ref → Unknown（"server processed the command; per-ref
+  result not reported by go-git"）；client 侧维持「未应用」（该形态确实
+  未发送任何命令）。
+- **短 refspec 无 DWIM 展开**（探针钉死：porcelain 恒输出全名）：短名
+  refspec（`main`/`HEAD:feature`/`v1`）此前原样保留 ⇒ 原子补行对同一 ref
+  追加 `Ref="main"` 的重复行（违反 RefPushResult.Ref 全名契约）、gogit
+  failed-ref 归因永不相等（冲突被误报为 rejected/未应用）。修复：
+  requestedPushRefs 按 git DWIM 展开到本地快照（tag 先于 branch；显式
+  src:dst 的 dst 随源命名空间），双后端归因/补行/成功路径的 before 查找
+  全对齐。
+- 原子补行不再用 stale remote-tracking 快照背书 up-to-date（并发写者推进
+  远端时是伪造历史）⇒ 恒 rejected/"atomic push failed"（诚实保守裁决）。
+- gogit mirror 失败不再丢整份报告：被点名的 ref 以单行诚实报告返回（无
+  点名维持 nil 历史形态；native 同场景保留全部 porcelain 行）。
+- localHashRefs 静默吞错改为 fail-fast：References() 失败曾返回空快照、
+  ForEach 错误曾被 `_ =` 丢弃——mirror prune 用错误快照会把仍存在的本地
+  分支对应远端 ref 伪造为删除 refspec（破坏性远端删除面）。
+- SHA 字面量来源（`git push origin <sha>:refs/heads/x`；探针钉：porcelain
+  的 from 字段原样携带字面量）双后端 NewSHA 不再为空。
+
+**mcp（P1 + P2×2）**
+
+- **工具 handler panic 恢复**：MCP go-sdk v1.9.0 派发请求的 goroutine 裸
+  起无 recover（源码级核实），任一工具 panic 会终止整个 server 进程
+  （streamable HTTP 部署 = 所有会话全灭），net/http 的 per-connection
+  recover 覆盖不到 SDK 内部 goroutine——违反仓规「panic 转 item Err，不
+  许崩进程」。修复在 add() 单点收口：panic → IsError
+  "internal error: tool handler panicked"（不回显 panic 值）；钉子走
+  in-memory 全链路调用（无收口时测试进程会崩）。
+- list_code_reviews 的 state 过滤补工具边界白名单（与 validCRStates 同
+  形）：typo 从平台侧 4xx 变为可读工具错误。
+- risk.go 显式记载 ensure_branch_protection/update_webhook 维持 write 的
+  豁免理据（可逆收敛 vs 五轴不可逆/授权面；deny-high-risk 部署可经
+  Options.Toolsets 裁剪 toolset）。
+
+**transport/adapter（P1 + P2 文档/裁决注记）**
+
+- **SDKHTTPClient 补回 10 跳重定向上限**：安装非 nil 的 CheckRedirect 会
+  把 stdlib 缺省策略（含 10 连跳上限）整体替换——重定向环此前只受 30s 单
+  请求超时兜底（每跳都是真实请求、对环目标放大流量），外部消费方把
+  NewRetryingRoundTripper 接进无 Timeout 的自有 client 时完全无界。取
+  stdlib 同值同语义；钉子：自环重定向第 11 跳必报
+  "stopped after 10 redirects"。
+- 跨宿主同协议 307/308 body 重放**维持允许**（发布资产上传会被平台合法
+  307 到对象存储宿主，拒绝即破坏真实上传流），理据显式化进
+  refuseBodyOnTLSDowngrade 注释：TLS 保护的跨宿主重放允许、降级明文重放
+  拒绝。
+- ttlcache waiter 世代重试双计 miss 的豁免口径显式化（方向保守、窗口窄，
+  按「重试 = 新一次查找」口径）；pageiter「忽略 page + 每抓必变动态字段」
+  漏判残余形态补披露（可用 EachBounded 收紧预算压爆炸半径）。
+
+**docs/examples（P1 + P2×2）**
+
+- docs/VERSIONING §4 移除已删除 otel 模块的安装指引（`go get .../otel@latest`
+  死链）；docs/COMPATIBILITY §2 Go 地板段「三个模块」修正为两个；
+  examples/gitferry 测试夹具补 GIT_CONFIG_GLOBAL/SYSTEM=/dev/null 隔离
+  （AGENTS 规则四：真 git 夹具不得依赖宿主全局配置）。
+
 ## [v1.13.1] - 2026-12-11
 
 > ⚠️ **v1.13.0 版本号已烧号（tag append-only，v0.144.0/v1.6.0 教训实弹重演）**：

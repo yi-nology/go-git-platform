@@ -2,6 +2,7 @@ package gitbackend
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -34,10 +35,13 @@ func TestCommandErrorRef(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ref, reason := commandErrorRef(errors.New(c.err))
+			ref, reason, serverSide := commandErrorRef(errors.New(c.err))
 			if ref != c.wantRef || reason != c.wantReason {
-				t.Fatalf("commandErrorRef(%q) = (%q, %q), want (%q, %q)",
-					c.err, ref, reason, c.wantRef, c.wantReason)
+				t.Fatalf("commandErrorRef(%q) = (%q, %q, %v), want ref=%q reason=%q",
+					c.err, ref, reason, serverSide, c.wantRef, c.wantReason)
+			}
+			if wantSide := strings.Contains(c.err, "command error on "); serverSide != wantSide {
+				t.Fatalf("commandErrorRef(%q) serverSide = %v, want %v", c.err, serverSide, wantSide)
 			}
 		})
 	}
