@@ -79,7 +79,9 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   + gitlab client-go v3.63；SDK v1.13.1 即含 otel/ 删除——观测适配走上游
   `oekit/tracing/hookotel`，对 mcp 依赖图零影响）、
   `mcp/v1.13.2 → SDK v1.13.1`（mcp 自身修复轮：工具 handler panic 恢复 +
-  tencentcode state 白名单；不消费 SDK v1.13.2 新面，require 维持 v1.13.1）。
+  tencentcode state 白名单；不消费 SDK v1.13.2 新面，require 维持 v1.13.1）、
+  `mcp/v1.13.3 → SDK v1.13.3`（依赖刷新轮：go-sdk v1.9.1[修 JSON 整数参数
+  unmarshal 回归] + oekit 三行随 SDK 同步）。
   MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
   MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建

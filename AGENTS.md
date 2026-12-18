@@ -504,6 +504,33 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   GetOrLoadWithSourceTTLKeyed（#353 自建单飞维持不变）；httpjson RawResponse
   （httpjson 不在白名单消费路径）；procx.WaitOrKill（procx 维持不引入）。
   tracing v0.7.0 BREAKING（OpenTracing 传播器摘除）对 hookotel 消费面零触达。
+- **pkg v0.77–v0.83 / concurrency v0.46–v0.51 / logx 不变 / gitlab v3.64.1 /
+  go-sdk v1.9.1 增量审计与三行同升（2026-12-18，先行审计再动工；本条即结论
+  存档）**。升级落点：pkg v0.76→v0.83、concurrency v0.45→v0.51、logx v0.15.1
+  不变（双模块三行同步）；gitlab client-go v3.63→v3.64.1（additive + projects
+  上传单值数组化修复）；mcp 的 go-sdk v1.9.0→v1.9.1（修 v1.9.0 的 JSON 整数
+  参数 `3.0`/`1e2` unmarshal 回归——mcp int 参数面直接受益）。**BREAKING 核
+  查全绿**：concurrency v0.51.0 删 async.PanicError.ErrorLegacy——仓内零引
+  用；v0.49.0 起 PanicError.Error() 文本补类型段（`panic: <类型>: <值>`）—
+  —仓内零文本断言（grep 实证），v0.48 ValueType()/v0.46 As 互认均 additive
+  被动受益。**收编点排查（零消费点/形态不匹配，勿再评估）**：
+  pathx.ContentDisposition/RFC5987Encode（无 Content-Disposition 构造面）；
+  slicex Contains/IndexOf/Find/Union/Remove/SortedKeys 族与 Order/TopK/
+  OrderBy/TopKBy（contains 类循环按仓规 stdlib slices，无优先级排序消费点）；
+  convert.MapPath 族与 MapGetFloat64/OptFloat64（webhook 载荷全走强类型
+  struct）；envx Bool/Duration/Int + ResolveWhitelistStrict（envx 既定不引
+  入）；encoding.HashingReader 族 + Base64URL 字节入口（零流式哈希点）；
+  stringx.TruncTailRunes/FirstNonEmpty/CheckLabel（零消费点）；errors 多错
+  递归展平与 PanicError.ValueType（被动）；seqgate（agent 编排原语，v0.80.1
+  语义修正被动）；procfs（/proc 服务端原语）；sse 客户端对偶 ParseFrame/
+  FrameReader/ClientCursor（无 SSE 面）；concurrency drain（优雅排水——无
+  在途收敛子系统）、loop.Backoff（janitor 单轮无退避需求）、retry.OnSentinel
+  （transport 重试自留地既定不迁）、group.All/async.Runner 实例形态/
+  syncx.KeyedGate Len+Delete/fairness 加权公平选择器（均无消费面）。被动
+  受益：pkg cache/async bugfix 线经 ttlcache 与 GoSafe 桥、concurrency
+  async PanicError 契约套件（#470）经 batch item Err 与 mcp errCh 载体。
+  **跨仓对账锚点新例**：concurrency#472 让 retry.Wait ↔ timex.SleepContext
+  互加锚点——若上游一侧语义变更须两处同步，下轮审计注意核对。
 
 ## 规则二：公共契约红线
 

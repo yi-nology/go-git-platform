@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.13.3] - 2026-12-18
+
+### Changed
+
+- **oekit 底座三行同升**：pkg v0.76.0→v0.83.0、concurrency v0.45.0→v0.51.0、
+  logx v0.15.1 不变（主模块与 mcp 同步）；gitlab client-go v3.63.0→v3.64.1
+  （additive + projects 上传单值数组化修复）；mcp 的 go-sdk v1.9.0→v1.9.1
+  （修 v1.9.0 回归：JSON 整数工具参数的分数/科学计数形态如 `3.0`/`1e2` 无法
+  unmarshal 到 Go int 字段——直接影响 mcp 工具的 page/review_id 等 int 参数面）。
+- **收编点排查（零消费点，结论存档 AGENTS.md 规则一）**：pkg v0.77–v0.83 的
+  pathx.ContentDisposition/RFC5987Encode（仓内无 Content-Disposition 构造面）、
+  slicex 集合查找族与 Order/TopK/OrderBy/TopKBy（contains 类循环按仓规用
+  stdlib slices，无优先级排序消费点）、convert.MapPath 族（webhook 载荷全走
+  强类型 struct 解码）、envx 类型化取值与严格白名单（append-override 语义既定
+  不引入）、encoding.HashingReader 族（零流式哈希点）、stringx.TruncTailRunes/
+  FirstNonEmpty/CheckLabel（零消费点）、seqgate（agent 编排原语）、procfs
+  （/proc 服务端原语）；concurrency v0.46–v0.51 的 drain（无在途收敛子系统）、
+  loop.Backoff（janitor 无退避需求）、retry.OnSentinel（transport 重试自留地
+  既定不迁）、group.All / async.Runner 实例形态 / syncx.KeyedGate 观测口 /
+  fairness（均无消费面）。
+- **BREAKING 核查全绿**：concurrency v0.51.0 删 async.PanicError.ErrorLegacy
+  ——仓内零引用；v0.49.0 起 PanicError.Error() 文本补类型段
+  （`panic: <类型>: <值>`）——仓内零文本断言（grep 实证），batch item Err 与
+  mcp errCh 的 PanicError 载体行为面不变（v0.46 起 errors.As 与 pkg/errors
+  PanicError 单向互认为增量）。
+
 ## [v1.13.2] - 2026-12-11
 
 ### Fixed
