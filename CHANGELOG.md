@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.15.1] - 2026-12-19
+
+### Fixed
+
+- **v1.15.0 发布重试（承接 v1.6.0→v1.6.1 先例）**：v1.15.0 单提交同时
+  携带 SDK 新面与 mcp 工具对未发布符号的引用，tag CI 的 MCP 门禁
+  （GOWORK=off 对已发布 SDK 编译）红、Release 未产出——tag 已被 Go
+  代理与 sumdb 锁定（append-only），本版以 mcp/go.mod require 抬至
+  v1.15.0 承接发布。**教训**：两阶段拆分必须落在提交级——SDK 新面先
+  发，消费未发布符号的 mcp 变更须在 SDK tag 之后的提交里落。
+
 ## [v1.15.0] - 2026-12-19
 
 ### Added

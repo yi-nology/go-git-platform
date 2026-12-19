@@ -7,12 +7,12 @@ require (
 	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/logx v0.15.1
 	github.com/oekit/pkg v0.83.0
-	github.com/yi-nology/go-git-platform v1.13.3
+	github.com/yi-nology/go-git-platform v1.15.0
 )
 
 require (
 	codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3 v3.0.0 // indirect
-	gitea.dev/sdk v1.5.2 // indirect
+	gitea.dev/sdk v1.6.0 // indirect
 	github.com/42wim/httpsig v1.3.0 // indirect
 	github.com/davidmz/go-pageant v1.1.0 // indirect
 	github.com/go-fed/httpsig v1.1.0 // indirect
@@ -44,15 +44,15 @@ require (
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yi-nology/go-gitcode v0.18.0 // indirect
-	github.com/yi-nology/go-gongfeng v0.6.0 // indirect
+	github.com/yi-nology/go-gongfeng v0.7.1 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	gitlab.com/gitlab-org/api/client-go/v3 v3.64.1 // indirect
+	gitlab.com/gitlab-org/api/client-go/v3 v3.70.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 )
