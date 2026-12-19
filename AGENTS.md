@@ -577,6 +577,16 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   既有定性。方法论：procx 下沉事件提示**「不引入」裁定会随上游结构演进
   过期——每轮审计须复查裁定的事实前提（本次：白名单之争因能力入 pkg 自
   动消解）**。
+- **平台 SDK 依赖刷新（2026-12-19，随 v1.14.1 之后的第二拍；本条即结论存
+  档）**。gitlab client-go v3.64.1→v3.70.0（六版本 additive：v3.68 修两类
+  错误 Error() 的 nil-pointer panic，CHANGELOG 零 BREAKING 扫描实证）；
+  go-git v5.19.4→v5.19.5（packfile REF-delta 流式修复 + x/net v0.64.0 安
+  全线）；gitea sdk v1.5.2→v1.6.0（fork 的 in-module CHANGELOG 是过时的上
+  游旧账不可用，bump 由双门禁验证背书）；x/crypto v0.60→v0.61（x/sys/x/text
+  MVS 随迁）。oekit 三行与 tracing 不变（pkg v0.83/conc v0.51/logx
+  v0.15.1/tracing v0.7.0 已在最新）。验证 make check/check-mcp/双
+  govulncheck 全绿。**注意**：mcp 的 gitlab/x/crypto 间接地板随本次 SDK
+  v1.14.2 require 抬升继承（v1.14.1 的 require 指向 v3.64.1 时代的 SDK）。
 
 ## 规则二：公共契约红线
 

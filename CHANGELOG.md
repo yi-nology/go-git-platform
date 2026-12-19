@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.14.2] - 2026-12-19
+
+### Changed
+
+- **平台 SDK 依赖刷新**：gitlab client-go v3.64.1→v3.70.0（v3.65–v3.70 六版
+  本 additive，含 v3.68 两类错误的 Error() nil-pointer panic 修复；CHANGELOG
+  零 BREAKING 扫描实证）；go-git v5.19.4→v5.19.5（packfile REF-delta 流式
+  修复 + x/net v0.64.0 安全线）；gitea sdk v1.5.2→v1.6.0；x/crypto
+  v0.60.0→v0.61.0（x/sys/x/text MVS 随迁）。审计与行为核查见 AGENTS.md
+  规则一存档条目。
+
 ## [v1.14.1] - 2026-12-19
 
 ### Changed
