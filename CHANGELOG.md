@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.14.1] - 2026-12-19
+
+### Changed
+
+- **依赖随行：`github.com/yi-nology/go-gongfeng` v0.6.0 → v0.7.0**（工蜂
+  SDK 吸收 studyzy/gongfeng-cli + 官方文档对齐轮）。上游为纯 additive：
+  新域 branches 保护族/tloc 统计/OAuth2 + `WithAnonymous`/
+  `WithOAuth2Token`/Retry-After 委托 oekit（过去 HTTP-date 改 RFC 口径
+  ——backend 未开重试零触达）；既有公共面（方法签名、错误哨兵、选项
+  结构）零变化，tencentcode 后端与契约套件全绿。上游 go.mod 地板
+  `oekit/concurrency v0.51.0` + `oekit/pkg v0.82.0` 不高于本仓现行地板，
+  MVS 零抬升。
+
 ## [v1.14.0] - 2026-12-19
 
 ### Changed

@@ -13,7 +13,7 @@ require (
 	github.com/oekit/pkg v0.83.0
 	github.com/stretchr/testify v1.12.1
 	github.com/yi-nology/go-gitcode v0.18.0
-	github.com/yi-nology/go-gongfeng v0.6.0
+	github.com/yi-nology/go-gongfeng v0.7.0
 	gitlab.com/gitlab-org/api/client-go/v3 v3.64.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.38.0

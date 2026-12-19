@@ -145,8 +145,8 @@ github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
 github.com/yi-nology/go-gitcode v0.18.0 h1:86tWK79L+lGOoyf1AoKhYouqXeb26SPvcKI3T1gfPBs=
 github.com/yi-nology/go-gitcode v0.18.0/go.mod h1:7WUskajsH/fvcIA9wqoQVLeOL+E7pL/8SbBOhDgxFkc=
-github.com/yi-nology/go-gongfeng v0.6.0 h1:REX6mLPjGCyvX+HCiKWzc80QXNPeTWSgtgq9+tDe8kw=
-github.com/yi-nology/go-gongfeng v0.6.0/go.mod h1:5ReODRWkA/Dj1qMG/XklL1tXnxq4jPopLP/VzL/dRdw=
+github.com/yi-nology/go-gongfeng v0.7.0 h1:iQgO+mLUudXDamMn42o5IW8j3vwQcpEhphGdNmotUZI=
+github.com/yi-nology/go-gongfeng v0.7.0/go.mod h1:HrcrcZVhoSRLdHPz5J3fEVEX21OIjUddmFc7pxWo3To=
 gitlab.com/gitlab-org/api/client-go/v3 v3.64.1 h1:9P+95jvPsOjML1L9UStecoQkg4kiNMKuR30fjYIYYHg=
 gitlab.com/gitlab-org/api/client-go/v3 v3.64.1/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
