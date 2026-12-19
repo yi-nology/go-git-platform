@@ -6,7 +6,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261218133218-508fb6849e4c
 	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/logx v0.15.1
-	github.com/oekit/pkg v0.83.0
+	github.com/oekit/pkg v0.84.0
 	github.com/yi-nology/go-git-platform v1.15.0
 )
 
