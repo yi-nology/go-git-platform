@@ -2,10 +2,11 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -53,13 +54,13 @@ const maxWaitSeconds = 10 * 60
 // values (previously "unbounded") are rejected, and the maximum is enforced.
 func waitTimeout(seconds int) (time.Duration, error) {
 	if seconds < 0 {
-		return 0, fmt.Errorf("timeout_seconds must be >= 0 (maximum %d; unbounded waits are not exposed)", maxWaitSeconds)
+		return 0, oekiterrors.Newf("timeout_seconds must be >= 0 (maximum %d; unbounded waits are not exposed)", maxWaitSeconds)
 	}
 	if seconds == 0 {
 		seconds = maxWaitSeconds
 	}
 	if seconds > maxWaitSeconds {
-		return 0, fmt.Errorf("timeout_seconds %d exceeds the maximum of %d", seconds, maxWaitSeconds)
+		return 0, oekiterrors.Newf("timeout_seconds %d exceeds the maximum of %d", seconds, maxWaitSeconds)
 	}
 	return time.Duration(seconds) * time.Second, nil
 }
@@ -88,7 +89,7 @@ func registerStatus(s *mcp.Server, st *state) {
 
 	add(s, st, "set_commit_status", "Set commit status", "Report a CI status on a commit (e.g. after running checks).", true, func(ctx context.Context, in setStatusIn) (map[string]any, error) {
 		if !validCommitStatusStates[in.State] {
-			return nil, fmt.Errorf("invalid state %q (pending|success|failure|error)", in.State)
+			return nil, oekiterrors.Newf("invalid state %q (pending|success|failure|error)", in.State)
 		}
 		err := csm.CreateCommitStatus(ctx, in.Owner, in.Repo, in.SHA, provider.CommitStatusOptions{
 			State: in.State, Context: in.Context,

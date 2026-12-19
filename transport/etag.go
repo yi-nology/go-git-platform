@@ -3,7 +3,6 @@ package transport
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -386,7 +385,7 @@ func (c *ETagCache) processRT(req *http.Request, resp *http.Response) (*http.Res
 			// would cross variants/validators; surface the miss so the
 			// round-tripper can re-send unconditionally.
 			_ = resp.Body.Close()
-			return nil, fmt.Errorf("transport: conditional request for %s: %w", requestURLForLog(req), ErrETagEntryGone)
+			return nil, oekiterrors.Newf("transport: conditional request for %s: %w", requestURLForLog(req), ErrETagEntryGone)
 		}
 		_ = resp.Body.Close()
 		return e.synthesize(req), nil

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -267,7 +266,7 @@ func ensureSafeWorktreePath(repoPath, relPath string) error {
 	clean := filepath.Clean(relPath)
 	if clean == "." || filepath.IsAbs(clean) || clean == ".." ||
 		strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("worktree path escapes repository: %q", relPath)
+		return oekiterrors.Newf("worktree path escapes repository: %q", relPath)
 	}
 	dir := filepath.Dir(clean)
 	if dir == "." {
@@ -289,10 +288,10 @@ func ensureSafeWorktreePath(repoPath, relPath string) error {
 			return oekiterrors.Wrap(err, "lstat worktree parent", "path", cur)
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to write through symlinked worktree parent %q", cur)
+			return oekiterrors.Newf("refusing to write through symlinked worktree parent %q", cur)
 		}
 		if !fi.IsDir() {
-			return fmt.Errorf("worktree parent %q is not a directory", cur)
+			return oekiterrors.Newf("worktree parent %q is not a directory", cur)
 		}
 	}
 	return nil

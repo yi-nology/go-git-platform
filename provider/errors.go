@@ -9,6 +9,8 @@ import (
 
 	"github.com/oekit/pkg/container"
 
+	oekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/yi-nology/go-git-platform/model"
 )
 
@@ -152,7 +154,7 @@ func Wrap(platform model.Platform, op string, err error) error {
 		// *StatusError in this package and transport.Error.
 		if sc, ok := cur.(statusCoder); ok {
 			pe.StatusCode = sc.StatusCode()
-			pe.Cause = fmt.Errorf("%w: %w", classifyProviderStatus(pe.StatusCode, cur), err)
+			pe.Cause = oekiterrors.Newf("%w: %w", classifyProviderStatus(pe.StatusCode, cur), err)
 			copyRateLimitHints(pe, cur)
 			return true
 		}
@@ -169,12 +171,12 @@ func Wrap(platform model.Platform, op string, err error) error {
 			// 在 SDK 错误路上与 transport 错误路同样可用。
 			if ra, at, throttled := throttleClassifierFor(platform, cur); throttled {
 				pe.StatusCode = code
-				pe.Cause = fmt.Errorf("%w: %w", ErrRateLimited, err)
+				pe.Cause = oekiterrors.Newf("%w: %w", ErrRateLimited, err)
 				pe.RetryAfter, pe.ResetAt = ra, at
 				return true
 			}
 			pe.StatusCode = code
-			pe.Cause = fmt.Errorf("%w: %w", classifyProviderStatus(code, cur), err)
+			pe.Cause = oekiterrors.Newf("%w: %w", classifyProviderStatus(code, cur), err)
 			copyRateLimitHints(pe, cur)
 			return true
 		}
@@ -298,7 +300,7 @@ func New(platform model.Platform, op string, status int, body string) error {
 		// oekiterrors.Errorf（issue #132）：单 %w + 动态 body 的格式化包装
 		// 不在「纯 %w 双链」永久豁免面内——oekiterrors.Errorf 与 fmt.Errorf
 		// 同型且保留 cause 链,规则一面归零。
-		pe.Cause = fmt.Errorf("%w: %s", pe.Cause, body)
+		pe.Cause = oekiterrors.Newf("%w: %s", pe.Cause, body)
 	}
 	return pe
 }
@@ -458,7 +460,7 @@ func classifyStatusCode(statusCode int) error {
 	case statusCode >= 500 && statusCode < 600:
 		return ErrServerSide
 	default:
-		return fmt.Errorf("HTTP %d", statusCode)
+		return oekiterrors.Newf("HTTP %d", statusCode)
 	}
 }
 

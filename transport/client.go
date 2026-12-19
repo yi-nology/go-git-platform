@@ -23,7 +23,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -292,10 +291,10 @@ func (c *Client) DoRaw(ctx context.Context, req *Request) ([]byte, error) {
 // construction for 4xx/5xx, and JSON decoding.
 func (c *Client) do(ctx context.Context, req *Request, decode bool) (*Response, error) {
 	if req == nil {
-		return nil, fmt.Errorf("transport: nil request")
+		return nil, oekiterrors.Newf("transport: nil request")
 	}
 	if req.Method == "" {
-		return nil, fmt.Errorf("transport: empty method")
+		return nil, oekiterrors.Newf("transport: empty method")
 	}
 
 	// Overall per-request bound as a context deadline, applied to the request
@@ -524,7 +523,7 @@ func isTLSDowngrade(req *http.Request) bool {
 // （RT 与 backendutil CheckRedirect）同口径。
 func refuseBodyOnTLSDowngrade(req *http.Request) error {
 	if isTLSDowngrade(req) && req.Body != nil && req.Body != http.NoBody {
-		return fmt.Errorf("transport: refusing https→http redirect for a request with a body")
+		return oekiterrors.Newf("transport: refusing https→http redirect for a request with a body")
 	}
 	return nil
 }
@@ -960,7 +959,7 @@ func readAndClose(resp *http.Response, maxBodySize int64) ([]byte, error) {
 			return nil, err
 		}
 		if int64(len(body)) > maxBodySize {
-			return nil, fmt.Errorf("response body exceeds maximum size of %d bytes", maxBodySize)
+			return nil, oekiterrors.Newf("response body exceeds maximum size of %d bytes", maxBodySize)
 		}
 		return body, nil
 	}

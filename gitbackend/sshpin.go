@@ -348,7 +348,7 @@ func filterPinnedLines(raw, pin, host string, port int) ([]string, error) {
 		}
 	}
 	if len(matched) == 0 {
-		return nil, fmt.Errorf(
+		return nil, oekiterrors.Newf(
 			"ssh host key fingerprint mismatch for %s:%d: 扫描到的主机密钥均不匹配钉扎指纹 %s（可能 MITM 或 pin 过期）",
 			host, port, pin)
 	}

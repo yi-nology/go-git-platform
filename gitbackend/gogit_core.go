@@ -3,7 +3,6 @@ package gitbackend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -173,7 +172,7 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 			return nil, newGitError("Push", opts.RepoPath, "", herr)
 		}
 		if !head.Name().IsBranch() {
-			return nil, newGitError("Push", opts.RepoPath, "", fmt.Errorf("cannot push from a detached HEAD without explicit refspecs"))
+			return nil, newGitError("Push", opts.RepoPath, "", oekiterrors.Newf("cannot push from a detached HEAD without explicit refspecs"))
 		}
 		branch := head.Name().Short()
 		refSpecs = []string{"refs/heads/" + branch + ":refs/heads/" + branch}
@@ -515,7 +514,7 @@ func (b *GoGitBackend) RunRaw(ctx context.Context, repoPath string, args []strin
 	if _, err := openRepo("RunRaw", repoPath); err != nil {
 		return "", "", err
 	}
-	return "", "", newGitError("RunRaw", repoPath, "", fmt.Errorf("RunRaw not supported in gogit backend (pure-Go); use native backend for arbitrary git commands"))
+	return "", "", newGitError("RunRaw", repoPath, "", oekiterrors.Newf("RunRaw not supported in gogit backend (pure-Go); use native backend for arbitrary git commands"))
 }
 
 func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth AuthConfig) error {

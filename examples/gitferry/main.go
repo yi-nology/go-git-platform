@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	oekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/yi-nology/go-git-platform/gitbackend"
 )
 
@@ -102,7 +104,7 @@ func prepareWorkspace(b gitbackend.GitBackend, workdir string) (work, mirror str
 	// Clone through the SDK: the example exercises the same code path a real
 	// sync worker uses (credential wiring included).
 	if err := b.Clone(context.Background(), gitbackend.CloneOptions{URL: source, Path: work, Branch: "main"}); err != nil {
-		return "", "", fmt.Errorf("clone source: %w", err)
+		return "", "", oekiterrors.Wrapf(err, "clone source")
 	}
 	if _, err := runGit(work, "remote", "add", "mirror", mirror); err != nil {
 		return "", "", err
@@ -129,7 +131,7 @@ func preview(ctx context.Context, b gitbackend.GitBackend, work string, refs []s
 		fmt.Println("backend has no dry-run mode; skipping the preview")
 		return nil
 	case err != nil:
-		return fmt.Errorf("preview push: %w", err)
+		return oekiterrors.Wrapf(err, "preview push")
 	}
 	printReport(res.Report)
 	return nil
@@ -139,14 +141,14 @@ func pushTwice(ctx context.Context, b gitbackend.GitBackend, work string, refs [
 	fmt.Println("\n== first push ==")
 	first, err := b.Push(ctx, gitbackend.PushOptions{RepoPath: work, Remote: "mirror", RefSpecs: refs})
 	if err != nil {
-		return fmt.Errorf("first push: %w", err)
+		return oekiterrors.Wrapf(err, "first push")
 	}
 	printReport(first.Report)
 
 	fmt.Println("\n== repeat (idempotent) ==")
 	second, err := b.Push(ctx, gitbackend.PushOptions{RepoPath: work, Remote: "mirror", RefSpecs: refs})
 	if err != nil {
-		return fmt.Errorf("second push: %w", err)
+		return oekiterrors.Wrapf(err, "second push")
 	}
 	printReport(second.Report)
 	return nil
@@ -186,7 +188,7 @@ func newBackend(name string) (gitbackend.GitBackend, error) {
 	case "gogit":
 		return gitbackend.NewGoGitBackend(gitbackend.Options{}), nil
 	default:
-		return nil, fmt.Errorf("unknown backend %q (native|gogit)", name)
+		return nil, oekiterrors.Newf("unknown backend %q (native|gogit)", name)
 	}
 }
 
@@ -254,7 +256,7 @@ func runGit(dir string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimRight(string(out), "\n")
 	if err != nil {
-		return text, fmt.Errorf("git %v: %w\n%s", args, err, text)
+		return text, oekiterrors.Newf("git %v: %w\n%s", args, err, text)
 	}
 	return text, nil
 }

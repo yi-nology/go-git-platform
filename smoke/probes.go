@@ -6,9 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -72,20 +73,20 @@ func probeRepo(ctx context.Context, p provider.Provider, opts Options) error {
 	// 探针 1:GetRepo——单仓读路径、鉴权、错误分类全走一遍。
 	got, err := p.GetRepo(ctx, opts.Owner, opts.Repo)
 	if err != nil {
-		return fmt.Errorf("GetRepo(%s/%s) against live %s: %w (wire drift? route/auth/vocabulary changes surface here first)", opts.Owner, opts.Repo, p.Platform(), err)
+		return oekiterrors.Newf("GetRepo(%s/%s) against live %s: %w (wire drift? route/auth/vocabulary changes surface here first)", opts.Owner, opts.Repo, p.Platform(), err)
 	}
 	if got == nil || got.Name == "" {
-		return fmt.Errorf("GetRepo returned an empty repo payload: %+v", got)
+		return oekiterrors.Newf("GetRepo returned an empty repo payload: %+v", got)
 	}
 	opts.logf("GetRepo ok: %s/%s (default branch %q)", got.Owner, got.Name, got.DefaultBranch)
 
 	// 探针 2:ListRepos 一页——列表路径与分页词表。
 	repos, err := p.ListRepos(ctx, provider.ListRepoOptions{Owner: opts.Owner, Page: 1, PerPage: 5})
 	if err != nil {
-		return fmt.Errorf("ListRepos(%s) against live %s: %w", opts.Owner, p.Platform(), err)
+		return oekiterrors.Newf("ListRepos(%s) against live %s: %w", opts.Owner, p.Platform(), err)
 	}
 	if len(repos) == 0 {
-		return fmt.Errorf("ListRepos returned zero repos for %s — wire shape drift?", opts.Owner)
+		return oekiterrors.Newf("ListRepos returned zero repos for %s — wire shape drift?", opts.Owner)
 	}
 	opts.logf("ListRepos ok: %d repo(s) on page 1", len(repos))
 	return nil
@@ -100,14 +101,14 @@ func probeCR(ctx context.Context, p provider.Provider, opts Options) error {
 		Owner: opts.Owner, Repo: opts.Repo, Page: 1, PerPage: 5,
 	})
 	if err != nil {
-		return fmt.Errorf("ListCRs(%s/%s) against live %s: %w", opts.Owner, opts.Repo, p.Platform(), err)
+		return oekiterrors.Newf("ListCRs(%s/%s) against live %s: %w", opts.Owner, opts.Repo, p.Platform(), err)
 	}
 	if total != nil && *total < 0 {
-		return fmt.Errorf("ListCRs reported negative total %d — platform metadata drift?", *total)
+		return oekiterrors.Newf("ListCRs reported negative total %d — platform metadata drift?", *total)
 	}
 	// 页 1 条数不可能超过总数——自报 total 小于本页即分页字段漂移（spec §3.2 cr 行）。
 	if total != nil && *total < len(crs) {
-		return fmt.Errorf("ListCRs total %d smaller than page-1 count %d — pagination metadata drift", *total, len(crs))
+		return oekiterrors.Newf("ListCRs total %d smaller than page-1 count %d — pagination metadata drift", *total, len(crs))
 	}
 	opts.logf("ListCRs ok: %d CR(s) on page 1 (total=%s)", len(crs), totalStr(total))
 	if err := checkCRVocab(crs); err != nil {
@@ -122,10 +123,10 @@ func probeCR(ctx context.Context, p provider.Provider, opts Options) error {
 	first := crs[0]
 	got, err := p.GetCR(ctx, opts.Owner, opts.Repo, first.Number)
 	if err != nil {
-		return fmt.Errorf("GetCR(#%s) against live %s: %w", first.Number, p.Platform(), err)
+		return oekiterrors.Newf("GetCR(#%s) against live %s: %w", first.Number, p.Platform(), err)
 	}
 	if got == nil || got.Number != first.Number {
-		return fmt.Errorf("GetCR(#%s) returned a mismatching payload: %+v", first.Number, got)
+		return oekiterrors.Newf("GetCR(#%s) returned a mismatching payload: %+v", first.Number, got)
 	}
 	return checkSourceBranchFilter(ctx, p, opts, first)
 }
@@ -137,12 +138,12 @@ func checkCRVocab(crs []*model.ChangeRequest) error {
 			return errors.New("ListCRs returned a nil CR entry")
 		}
 		if cr.Number == "" {
-			return fmt.Errorf("ListCRs returned a CR with empty Number: %+v", cr)
+			return oekiterrors.Newf("ListCRs returned a CR with empty Number: %+v", cr)
 		}
 		switch cr.State {
 		case model.CRStateOpened, model.CRStateMerged, model.CRStateClosed:
 		default:
-			return fmt.Errorf("CR #%s state %q outside unified vocabulary {opened,merged,closed}", cr.Number, cr.State)
+			return oekiterrors.Newf("CR #%s state %q outside unified vocabulary {opened,merged,closed}", cr.Number, cr.State)
 		}
 	}
 	return nil
@@ -159,7 +160,7 @@ func checkSourceBranchFilter(ctx context.Context, p provider.Provider, opts Opti
 		Owner: opts.Owner, Repo: opts.Repo, SourceBranch: want.SourceBranch, Page: 1, PerPage: 20,
 	})
 	if err != nil {
-		return fmt.Errorf("ListCRs(SourceBranch=%q) against live %s: %w", want.SourceBranch, p.Platform(), err)
+		return oekiterrors.Newf("ListCRs(SourceBranch=%q) against live %s: %w", want.SourceBranch, p.Platform(), err)
 	}
 	for _, cr := range filtered {
 		if cr != nil && cr.Number == want.Number {
@@ -167,7 +168,7 @@ func checkSourceBranchFilter(ctx context.Context, p provider.Provider, opts Opti
 			return nil
 		}
 	}
-	return fmt.Errorf("CR #%s (source branch %q) absent from SourceBranch-filtered ListCRs (%d hit(s)) — #78 contract drift?", want.Number, want.SourceBranch, len(filtered))
+	return oekiterrors.Newf("CR #%s (source branch %q) absent from SourceBranch-filtered ListCRs (%d hit(s)) — #78 contract drift?", want.Number, want.SourceBranch, len(filtered))
 }
 
 // probeWebhook 只读：ListWebhooks —— 不创建不删除（spec §3.2 webhook 行）。
@@ -175,17 +176,17 @@ func checkSourceBranchFilter(ctx context.Context, p provider.Provider, opts Opti
 func probeWebhook(ctx context.Context, p provider.Provider, opts Options) error {
 	hooks, err := p.ListWebhooks(ctx, opts.Owner, opts.Repo)
 	if err != nil {
-		return fmt.Errorf("ListWebhooks(%s/%s) against live %s: %w", opts.Owner, opts.Repo, p.Platform(), err)
+		return oekiterrors.Newf("ListWebhooks(%s/%s) against live %s: %w", opts.Owner, opts.Repo, p.Platform(), err)
 	}
 	for _, h := range hooks {
 		if h == nil {
 			return errors.New("ListWebhooks returned a nil webhook entry")
 		}
 		if h.ID == 0 {
-			return fmt.Errorf("webhook with zero ID (parse drift?): %+v", h)
+			return oekiterrors.Newf("webhook with zero ID (parse drift?): %+v", h)
 		}
 		if h.URL == "" {
-			return fmt.Errorf("webhook #%d has empty URL (parse drift?): %+v", h.ID, h)
+			return oekiterrors.Newf("webhook #%d has empty URL (parse drift?): %+v", h.ID, h)
 		}
 	}
 	opts.logf("ListWebhooks ok: %d webhook(s)", len(hooks))
@@ -198,17 +199,17 @@ func probeWebhook(ctx context.Context, p provider.Provider, opts Options) error 
 func probePagination(ctx context.Context, p provider.Provider, opts Options) error {
 	p1, err := p.ListRepos(ctx, provider.ListRepoOptions{Owner: opts.Owner, Page: 1, PerPage: 1})
 	if err != nil {
-		return fmt.Errorf("ListRepos page 1 for %s: %w", opts.Owner, err)
+		return oekiterrors.Newf("ListRepos page 1 for %s: %w", opts.Owner, err)
 	}
 	if len(p1) == 0 {
-		return fmt.Errorf("ListRepos page 1 empty for %s — owner list drift? (page-2 walk not meaningful)", opts.Owner)
+		return oekiterrors.Newf("ListRepos page 1 empty for %s — owner list drift? (page-2 walk not meaningful)", opts.Owner)
 	}
 	p2, err := p.ListRepos(ctx, provider.ListRepoOptions{Owner: opts.Owner, Page: 2, PerPage: 1})
 	if err != nil {
-		return fmt.Errorf("ListRepos page 2 for %s: %w", opts.Owner, err)
+		return oekiterrors.Newf("ListRepos page 2 for %s: %w", opts.Owner, err)
 	}
 	if len(p2) > 0 && p1[0].FullName == p2[0].FullName {
-		return fmt.Errorf("page parameter ignored: page1[0] and page2[0] are both %q (%d vs %d) — pseudo-pagination", p1[0].FullName, p1[0].ID, p2[0].ID)
+		return oekiterrors.Newf("page parameter ignored: page1[0] and page2[0] are both %q (%d vs %d) — pseudo-pagination", p1[0].FullName, p1[0].ID, p2[0].ID)
 	}
 	opts.logf("pagination ok: page1=%d repo(s), page2=%d repo(s) (empty page 2 is legal)", len(p1), len(p2))
 	return nil
@@ -222,14 +223,14 @@ func probeErrors(ctx context.Context, p provider.Provider, opts Options) error {
 	// 腿 1：不存在资源 → ErrNotFound（随机名保证不存在）。
 	ghost, err := ghostRepoName()
 	if err != nil {
-		return fmt.Errorf("generate nonexistent repo name: %w", err)
+		return oekiterrors.Wrapf(err, "generate nonexistent repo name")
 	}
 	_, err = p.GetRepo(ctx, opts.Owner, ghost)
 	if err == nil {
-		return fmt.Errorf("GetRepo(%s/%s) succeeded for a nonexistent repo — classification drift?", opts.Owner, ghost)
+		return oekiterrors.Newf("GetRepo(%s/%s) succeeded for a nonexistent repo — classification drift?", opts.Owner, ghost)
 	}
 	if !errors.Is(err, provider.ErrNotFound) {
-		return fmt.Errorf("GetRepo(nonexistent %s/%s) classified %q, want errors.Is(ErrNotFound): %w", opts.Owner, ghost, err, err)
+		return oekiterrors.Newf("GetRepo(nonexistent %s/%s) classified %q, want errors.Is(ErrNotFound): %w", opts.Owner, ghost, err, err)
 	}
 	opts.logf("ErrNotFound ok: nonexistent %s/%s", opts.Owner, ghost)
 
@@ -245,14 +246,14 @@ func probeErrors(ctx context.Context, p provider.Provider, opts Options) error {
 		Token:    opts.Token + "-invalid",
 	})
 	if err != nil {
-		return fmt.Errorf("new bad-credential provider for %s: %w", p.Platform(), err)
+		return oekiterrors.Newf("new bad-credential provider for %s: %w", p.Platform(), err)
 	}
 	_, err = bad.GetRepo(ctx, opts.Owner, opts.Repo)
 	if err == nil {
-		return fmt.Errorf("bad-credential GetRepo(%s/%s) unexpectedly succeeded", opts.Owner, opts.Repo)
+		return oekiterrors.Newf("bad-credential GetRepo(%s/%s) unexpectedly succeeded", opts.Owner, opts.Repo)
 	}
 	if !errors.Is(err, provider.ErrAuthentication) && !errors.Is(err, provider.ErrForbidden) {
-		return fmt.Errorf("bad-credential GetRepo classified %q, want ErrAuthentication/ErrForbidden: %w", err, err)
+		return oekiterrors.Newf("bad-credential GetRepo classified %q, want ErrAuthentication/ErrForbidden: %w", err, err)
 	}
 	opts.logf("401/403 ok: bad-credential GetRepo → %v", err)
 	return nil
@@ -278,10 +279,10 @@ func ghostRepoName() (string, error) {
 func probeConnection(ctx context.Context, p provider.Provider, opts Options) error {
 	res, err := p.TestConnection(ctx)
 	if err != nil {
-		return fmt.Errorf("TestConnection against live %s: %w", p.Platform(), err)
+		return oekiterrors.Newf("TestConnection against live %s: %w", p.Platform(), err)
 	}
 	if res == nil || !res.Connected {
-		return fmt.Errorf("TestConnection not connected: %+v", res)
+		return oekiterrors.Newf("TestConnection not connected: %+v", res)
 	}
 	opts.logf("TestConnection ok: platform=%s user=%q canListRepos=%v", res.Platform, res.UserName, res.CanListRepos)
 
@@ -295,14 +296,14 @@ func probeConnection(ctx context.Context, p provider.Provider, opts Options) err
 		TokenSource: provider.StaticTokenSource(opts.Token),
 	})
 	if err != nil {
-		return fmt.Errorf("new TokenSource provider for %s: %w", p.Platform(), err)
+		return oekiterrors.Newf("new TokenSource provider for %s: %w", p.Platform(), err)
 	}
 	res2, err := ts.TestConnection(ctx)
 	if err != nil {
-		return fmt.Errorf("TestConnection via TokenSource against live %s: %w", p.Platform(), err)
+		return oekiterrors.Newf("TestConnection via TokenSource against live %s: %w", p.Platform(), err)
 	}
 	if res2 == nil || !res2.Connected {
-		return fmt.Errorf("TestConnection via TokenSource not connected: %+v", res2)
+		return oekiterrors.Newf("TestConnection via TokenSource not connected: %+v", res2)
 	}
 	opts.logf("TokenSource path ok: user=%q (per-request token consultation — rotation surface)", res2.UserName)
 	return nil

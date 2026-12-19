@@ -389,7 +389,7 @@ func ReadAndRestoreBody(r *http.Request) ([]byte, error) {
 	}
 	if len(body) > MaxWebhookBodySize {
 		_ = r.Body.Close()
-		return nil, fmt.Errorf("webhook body exceeds %d bytes", MaxWebhookBodySize)
+		return nil, oekiterrors.Newf("webhook body exceeds %d bytes", MaxWebhookBodySize)
 	}
 	_ = r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))

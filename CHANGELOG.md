@@ -4,6 +4,39 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.14.0] - 2026-12-19
+
+### Changed
+
+- **错误构造面全量收编上游单源（136 处）**：`fmt.Errorf` 全量迁移
+  `oekiterrors.Newf`（127 处，含全部中位/多 `%w` 形态——fmt.Errorf 语义逐字
+  不变）与 `oekiterrors.Wrapf`（9 处尾缀 `: %w` 单参形态——文本逐字节同形，
+  上游 Wrapf = fmt.Errorf(format+": %w") 且 nil-safe）。行为零变化；错误构造
+  单 import 收口（上游 #520 三形态各司其职：New/Wrap kv 结构化、Newf/Wrapf
+  fmt 文案）。主模块与 mcp 同步。
+- **transport 重试引擎整体委托上游 `retry.DoValue` 单源**（concurrency
+  v0.46+）：退避序列、DelayHint 优先（Retry-After 替换退避 + MaxDelay 封顶
+  + 无抖动——与既有契约逐字一致）、比例抖动、Retryable 门控、ctx 取消只剩
+  上游一份实现；HTTP 特化面（body 重放/幂等与网络错门/URL 脱敏/逐轮日志/
+  「收到响应不是传输错误」的耗尽契约）经内部 marker 适配层完整保留。
+  公共 API 不变（RetryConfig 字段、Do、Backoff 签名）。**行为注记**：计算
+  退避的抖动分布从对称 [0.75×, 1.25×) 收敛为上游比例抖动单边向上
+  [1×, 1.25×)——上界不变（既有测试钉住面零破坏），下界收窄；导出 Backoff()
+  预览与引擎同分布。
+- **gitbackend 子进程环境纪律收编 `pkg/procx.InheritAllExcept`**（procx 已
+  整族下沉 pkg 模块——原 oagentkit/runtime/procx 自 2026-11-23 起是兼容壳，
+  白名单之争消解）：可信 git 子进程按上游分工文档走「全量继承 + 纪律项」
+  形态（git/ssh 包装属「用户主动发起的可信 CLI 替身」——白名单最小环境会
+  砍 SSH_AUTH_SOCK 与 credential helper 链）。**行为注记**：父进程未设
+  `CI` 时子进程环境新增 `CI=1`（上游 git 纪律缺省项）；重复键去重（每 key
+  至多一项）；`GIT_TERMINAL_PROMPT=0` 强制压提示语义不变（except 剔除 +
+  显式追加）。
+
+### 未变
+
+- 公共契约面（Provider 接口/哨兵错误/金样冻结/分层依赖）零变化——本版全部
+  落在内部实现层；mcp 二进制面（工具/旗标/风险分级）零变化。
+
 ## [v1.13.3] - 2026-12-18
 
 ### Changed

@@ -27,6 +27,8 @@ import (
 	"github.com/yi-nology/go-git-platform/provider"
 
 	// register every shipped backend
+	oekiterrors "github.com/oekit/pkg/errors"
+
 	_ "github.com/yi-nology/go-git-platform/adapter/all"
 )
 
@@ -212,7 +214,7 @@ func baseProbes(p provider.Provider, caps provider.CapabilitySet, owner, repo st
 				return err
 			}
 			if len(users) == 0 || users[0] == nil {
-				return fmt.Errorf("no profile returned for %q", login)
+				return oekiterrors.Newf("no profile returned for %q", login)
 			}
 			return printf("    %s → ID %d\n", login, users[0].ID)
 		}},
@@ -296,7 +298,7 @@ func idScopedProbes(p provider.Provider, caps provider.CapabilitySet, owner, rep
 		probes = append(probes, probe{"WebhookConfig", true, func(ctx context.Context) error {
 			whID, err := strconv.ParseInt(id, 10, 64)
 			if err != nil {
-				return fmt.Errorf("bad WEBHOOK_ID %q: %w", id, err)
+				return oekiterrors.Newf("bad WEBHOOK_ID %q: %w", id, err)
 			}
 			hook, err := p.(provider.WebhookConfigManager).GetWebhook(ctx, owner, repo, whID)
 			if err != nil {
@@ -309,7 +311,7 @@ func idScopedProbes(p provider.Provider, caps provider.CapabilitySet, owner, rep
 		probes = append(probes, probe{"Migrations", true, func(ctx context.Context) error {
 			mID, err := strconv.ParseInt(id, 10, 64)
 			if err != nil {
-				return fmt.Errorf("bad MIGRATION_ID %q: %w", id, err)
+				return oekiterrors.Newf("bad MIGRATION_ID %q: %w", id, err)
 			}
 			org := os.Getenv("MIGRATION_ORG") // 空 = 用户级迁移
 			m, err := p.(provider.MigrationManager).GetMigration(ctx, org, mID)
@@ -323,7 +325,7 @@ func idScopedProbes(p provider.Provider, caps provider.CapabilitySet, owner, rep
 		probes = append(probes, probe{"ReleaseAssets", true, func(ctx context.Context) error {
 			aID, err := strconv.ParseInt(id, 10, 64)
 			if err != nil {
-				return fmt.Errorf("bad ASSET_ID %q: %w", id, err)
+				return oekiterrors.Newf("bad ASSET_ID %q: %w", id, err)
 			}
 			// 只读语义但会流式拉全量附件字节——落到 io.Discard，显式 opt-in。
 			start := time.Now()

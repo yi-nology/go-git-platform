@@ -2,9 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/adapter/tencentcode"
 	"github.com/yi-nology/go-git-platform/model"
@@ -40,7 +41,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	}
 	add(s, st, "list_code_reviews", "List native code reviews", "List the repository's 工蜂-native code reviews (the /review workflow, distinct from merge requests).", false, func(ctx context.Context, in listReviewsIn) ([]*tencentcode.CodeReview, error) {
 		if in.State != "" && !validTCReviewStates[in.State] {
-			return nil, fmt.Errorf("invalid state %q (approving|change_required|closed)", in.State)
+			return nil, oekiterrors.Newf("invalid state %q (approving|change_required|closed)", in.State)
 		}
 		return tc.ListCodeReviews(ctx, in.Owner, in.Repo, tencentcode.ListCodeReviewsOptions{
 			State: in.State, Page: pageNum(in.Page), PerPage: perPage(in.PerPage),
@@ -199,9 +200,9 @@ func parseReviewerEvent(event string) (tencentcode.ReviewerEvent, error) {
 		tencentcode.ReviewEventRequireChange, tencentcode.ReviewEventDeny:
 		return tencentcode.ReviewerEvent(event), nil
 	case "":
-		return "", fmt.Errorf("event is required (approve|comment|require_change|deny)")
+		return "", oekiterrors.Newf("event is required (approve|comment|require_change|deny)")
 	default:
-		return "", fmt.Errorf("invalid event %q (approve|comment|require_change|deny)", event)
+		return "", oekiterrors.Newf("invalid event %q (approve|comment|require_change|deny)", event)
 	}
 }
 

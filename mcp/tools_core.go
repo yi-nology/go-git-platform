@@ -2,9 +2,10 @@ package mcpserver
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/model/projection"
@@ -116,7 +117,7 @@ func registerCore(s *mcp.Server, st *state) {
 
 	add(s, st, "list_crs", "List change requests", "List pull/merge requests of a repository, optionally trimmed to the given fields to save context.", false, func(ctx context.Context, in listCRsIn) (listCRsOut, error) {
 		if in.State != "" && !validCRStates[in.State] {
-			return listCRsOut{}, fmt.Errorf("invalid state %q (open|opened|closed|merged|all)", in.State)
+			return listCRsOut{}, oekiterrors.Newf("invalid state %q (open|opened|closed|merged|all)", in.State)
 		}
 		opts := provider.ListCROptions{Owner: in.Owner, Repo: in.Repo, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)}
 		if in.State != "" {

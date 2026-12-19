@@ -18,6 +18,8 @@ import (
 
 	"github.com/oekit/pkg/stringx"
 
+	oekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
 )
@@ -76,7 +78,7 @@ func run(ctx context.Context, p workflowPlatform, cfg Config) (Result, error) {
 		Owner: cfg.Owner, Repo: cfg.Repo, Page: 1, PerPage: 10,
 	})
 	if err != nil {
-		return Result{}, fmt.Errorf("list change requests: %w", err)
+		return Result{}, oekiterrors.Wrapf(err, "list change requests")
 	}
 	cr := firstOpen(crs)
 	if cr == nil {
@@ -86,7 +88,7 @@ func run(ctx context.Context, p workflowPlatform, cfg Config) (Result, error) {
 
 	statuses, err := p.ListCommitStatuses(ctx, cfg.Owner, cfg.Repo, cr.HeadSHA)
 	if err != nil {
-		return res, fmt.Errorf("list commit statuses for %s: %w", cr.HeadSHA, err)
+		return res, oekiterrors.Newf("list commit statuses for %s: %w", cr.HeadSHA, err)
 	}
 	res.Statuses = len(statuses)
 
@@ -120,7 +122,7 @@ func run(ctx context.Context, p workflowPlatform, cfg Config) (Result, error) {
 	}
 	merged, err := p.MergeCR(ctx, cfg.Owner, cfg.Repo, cr.Number, provider.MergeCROptions{Squash: true})
 	if err != nil {
-		return res, fmt.Errorf("merge %s: %w", cr.Number, err)
+		return res, oekiterrors.Newf("merge %s: %w", cr.Number, err)
 	}
 	res.Merged = merged.State == model.CRStateMerged
 	fmt.Printf("merged %s (state %s)\n", cr.Number, merged.State)
@@ -133,7 +135,7 @@ func comment(ctx context.Context, p workflowPlatform, cfg Config, cr *model.Chan
 		return false, nil
 	}
 	if _, err := p.CreateNote(ctx, cfg.Owner, cfg.Repo, cr.Number, body); err != nil {
-		return false, fmt.Errorf("comment on %s: %w", cr.Number, err)
+		return false, oekiterrors.Newf("comment on %s: %w", cr.Number, err)
 	}
 	fmt.Printf("commented on %s: %s\n", cr.Number, stringx.FirstLine(body))
 	return true, nil

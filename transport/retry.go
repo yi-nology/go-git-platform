@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/concurrency/retry/httpx"
+	oekiterrors "github.com/oekit/pkg/errors"
 )
 
 // RetryConfig controls exponential-backoff retry on transient HTTP failures.
@@ -24,10 +24,15 @@ import (
 //
 //	delay = min(BaseDelay * 2^(attempt-1), MaxDelay) * jitter
 //
-// where jitter is uniform in [0.75, 1.25]. A Retry-After header on the
-// response, if present and parseable, takes precedence over the calculated
-// delay; it is clamped to MaxDelay so a hostile header cannot suspend the
-// caller for an unbounded time.
+// where jitter is uniform in [d, d*1.25) — multiplicative, single-sided
+// upward (upstream concurrency/retry's ratio-jitter contract; the retry
+// engine is upstream retry.DoValue since v1.14.0, so backoff sequence,
+// MaxDelay cap, hint priority and ctx handling have exactly one
+// implementation). A Retry-After header on the response, if present and
+// parseable, takes precedence over the calculated delay — the hint replaces
+// the delay, is clamped to MaxDelay so a hostile header cannot suspend the
+// caller for an unbounded time, and never receives jitter (a server hint is
+// a direct instruction for its rate-limit window).
 //
 // Retries are method-aware. Only idempotent methods
 // {GET, HEAD, PUT, DELETE, OPTIONS, TRACE} are retried on retryable statuses or
@@ -161,6 +166,15 @@ func (rc *RetryConfig) resolvedMaxDelay() time.Duration {
 	return rc.MaxDelay
 }
 
+// baseDelay returns the effective backoff base: BaseDelay, or the 500ms
+// default when unset or non-positive.
+func (rc *RetryConfig) baseDelay() time.Duration {
+	if rc.BaseDelay <= 0 {
+		return 500 * time.Millisecond
+	}
+	return rc.BaseDelay
+}
+
 // parseRetryAfter parses a Retry-After header value per RFC 9110 §10.2.3:
 // either a non-negative integer number of seconds or an HTTP-date. It returns
 // the delay measured from now and whether the value was parseable.
@@ -173,8 +187,12 @@ func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
 
 // Backoff returns the delay to wait before the given attempt (1-indexed, so
 // Backoff(1) is the delay before the first retry). The Retry-After header on
-// resp, if set and parseable, takes precedence — clamped to the resolved
-// MaxDelay so an unbounded server-provided delay cannot hang the caller.
+// resp, if set and parseable, takes precedence — the hint replaces the
+// computed delay, is clamped to the resolved MaxDelay so an unbounded
+// server-provided delay cannot hang the caller, and carries no jitter. The
+// computed path is exponential with single-sided upward ratio jitter
+// ([d, d*1.25) — upstream concurrency/retry's ratio-jitter contract, the
+// same sequence the retry engine runs).
 func (rc *RetryConfig) Backoff(attempt int, resp *http.Response) time.Duration {
 	maxd := rc.resolvedMaxDelay()
 	if resp != nil && resp.Header != nil {
@@ -185,18 +203,16 @@ func (rc *RetryConfig) Backoff(attempt int, resp *http.Response) time.Duration {
 		}
 	}
 
-	base := rc.BaseDelay
-	if base <= 0 {
-		base = 500 * time.Millisecond
-	}
-
+	base := rc.baseDelay()
 	exp := math.Pow(2, float64(attempt-1))
 	delay := time.Duration(float64(base) * exp)
 	if delay > maxd || delay < 0 {
 		delay = maxd
 	}
-	// Jitter: uniform in [0.75, 1.25]
-	jitter := 0.75 + rand.Float64()*0.5
+	// Ratio jitter, single-sided upward: [d, d*1.25) — mirrors the upstream
+	// retry engine's JitterRatio=0.25 so this exported preview and the loop
+	// agree on the delay distribution.
+	jitter := 1 + rand.Float64()*0.25
 	return time.Duration(float64(delay) * jitter)
 }
 
@@ -235,13 +251,57 @@ func resetBody(req *http.Request) error {
 	return nil
 }
 
+// retryMarker carries one attempt's outcome through retry.DoValue's error
+// channel so the upstream engine (the single owner of the backoff sequence,
+// hint priority, MaxDelay cap, jitter and ctx handling) can drive the loop:
+//
+//   - network marker: the attempt failed at transport level (err sanitized);
+//     Retryable consults canRetryNetworkError, DelayHint has no hint.
+//   - response marker: a response arrived and classify judged it retryable;
+//     it carries the response for Retry-After hint extraction and the final
+//     "budget exhausted, hand back the response" contract.
+//
+// A marker with stop=true is final: Retryable answers false and upstream
+// hands the error straight back.
+type retryMarker struct {
+	resp   *http.Response
+	body   []byte
+	netErr error
+	stop   bool
+	reason string
+}
+
+func (m *retryMarker) Error() string {
+	if m.stop {
+		return "transport: " + m.reason
+	}
+	if m.netErr != nil {
+		return "transport: retryable network outcome"
+	}
+	return "transport: retryable response outcome"
+}
+
+// attemptResult is the successful (final) shape fn returns to DoValue.
+type attemptResult struct {
+	resp *http.Response
+	body []byte
+}
+
 // retryLoop is the single retry engine behind both entry points
 // (RetryConfig.Do for the Client.Do path, retryingRoundTripper for SDK
 // wiring). attempt issues one attempt; classify consumes the response — it
 // decides retryability, captures the body the engine should keep for a
 // possible replay, and leaves the response in its final shape for the caller
-// when retryable is false. The loop owns backoff, body rewinding, budget
-// exhaustion, logging, and the idempotency/network-error gates.
+// when retryable is false.
+//
+// The engine itself is upstream retry.DoValue (concurrency v0.46+): backoff
+// sequence, DelayHint priority (Retry-After replaces the delay, capped by
+// MaxDelay, jitter-free), ratio jitter, the Retryable gate and ctx
+// cancellation all have exactly one implementation there. This adapter owns
+// the HTTP-specific concerns upstream cannot know: body replay (GetBody
+// rewind), the idempotency/network-error gates, URL sanitization, per-attempt
+// logging, and the "a received response is not a transport error" exhaustion
+// contract.
 //
 // Return contract: a nil error with a non-nil resp means "final upstream
 // response, body in the shape classify left it"; a non-nil error means no
@@ -259,78 +319,109 @@ func (rc *RetryConfig) retryLoop(
 	if logger == nil {
 		logger = NoopLogger()
 	}
-	var lastErr error
 	var lastResp *http.Response
-	var lastBody []byte
 
-	for attemptN := 1; attemptN <= rc.MaxAttempts; attemptN++ {
-		if attemptN > 1 {
-			delay := rc.Backoff(attemptN-1, lastResp)
-			// NewTimer+Stop（#272 同形自留点顺手清）：time.After 在 ctx 早退
-			// 时计时器滞留到点才回收，每轮还新分配。
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				if lastResp != nil {
-					_ = lastResp.Body.Close()
-				}
-				return nil, nil, ctx.Err()
-			case <-timer.C:
+	res, err := retry.DoValue(ctx, retry.Config{
+		Attempts:    rc.MaxAttempts,
+		Delay:       rc.baseDelay(),
+		Exponential: true,
+		MaxDelay:    rc.resolvedMaxDelay(),
+		JitterRatio: retryJitterRatio,
+		DelayHint: func(e error) (time.Duration, bool) {
+			m, ok := e.(*retryMarker)
+			if !ok || m.resp == nil || m.resp.Header == nil {
+				return 0, false
 			}
+			if ra := m.resp.Header.Get("Retry-After"); ra != "" {
+				return httpx.ParseRetryAfter(ra, time.Now())
+			}
+			return 0, false
+		},
+		Retryable: func(e error) bool {
+			m, ok := e.(*retryMarker)
+			return ok && !m.stop
+		},
+	}, func(attemptN int) (*attemptResult, error) {
+		if attemptN > 1 {
 			if err := resetBody(req); err != nil {
-				return nil, nil, err
+				return nil, &retryMarker{stop: true, reason: "body rewind failed: " + err.Error()}
 			}
 		}
-
-		resp, err := attempt()
-		if err != nil {
+		resp, aerr := attempt()
+		if aerr != nil {
 			// The attempt is frequently client.Do, whose *url.Error embeds
 			// the raw URL (query included). Redact before logging or
 			// returning: query tokens must never reach logs or error text.
-			err = sanitizeURLError(err)
-			lastErr = err
+			aerr = sanitizeURLError(aerr)
 			logger.Warn("transport retry: network error",
 				"method", req.Method,
 				"url", requestURLForLog(req),
 				"attempt", attemptN,
-				"err", err,
+				"err", aerr,
 			)
-			if !rc.canRetryNetworkError(req, err) {
+			if !rc.canRetryNetworkError(req, aerr) {
 				// Non-idempotent request with an ambiguous or already-executed
 				// outcome: replaying could duplicate a server-side effect.
-				return nil, nil, err
+				return nil, &retryMarker{netErr: aerr, stop: true, reason: "no-retry network outcome"}
 			}
-			continue
+			return nil, &retryMarker{netErr: aerr}
 		}
-		out, body, retryable, err := classify(resp)
-		if err != nil {
-			return nil, nil, err
+		out, body, retryable, cerr := classify(resp)
+		if cerr != nil {
+			return nil, &retryMarker{stop: true, reason: "classify failed: " + cerr.Error()}
 		}
-		lastResp, lastBody = out, body
-		if !retryable {
-			return out, body, nil
+		lastResp = out
+		if retryable {
+			logger.Warn("transport retry: retryable status",
+				"method", req.Method,
+				"url", requestURLForLog(req),
+				"status", out.StatusCode,
+				"attempt", attemptN,
+			)
+			return nil, &retryMarker{resp: out, body: body}
 		}
-		logger.Warn("transport retry: retryable status",
-			"method", req.Method,
-			"url", requestURLForLog(req),
-			"status", resp.StatusCode,
-			"attempt", attemptN,
-		)
+		return &attemptResult{resp: out, body: body}, nil
+	})
+	if err == nil {
+		return res.resp, res.body, nil
 	}
-
-	// Budget exhausted: hand back the final upstream response with its
-	// buffered body re-attached for one read — a received response is not a
-	// transport error. With no response ever received, the last network
-	// error is the outcome.
-	if lastResp != nil {
-		if lastBody != nil {
-			lastResp.Body = io.NopCloser(bytes.NewReader(lastBody))
+	if cErr := ctx.Err(); cErr != nil && errors.Is(err, cErr) {
+		// Backoff was cut short by cancellation: mirror the legacy contract
+		// — close whatever response classify left behind and surface ctx.Err.
+		if lastResp != nil {
+			_ = lastResp.Body.Close()
 		}
-		return lastResp, lastBody, nil
+		return nil, nil, err
 	}
-	return nil, nil, lastErr
+	m, ok := err.(*retryMarker)
+	if !ok {
+		return nil, nil, err
+	}
+	if m.stop && m.netErr != nil {
+		// No-retry network outcome: the sanitized error itself is the answer.
+		return nil, nil, m.netErr
+	}
+	if m.stop {
+		return nil, nil, err
+	}
+	if m.netErr != nil {
+		// Budget exhausted with no usable response ever received: the last
+		// network error is the outcome.
+		return nil, nil, m.netErr
+	}
+	// Budget exhausted after receiving responses: hand back the final
+	// upstream response with its buffered body re-attached for one read —
+	// a received response is not a transport error.
+	if m.body != nil {
+		m.resp.Body = io.NopCloser(bytes.NewReader(m.body))
+	}
+	return m.resp, m.body, nil
 }
+
+// retryJitterRatio mirrors the ratio-jitter the upstream engine applies to
+// the computed backoff path: delay ∈ [d, d*(1+ratio)). The exported
+// Backoff() preview uses the same constant so documentation and engine agree.
+const retryJitterRatio = 0.25
 
 // Do executes a single request through the underlying client, applying the
 // configured retry policy. The response body is fully read so it can be
@@ -342,7 +433,7 @@ func (rc *RetryConfig) retryLoop(
 // with the RoundTripper path).
 func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Request, logger Logger, maxBodySize int64) (*http.Response, []byte, error) {
 	if req == nil {
-		return nil, nil, fmt.Errorf("transport: nil request")
+		return nil, nil, oekiterrors.Newf("transport: nil request")
 	}
 	// The ctx bounds the HTTP exchange itself (attempts use req.Context()),
 	// not merely the backoff sleeps between attempts.

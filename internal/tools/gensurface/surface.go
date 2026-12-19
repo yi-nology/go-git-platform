@@ -47,6 +47,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 )
 
 // modulePath is the root module this SDK ships under (go.mod module line).
@@ -182,7 +184,7 @@ func ExtractPackages(rels []string) (map[string][]string, error) {
 	for _, rel := range rels {
 		symbols, err := parsePackage(listed[importPath(rel)])
 		if err != nil {
-			return nil, fmt.Errorf("gensurface: package %s: %w", rel, err)
+			return nil, oekiterrors.Newf("gensurface: package %s: %w", rel, err)
 		}
 		out[rel] = symbols
 	}
@@ -212,10 +214,10 @@ func listPackages(dir string, importPaths []string) (map[string]listedPkg, error
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("go list -json: %w", err)
+		return nil, oekiterrors.Wrapf(err, "go list -json")
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("go list -json: %w", err)
+		return nil, oekiterrors.Wrapf(err, "go list -json")
 	}
 	out := make(map[string]listedPkg)
 	dec := json.NewDecoder(stdout)
@@ -226,16 +228,16 @@ func listPackages(dir string, importPaths []string) (map[string]listedPkg, error
 				// Reap the child before reporting; its exit status can name
 				// the real cause of a truncated/failed listing.
 				if waitErr := cmd.Wait(); waitErr != nil {
-					return nil, fmt.Errorf("go list -json: decode: %w; wait: %w", err, waitErr)
+					return nil, oekiterrors.Newf("go list -json: decode: %w; wait: %w", err, waitErr)
 				}
-				return nil, fmt.Errorf("go list -json: decode: %w", err)
+				return nil, oekiterrors.Wrapf(err, "go list -json: decode")
 			}
 			break
 		}
 		out[lp.ImportPath] = lp
 	}
 	if err := cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("go list -json: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, oekiterrors.Newf("go list -json: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -252,7 +254,7 @@ func hasHostDependentSources(pkg listedPkg) bool {
 // ExtractPackages.
 func parsePackage(pkg listedPkg) ([]string, error) {
 	if hasHostDependentSources(pkg) {
-		return nil, fmt.Errorf("package %s has host-dependent sources (ignored=%v cgo=%v): the v1 golden must be host-independent",
+		return nil, oekiterrors.Newf("package %s has host-dependent sources (ignored=%v cgo=%v): the v1 golden must be host-independent",
 			pkg.ImportPath, pkg.IgnoredGoFiles, pkg.CgoFiles)
 	}
 	fset := token.NewFileSet()
@@ -262,7 +264,7 @@ func parsePackage(pkg listedPkg) ([]string, error) {
 		// below can leak a comment into the golden (spec §2 red line).
 		af, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, f), nil, 0)
 		if err != nil {
-			return nil, fmt.Errorf("parse %s: %w", f, err)
+			return nil, oekiterrors.Newf("parse %s: %w", f, err)
 		}
 		for _, decl := range af.Decls {
 			switch d := decl.(type) {
@@ -431,7 +433,7 @@ func renderFunc(fset *token.FileSet, d *ast.FuncDecl) (string, error) {
 	err := printer.Fprint(&buf, fset, d)
 	d.Body = body
 	if err != nil {
-		return "", fmt.Errorf("render %s: %w", d.Name.Name, err)
+		return "", oekiterrors.Newf("render %s: %w", d.Name.Name, err)
 	}
 	return buf.String(), nil
 }
@@ -450,7 +452,7 @@ func renderSpec(fset *token.FileSet, tok token.Token, spec ast.Spec, specIndex i
 		var buf bytes.Buffer
 		err := printer.Fprint(&buf, fset, &ast.GenDecl{Tok: token.TYPE, Specs: []ast.Spec{s}})
 		if err != nil {
-			return "", false, fmt.Errorf("render type %s: %w", s.Name.Name, err)
+			return "", false, oekiterrors.Newf("render type %s: %w", s.Name.Name, err)
 		}
 		return buf.String(), true, nil
 	case *ast.ValueSpec:
@@ -464,13 +466,13 @@ func renderSpec(fset *token.FileSet, tok token.Token, spec ast.Spec, specIndex i
 			return "", false, nil
 		}
 		if exported != len(s.Names) {
-			return "", false, fmt.Errorf("value spec mixes exported and unexported names (%v) — unsupported", s.Names)
+			return "", false, oekiterrors.Newf("value spec mixes exported and unexported names (%v) — unsupported", s.Names)
 		}
 		elideUnexportedVarInits(s, tok)
 		var buf bytes.Buffer
 		err := printer.Fprint(&buf, fset, &ast.GenDecl{Tok: tok, Specs: []ast.Spec{s}})
 		if err != nil {
-			return "", false, fmt.Errorf("render %v: %w", s.Names, err)
+			return "", false, oekiterrors.Newf("render %v: %w", s.Names, err)
 		}
 		return annotateIotaInherited(buf.String(), tok, len(s.Values), specIndex, groupIsIota), true, nil
 	default:
@@ -576,7 +578,7 @@ func repoRoot() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("gensurface: no go.mod above %s", dir)
+			return "", oekiterrors.Newf("gensurface: no go.mod above %s", dir)
 		}
 		dir = parent
 	}

@@ -29,17 +29,17 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
 
 1. **错误处理**：需要保留 cause 链的包装一律
    `oekiterrors.Wrap(err, msg, kv...)`（nil-safe；动态上下文进 kv，不要格式化进
-   消息文本）。**格式化错误构造一律 stdlib `fmt.Errorf`**（含 `%w`，可多个，
-   多 `%w` 走 `Unwrap() []error`；需 kv 时先 fmt.Errorf 再 Wrap 叠加）。
-   **2026-11-12 起 `oekiterrors.Errorf` 已被上游删除**（pkg v0.45.0 #378
-   「普通错误包装统一 stdlib fmt.Errorf("%w")，本包只留 Wrap kv/Recovered/
-   MultiError 等 stdlib 没有的能力」）——本仓 72 处当日全量迁 stdlib（语义
-   落差实测为零：4 处 `%w` 点实参全非 nil），gongfeng v0.4.0 同步适配解锁
-   地板；「零引用」判词已提 [pkg#405](https://github.com/oekit/pkg/issues/405)
-   备案反证，**落地与否均不回迁**。历史沿革：2026-11-04 曾要求格式化错误
-   一律 oekiterrors.Errorf（当日 59 处迁移），provider/errors.go 3 处纯 `%w`
-   双链包装为「永久例外」——该例外随 Errorf 删除自然溶解（双链包装本就是
-   fmt.Errorf 标准形态，勿再当例外迁移）。禁止 `%v` 包装（丢 cause 链，
+   消息文本）。**格式化错误构造一律 `oekiterrors.Newf` / 尾缀包装
+   `oekiterrors.Wrapf`**（2026-12-19 深收编轮反转 2026-11-12 的 stdlib 裁定，
+   用户授权破坏性深重构；上游 #520 三形态各自复归职责：Newf=fmt.Errorf 直通
+   构造收口、Wrapf=格式化文案 + err 恒尾参 `%w`（文本逐字节同形
+   `format+": %w"`，nil-safe 返 nil））。中位/多 `%w` 形态（`"%w: %w"`、
+   `%w` 居中）走 Newf 直通（fmt.Errorf 语义，`Unwrap() []error` 链保持）。
+   历史沿革：2026-11-12 起 `oekiterrors.Errorf` 被上游删除（pkg v0.45.0
+   #378）当日 72 处迁 stdlib fmt.Errorf；v0.52.0 #520 Newf/Wrapf 复归后，
+   2026-11-18 曾裁定「维持 stdlib 不迁移」；2026-12-19 用户授权破坏性深
+   重构，当日 136 处（127 Newf + 9 Wrapf）全量迁回 oekit 单源——**本条为
+   现行规则，勿再回迁 stdlib**。禁止 `%v` 包装（丢 cause 链，
    用 `%w`）、禁止 `_` 丢弃错误。
 2. **日志**：SDK 包面向 `provider.Logger` / `transport.Logger` 注入（默认
    noop）；需要接 oekit 生态时用 `NewLogxLogger(component)`（基于
@@ -531,6 +531,52 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   async PanicError 契约套件（#470）经 batch item Err 与 mcp errCh 载体。
   **跨仓对账锚点新例**：concurrency#472 让 retry.Wait ↔ timex.SleepContext
   互加锚点——若上游一侧语义变更须两处同步，下轮审计注意核对。
+- **深收编轮：用户授权破坏性深重构（2026-12-19，引用 oekit/oagentkit 两份
+  llms.txt 组件目录；本条即结论存档）**。范围裁定：破坏性=**内部实现级**
+  （公共契约 v1 冻结不动，2026-11-04 container 全量先例口径）；白名单不盲
+  扩——core/oagentkit 逐个按「真实消费点 + 依赖面可接受」评估，宁缺毋滥。
+  **收编两处（均为推翻存量的深收编）**：① **136 处 fmt.Errorf 全量迁移
+  oekiterrors.Newf/Wrapf**（127 Newf + 9 Wrapf；反转 2026-11-18「维持 stdlib」
+  裁定与 2026-11-12 规则一条款——见规则一现行文本）。迁移纪律：尾缀
+  `: %w` 单参形态 → Wrapf（文本逐字节同形：上游 Wrapf=fmt.Errorf(format+
+  ": %w")，且 nil-safe 返 nil）；中位/多 `%w` → Newf 直通（fmt.Errorf 语义
+  逐字不变，Unwrap() []error 链保持）。教训：正则转换器首版打伤多行调用
+  （模板丢闭括号 + 尾参序错误 + 尾 `%w` 前缀误吞 `%w; wait: ` 中间段），
+  全量回滚后改括号配平解析（字符串感知 + 顶层逗号分裂）零伤落地；②
+  **transport/retry 引擎整体委托 retry.DoValue**（concurrency v0.46+ 单源）：
+  退避序列/DelayHint 优先（Retry-After 替换退避 + MaxDelay 封顶 + 无抖动，
+  与自有 Backoff 契约逐字一致）/比例抖动/Retryable 门/ctx 取消只剩上游一
+  份实现，HTTP 特化面（body 重放/幂等与网络错门/URL 脱敏/逐轮日志/
+  「收到响应不是传输错误」的耗尽契约）经 retryMarker 适配层保留——公共面
+  （RetryConfig 字段/Do/Backoff 签名）不变。**行为注记（CHANGELOG 已载）**：
+  抖动分布从对称 [0.75,1.25) 收敛上游单边向上 [d,1.25d)——上界 1.25× 恰
+  与旧上界一致（测试钉住面零破坏），下界 0.75→1.0 收窄；导出 Backoff()
+  预览与引擎同分布（retryJitterRatio 常量单源）。③
+  **gitbackend env 纪律收编 procx.InheritAllExcept**——**procx 已整族下沉
+  pkg**（pkg#284，原 oagentkit/runtime/procx 自 2026-11-23 起是兼容壳），
+  白名单之争消解（能力就在 pkg 模块内）；上游 env.go 明示 git/ssh 包装属
+  「用户主动发起的可信 CLI 替身」场景该走全量继承，InheritAllExcept(nil)
+  即为该场景设计（全量继承 + GIT_TERMINAL_PROMPT/CI 纪律项 + 剔除优先 +
+  每 key 至多一项）；本仓 except GIT_TERMINAL_PROMPT + 显式追加保强制压
+  提示。行为增量（CHANGELOG 已载）：CI=1 注入（父进程未设时）+ 重复键去
+  重。**RunDetailed/WaitOrKill 对可信 git 流否决**——上游自己的 env.go
+  分工文档点名白名单环境「不要补枚举可信场景」，RunRequest.Env「绝不全
+  量继承」与本仓威胁模型（SDK 操作用户自己的仓库，SSH_AUTH_SOCK/
+  credential helper 链是活的）正面冲突；WaitOrKill 的宽限收尸对 ctx 取消
+  延迟是倒退（git 无状态，即时 SIGKILL 更优）。**重评估维持否决（理由更
+  新，勿再评估）**：SlogLogger 经 logx 重写——`SlogLogger` 是 slog.Logger↔
+  transport.Logger 的**适配器**（50 行纯透传）而 NewSlogLogger 是日志**实
+  现**，角色不同无等价逻辑可归一；迁入反而引入逐事件 caller 注入、级别
+  所有权转移（消费方 Handler→logx LOG_LEVEL）与强制 service 字段（旧五条
+  否决理由中「值接收者」已被上游修复，但角色错配才是本质）；mcp serve
+  生命周期经 core/lifecycle——**无消费点**（http.Server.Shutdown 已承载
+  优雅关停 + 10s grace，lifecycle.Manager 会与 stdlib 重复；core 的
+  config/chain/transport 上下文与 SDK 形态均不同域），白名单维持三模块；
+  procx 其余面（ChildEnv 最小环境/RunDetailed 输出封顶）同上按上游分工文
+  档否决；oagentkit tier2+（拖 eino）与 guardx/permgate/textx/diffx 沿用
+  既有定性。方法论：procx 下沉事件提示**「不引入」裁定会随上游结构演进
+  过期——每轮审计须复查裁定的事实前提（本次：白名单之争因能力入 pkg 自
+  动消解）**。
 
 ## 规则二：公共契约红线
 

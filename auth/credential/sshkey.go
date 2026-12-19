@@ -156,7 +156,7 @@ func (h *SSHKeyHelper) GetHostKeyCallback() ssh.HostKeyCallback {
 		if bytes.Equal(key.Marshal(), knownKey.Marshal()) {
 			return nil
 		}
-		return fmt.Errorf("host key mismatch for %s", hostname)
+		return oekiterrors.Newf("host key mismatch for %s", hostname)
 	}
 }
 

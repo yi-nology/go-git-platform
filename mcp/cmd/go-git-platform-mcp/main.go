@@ -42,7 +42,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"flag"
-	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -101,14 +100,14 @@ func run() error {
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 
 	if *platform == "" {
-		return fmt.Errorf("--platform (or GIT_PLATFORM) is required: github, gitlab, gitea, forgejo, gitee, gitcode, tencentcode")
+		return oekiterrors.Newf("--platform (or GIT_PLATFORM) is required: github, gitlab, gitea, forgejo, gitee, gitcode, tencentcode")
 	}
 	tok := *token
 	if tok == "" {
 		tok = os.Getenv(*tokenEnv)
 	}
 	if tok == "" {
-		return fmt.Errorf("no token: pass --token or set %s", *tokenEnv)
+		return oekiterrors.Newf("no token: pass --token or set %s", *tokenEnv)
 	}
 
 	// The HTTP listener policy (bearer token source, bind/auth checks and the
@@ -228,16 +227,16 @@ func resolveHTTPMode(addr, tokenFlag, tokenEnv string, readOnly *bool, explicit 
 func resolveListenAddr(addr string, hasToken bool) (listen, host string, err error) {
 	h, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid --http address %q: %w", addr, err)
+		return "", "", oekiterrors.Newf("invalid --http address %q: %w", addr, err)
 	}
 	if port == "" {
-		return "", "", fmt.Errorf("invalid --http address %q: missing port", addr)
+		return "", "", oekiterrors.Newf("invalid --http address %q: missing port", addr)
 	}
 	if h == "" {
 		h = "127.0.0.1"
 	}
 	if !isLoopbackHost(h) && !hasToken {
-		return "", "", fmt.Errorf("--http address %q is not loopback: refusing to start without an HTTP bearer token (--http-token or --http-token-env); anonymous remote clients would share this process's git credentials", addr)
+		return "", "", oekiterrors.Newf("--http address %q is not loopback: refusing to start without an HTTP bearer token (--http-token or --http-token-env); anonymous remote clients would share this process's git credentials", addr)
 	}
 	return net.JoinHostPort(h, port), h, nil
 }
@@ -268,7 +267,7 @@ func forceReadOnly(explicit bool) bool {
 func resolveHighRiskPolicy(flagValue string, explicit, httpListener bool) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(flagValue))
 	if v != "allow" && v != "deny" {
-		return "", fmt.Errorf("--high-risk-tools must be allow or deny, got %q", flagValue)
+		return "", oekiterrors.Newf("--high-risk-tools must be allow or deny, got %q", flagValue)
 	}
 	if httpListener && !explicit {
 		return "deny", nil

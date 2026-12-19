@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	oekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/procx"
 	"github.com/oekit/pkg/shellx"
 
 	"github.com/yi-nology/go-git-platform/auth/credential"
@@ -348,7 +349,16 @@ func (b *NativeGitBackend) resolveAuth(auth AuthConfig) (AuthConfig, func(), err
 func (b *NativeGitBackend) configureAuth(cmd *exec.Cmd, auth AuthConfig, hosts []string) (cleanup func(), err error) {
 	cleanup = func() {}
 	if cmd.Env == nil {
-		cmd.Env = cmd.Environ()
+		// procx.InheritAllExcept（pkg v0.75 procx 系，原 oagentkit/runtime/procx
+		// 已整族下沉 pkg）：可信 git 子进程走上游指定的「全量继承 + 纪律项」
+		// 形态——上游 env.go 明示 git/ssh 包装属「用户主动发起的可信 CLI 替身」
+		// 场景，白名单最小环境会砍 SSH_AUTH_SOCK 与 credential helper 链
+		// （GIT_* 开放命名空间是活的，静态枚举列不全）。except
+		// GIT_TERMINAL_PROMPT = 剔除父进程同名项 + 抑制缺省追加，下方显式
+		// 追加保证恒为 0（每 key 至多一项，上游先到先得去重纪律）；相比
+		// 旧行为的增量 = CI=1 注入（父进程未设时）与重复键去重，行为差异
+		// 记 CHANGELOG。
+		cmd.Env = procx.InheritAllExcept([]string{"GIT_TERMINAL_PROMPT"})
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 

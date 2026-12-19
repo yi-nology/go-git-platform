@@ -1,9 +1,10 @@
 package backendutil
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/provider"
 	"github.com/yi-nology/go-git-platform/transport"
@@ -60,7 +61,7 @@ func SDKHTTPClient(tc *transport.Client, skipTLS bool) *http.Client {
 			// 外部消费方把 NewRetryingRoundTripper 接进无 Timeout 的自有
 			// client 时则完全无界。取 stdlib 缺省策略同值同语义。
 			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
+				return oekiterrors.Newf("stopped after 10 redirects")
 			}
 			// 与认证目标(链头,即发起请求)比较,不与紧邻上一跳比较(issue #65):
 			// 「平台 → 第三方 → 第三方同域再跳」链形的第二跳若只比上一跳,
@@ -81,7 +82,7 @@ func SDKHTTPClient(tc *transport.Client, skipTLS bool) *http.Client {
 					// credentials (deploy-key material, webhook secrets). A
 					// TLS downgrade is never required for a correct API; refuse
 					// rather than transmit the body over cleartext.
-					return fmt.Errorf("refusing https→http redirect for a request with a body")
+					return oekiterrors.Newf("refusing https→http redirect for a request with a body")
 				}
 				if crossHost || downgrade {
 					transport.StripSensitiveCredentials(req)

@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -53,13 +52,13 @@ func detectSSH(raw string) (*DetectResult, error) {
 	rest := raw[4:]
 	parts := strings.SplitN(rest, ":", 2)
 	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid SSH URL: %s", raw)
+		return nil, oekiterrors.Newf("invalid SSH URL: %s", raw)
 	}
 	host := parts[0]
 	path := cleanRepoPath(parts[1])
 	pathParts := strings.SplitN(path, "/", 2)
 	if len(pathParts) != 2 {
-		return nil, fmt.Errorf("invalid SSH path: %s", path)
+		return nil, oekiterrors.Newf("invalid SSH path: %s", path)
 	}
 	platform, baseURL, err := classifyHost(host)
 	if err != nil {
@@ -82,7 +81,7 @@ func detectSSHProtocol(raw string) (*DetectResult, error) {
 	path := cleanRepoPath(u.Path)
 	pathParts := strings.SplitN(path, "/", 2)
 	if len(pathParts) != 2 {
-		return nil, fmt.Errorf("invalid SSH path: %s", path)
+		return nil, oekiterrors.Newf("invalid SSH path: %s", path)
 	}
 	platform, baseURL, err := classifyHost(host)
 	if err != nil {
@@ -105,7 +104,7 @@ func detectHTTP(raw string) (*DetectResult, error) {
 	path := cleanRepoPath(u.Path)
 	pathParts := strings.SplitN(path, "/", 2)
 	if len(pathParts) != 2 {
-		return nil, fmt.Errorf("invalid HTTP path: %s", path)
+		return nil, oekiterrors.Newf("invalid HTTP path: %s", path)
 	}
 	platform, baseURL, err := classifyHost(host)
 	if err != nil {

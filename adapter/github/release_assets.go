@@ -2,8 +2,9 @@ package github
 
 import (
 	"context"
-	"fmt"
 	"io"
+
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -30,7 +31,7 @@ func (p *Provider) DownloadReleaseAsset(ctx context.Context, owner, repo string,
 	// 该分支不可达(见上),保留为防御性 fail-closed。
 	if rc == nil {
 		return provider.Wrap(model.PlatformGitHub, "DownloadReleaseAsset",
-			fmt.Errorf("empty asset response: no body (redirect %q): %w", redirectURL, provider.ErrEmptyResponse))
+			oekiterrors.Newf("empty asset response: no body (redirect %q): %w", redirectURL, provider.ErrEmptyResponse))
 	}
 	defer func() { _ = rc.Close() }()
 	n, err := io.Copy(w, rc)

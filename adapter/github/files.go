@@ -2,10 +2,10 @@ package github
 
 import (
 	"context"
-	"fmt"
 	"io"
 
 	"github.com/google/go-github/v93/github"
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -25,7 +25,7 @@ func (p *Provider) GetFileContent(ctx context.Context, owner, repo, path, ref st
 		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
 	}
 	if rc == nil {
-		return "", fmt.Errorf("github: file not found: %s", path)
+		return "", oekiterrors.Newf("github: file not found: %s", path)
 	}
 	defer func() { _ = rc.Close() }()
 	if resp != nil && resp.StatusCode >= 400 {

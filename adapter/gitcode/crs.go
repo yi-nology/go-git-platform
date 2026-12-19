@@ -2,7 +2,6 @@ package gitcode
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -122,7 +121,7 @@ func (p *Provider) listMergedCRPage(ctx context.Context, owner, repo string, pag
 		}
 	}
 	if len(out) < perPage {
-		return nil, fmt.Errorf("merged CR scan exceeded %d source pages (page=%d perPage=%d)", mergedScanMaxSourcePages, page, perPage)
+		return nil, oekiterrors.Newf("merged CR scan exceeded %d source pages (page=%d perPage=%d)", mergedScanMaxSourcePages, page, perPage)
 	}
 	return out, nil
 }
