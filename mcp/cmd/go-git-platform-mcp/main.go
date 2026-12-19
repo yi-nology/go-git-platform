@@ -29,6 +29,15 @@
 //	--http-token-env
 //	              environment variable holding that bearer token (default
 //	              MCP_HTTP_TOKEN; used when --http-token is unset)
+//	--log-level   log verbosity: debug|info|warn|error|off. The flag wins
+//	              over the LOG_LEVEL environment variable, which is the
+//	              fallback (empty = info). An invalid value refuses to
+//	              start: a silently downgraded level hides the operational
+//	              signal the operator asked for. "off" is the full-silence
+//	              level (ERROR is not the strictest level); the gate covers
+//	              this binary's lifecycle logs and the provider/transport
+//	              bridges. Logs go to stderr, so stdio mode never taints
+//	              the JSON-RPC stdout stream.
 //
 // The default transport is MCP over stdio, so a typical client config is:
 //
@@ -90,6 +99,7 @@ func run() error {
 		httpAddr     = flag.String("http", "", "serve streamable HTTP on this address instead of stdio: \":port\" binds loopback only; non-loopback requires an HTTP bearer token and defaults to read-only; high-risk tools stay denied unless --high-risk-tools=allow")
 		httpToken    = flag.String("http-token", "", "require Authorization: Bearer <token> on the HTTP endpoint (visible in argv; prefer --http-token-env)")
 		httpTokenEnv = flag.String("http-token-env", "MCP_HTTP_TOKEN", "environment variable holding the HTTP bearer token (used when --http-token is unset)")
+		logLevel     = flag.String("log-level", os.Getenv("LOG_LEVEL"), "log verbosity: debug|info|warn|error|off (default: $LOG_LEVEL, empty = info)")
 	)
 	flag.Parse()
 
@@ -98,6 +108,14 @@ func run() error {
 	// --read-only=false must win.
 	explicit := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+
+	// --log-level is applied first so every later warning (skip-tls, HTTP
+	// policy) is already gated by the operator's chosen verbosity.
+	lvl, err := resolveLogLevel(*logLevel)
+	if err != nil {
+		return err
+	}
+	applyLogLevel(lvl)
 
 	if *platform == "" {
 		return oekiterrors.Newf("--platform (or GIT_PLATFORM) is required: github, gitlab, gitea, forgejo, gitee, gitcode, tencentcode")
@@ -127,30 +145,42 @@ func run() error {
 		return err
 	}
 
+	// The provider logs (HTTP retry/auth/transport events) ride the oekit
+	// logx facade via the SDK's component-attributed bridge: lazy-resolved,
+	// output gated by the process log level set above. provider.Config has a
+	// single Logger slot and the transport derives its logger from it, so
+	// "mcp-provider" attribution covers both layers.
 	cfg := provider.Config{
 		Platform: model.Platform(*platform),
 		BaseURL:  *baseURL,
 		Token:    tok,
 		SkipTLS:  *skipTLS,
+		Logger:   provider.NewLogxLogger("mcp-provider"),
 	}
 	p, err := provider.NewProvider(cfg)
 	if err != nil {
 		return oekiterrors.Wrap(err, "build provider")
 	}
 
-	opts := mcpserver.Options{ReadOnly: *readOnly, DenyHighRisk: highRiskPolicy == "deny"}
-	if *toolsets != "" {
-		for _, t := range strings.Split(*toolsets, ",") {
-			if t = strings.TrimSpace(t); t != "" {
-				opts.Toolsets = append(opts.Toolsets, t)
-			}
-		}
+	opts := mcpserver.Options{
+		ReadOnly:     *readOnly,
+		DenyHighRisk: highRiskPolicy == "deny",
+		Logger:       logger, // per-tool-call ops lines, service-attributed
+		Toolsets:     selectedToolsets(*toolsets),
 	}
 
 	srv, err := mcpserver.NewServer(p, opts)
 	if err != nil {
 		return oekiterrors.Wrap(err, "build mcp server")
 	}
+
+	logger.Info("server starting",
+		"version", mcpserver.Version(),
+		"transport", map[bool]string{true: "http", false: "stdio"}[listen != ""],
+		"toolsets", strings.Join(mcpserver.MountedToolsets(), ","),
+		"readonly", *readOnly,
+		"deny_high_risk", highRiskPolicy == "deny",
+		"log_level", logx.LevelString(lvl))
 
 	if listen != "" {
 		if *skipTLS && !isLoopbackHost(listenHost) {
@@ -165,6 +195,47 @@ func run() error {
 		return oekiterrors.Wrap(err, "mcp server")
 	}
 	return nil
+}
+
+// selectedToolsets parses --toolsets into the Options.Toolsets slice
+// (trimmed, empties dropped). An empty flag value yields nil = mount all
+// toolsets, matching Options.Toolsets' documented zero-value semantics.
+func selectedToolsets(flagValue string) []string {
+	if flagValue == "" {
+		return nil
+	}
+	var out []string
+	for _, t := range strings.Split(flagValue, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// resolveLogLevel parses the --log-level value (the flag default already
+// carries the LOG_LEVEL env fallback, and the empty default resolves to
+// info). An invalid value is fatal — a silently downgraded level hides the
+// operational signal the operator explicitly configured.
+func resolveLogLevel(value string) (logx.Level, error) {
+	if value == "" {
+		value = "info"
+	}
+	lvl, err := logx.ParseLogLevel(value)
+	if err != nil {
+		return logx.LevelInfo, oekiterrors.Wrapf(err, "invalid --log-level %q (want debug|info|warn|error|off)", value)
+	}
+	return lvl, nil
+}
+
+// applyLogLevel gates the whole process. The default logger carries the
+// LOG_LEVEL-derived level and feeds the provider/transport Delegating
+// bridges (their caches invalidate on every level write), while the
+// binary's own logger is a WithService derivation whose level was copied
+// at init — it needs the explicit write too.
+func applyLogLevel(lvl logx.Level) {
+	logx.Default().SetLevel(lvl)
+	logger.SetLevel(lvl)
 }
 
 // newHTTPServer builds the listener with the production bounds.

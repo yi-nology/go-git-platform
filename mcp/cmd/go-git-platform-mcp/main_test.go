@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/oekit/logx"
 )
 
 func TestResolveListenAddr(t *testing.T) {
@@ -183,6 +185,42 @@ func TestHTTPServerTimeoutsConfigured(t *testing.T) {
 	}
 	if mcpSessionTimeout <= 0 {
 		t.Fatalf("mcpSessionTimeout = %v, want > 0 (SDK zero means sessions never close)", mcpSessionTimeout)
+	}
+}
+
+// TestResolveLogLevel pins the --log-level vocabulary and the empty-value
+// fallback (the flag default already carries the LOG_LEVEL env value, so an
+// empty resolved value means "nothing configured anywhere" = info). An
+// invalid value must be fatal, never a silent downgrade.
+func TestResolveLogLevel(t *testing.T) {
+	cases := []struct {
+		value   string
+		want    logx.Level
+		wantErr bool
+	}{
+		{"", logx.LevelInfo, false}, // nothing configured → info
+		{"info", logx.LevelInfo, false},
+		{"DEBUG", logx.LevelDebug, false}, // case-insensitive, logx contract
+		{"warn", logx.LevelWarn, false},
+		{"error", logx.LevelError, false},
+		{"off", logx.LevelOff, false},
+		{"verbose", logx.LevelInfo, true},
+		{"  ", logx.LevelInfo, true}, // whitespace is not "empty"
+	}
+	for _, c := range cases {
+		lvl, err := resolveLogLevel(c.value)
+		if c.wantErr {
+			if err == nil {
+				t.Fatalf("resolveLogLevel(%q) = %v, want error", c.value, lvl)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("resolveLogLevel(%q): %v", c.value, err)
+		}
+		if lvl != c.want {
+			t.Fatalf("resolveLogLevel(%q) = %v, want %v", c.value, lvl, c.want)
+		}
 	}
 }
 

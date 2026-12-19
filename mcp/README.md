@@ -101,6 +101,20 @@ Bearer 门禁;非 loopback 绑定必须提供,且优先用环境变量——flag
 loopback 反代形态;`create_repo_from_template` 省略 `private` 时默认
 创建私有仓库)。
 
+### 日志
+
+`--log-level debug|info|warn|error|off` 控制进程日志档位,flag 优先于
+`LOG_LEVEL` 环境变量(未配置时默认 info);非法值拒绝启动,不做静默降级。
+`off` 是彻底静默档(error 不是最严档,别拿它当静默用)。门控覆盖二进制
+自身的生命周期日志(`server starting` / HTTP 监听告警等)与 SDK 注入的
+provider/transport 事件桥(component 归因 `mcp-provider`);stdio 模式下
+日志走 stderr,不污染 JSON-RPC stdout。每次工具调用都会落一行结构化运维
+日志(`mcp tool call`:tool / duration_ms / outcome=ok|error|panic,
+失败附 err 文本;panic 另起一行 Error 附堆栈),outcome≠ok 时还会尽力
+向客户端的 MCP 日志通道(notifications/message)转发一条——该通道自
+协议 2026-07-28 起已废弃:新协议会话需请求 `_meta` 带 logLevel、旧协议
+会话需先发 logging/setLevel,未订阅时服务端静默不发送,工具响应不受影响。
+
 HTTP 远程部署(对齐 GitHub 官方 MCP 的 remote server 形态):
 
 ```bash
