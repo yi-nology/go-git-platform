@@ -49,7 +49,8 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   同步安全地板：Go 地板 1.27.5 + `golang.org/x/net` v0.64.0）、
   `mcp/v1.13.1 → SDK v1.13.1`（同步依赖刷新 + otel/ 删除迁移上游）、
   `mcp/v1.13.2 → SDK v1.13.1`（mcp 自身修复轮，require 不抬）、
-  `mcp/v1.13.3 → SDK v1.13.3`（依赖刷新轮，require 随 SDK 抬齐）。
+  `mcp/v1.13.3 → SDK v1.13.3`（依赖刷新轮，require 随 SDK 抬齐）、
+  `mcp/v1.14.0 → SDK v1.13.3`（深收编轮，require 不抬）。
   MCP-only 修复可
   保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。
