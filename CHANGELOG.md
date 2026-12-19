@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.15.2] - 2026-12-20
+
+### Changed
+
+- **保护分支 extras 六方法迁 typed SDK**（go-gongfeng v0.7.2 镜像补全
+  解锁——raw doRequest 路径删除，wire 由既有 escape 测试钉住等价）：
+  ProtectBranch/UnprotectBranch/ListProtectedBranchMembers/
+  Add/Update/RemoveProtectedBranchMember 走
+  `Branches.ProtectBranch` 族 typed 方法；`putBranchProtection`（统一
+  契约 BranchProtectionManager）保留 raw——approver_rule 族字段 SDK
+  typed 选项未载（registered detour）。
+- **行为注记**：Add/UpdateProtectedBranchMember 的 access_level 旧
+  raw 形态在零值时静默省略（前文档对齐时代的 wire 猜测），typed 迁移
+  改为本地校验 fail-fast（`ErrInvalidInput` 链）——官方文档该字段
+  必填（20/30/40），零值到服务端只会 422。MCP 工具层本就词表校验，
+  零触达；直连 adapter 面的下游若传零值需补齐。
+- 依赖随行：`go-gongfeng` v0.7.1 → v0.7.2（typed 面镜像补全）。
+
 ## [v1.15.1] - 2026-12-19
 
 ### Fixed

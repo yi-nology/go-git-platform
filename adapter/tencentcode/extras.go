@@ -706,46 +706,83 @@ func (t *Provider) DownloadCompareChangedFiles(ctx context.Context, owner, repo,
 // ===========================================================================
 
 func (t *Provider) ProtectBranch(ctx context.Context, owner, repo, branch string, opts ProtectBranchOptions) error {
-	return t.doRequest(ctx, "ProtectBranch", "PUT",
-		fmt.Sprintf("projects/%s/repository/branches/%s/protect", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch)), opts, nil)
+	o := &gongfeng.ProtectBranchOptions{}
+	if opts.MergeAccessLevel != 0 {
+		o.MergeAccessLevel = gongfeng.Ptr(opts.MergeAccessLevel)
+	}
+	if opts.PushAccessLevel != 0 {
+		o.PushAccessLevel = gongfeng.Ptr(opts.PushAccessLevel)
+	}
+	if opts.AllowForcePush {
+		o.AllowForcePush = gongfeng.Ptr(true)
+	}
+	if opts.CodeOwnerApprovalRequired {
+		o.CodeOwnerApprovalRequired = gongfeng.Ptr(true)
+	}
+	if _, err := t.client.Branches.ProtectBranch(ctx, pid(owner, repo), branch, o); err != nil {
+		return provider.Wrap(model.PlatformTencentCode, "ProtectBranch", err)
+	}
+	return nil
 }
 
 func (t *Provider) UnprotectBranch(ctx context.Context, owner, repo, branch string) error {
-	return t.doRequest(ctx, "UnprotectBranch", "PUT",
-		fmt.Sprintf("projects/%s/repository/branches/%s/unprotect", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch)), nil, nil)
+	if _, err := t.client.Branches.UnprotectBranch(ctx, pid(owner, repo), branch); err != nil {
+		return provider.Wrap(model.PlatformTencentCode, "UnprotectBranch", err)
+	}
+	return nil
 }
 
 func (t *Provider) ListProtectedBranchMembers(ctx context.Context, owner, repo, branch string) ([]*ProtectedBranchMember, error) {
-	var members []*ProtectedBranchMember
-	err := t.doRequest(ctx, "ListProtectedBranchMembers", "GET",
-		fmt.Sprintf("projects/%s/branches/protected/%s/members", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch)), nil, &members)
+	list, _, err := t.client.Branches.ListProtectedBranchMembers(ctx, pid(owner, repo), branch, nil)
 	if err != nil {
-		return nil, err
+		return nil, provider.Wrap(model.PlatformTencentCode, "ListProtectedBranchMembers", err)
 	}
-	return members, nil
+	out := make([]*ProtectedBranchMember, 0, len(list))
+	for _, m := range list {
+		out = append(out, &ProtectedBranchMember{
+			UserID:      m.UserID,
+			Username:    m.Username,
+			Name:        m.Name,
+			AccessLevel: m.AccessLevel,
+		})
+	}
+	return out, nil
 }
 
 func (t *Provider) AddProtectedBranchMember(ctx context.Context, owner, repo, branch string, opts ProtectedBranchMemberOptions) error {
-	body := map[string]any{"user_id": opts.UserID}
-	if opts.AccessLevel != 0 {
-		body["access_level"] = opts.AccessLevel
+	// 官方文档：成员添加 user_id + access_level 均必填（20/30/40）。旧 raw
+	// 形态在 AccessLevel==0 时静默省略（wire 猜测形态），typed 迁移改为
+	// 本地校验 fail-fast——零值到达服务端只会得到 422。
+	if opts.AccessLevel == 0 {
+		return provider.Wrapf(model.PlatformTencentCode, "AddProtectedBranchMember", "%w: access_level is required (20/30/40)", provider.ErrInvalidInput)
 	}
-	return t.doRequest(ctx, "AddProtectedBranchMember", "POST",
-		fmt.Sprintf("projects/%s/branches/protected/%s/members", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch)), body, nil)
+	if _, err := t.client.Branches.AddProtectedBranchMember(ctx, pid(owner, repo), branch, &gongfeng.AddProtectedBranchMemberOptions{
+		UserID:      gongfeng.Ptr(opts.UserID),
+		AccessLevel: gongfeng.Ptr(opts.AccessLevel),
+	}); err != nil {
+		return provider.Wrap(model.PlatformTencentCode, "AddProtectedBranchMember", err)
+	}
+	return nil
 }
 
 func (t *Provider) UpdateProtectedBranchMember(ctx context.Context, owner, repo, branch string, userID int, opts ProtectedBranchMemberOptions) error {
-	body := map[string]any{}
-	if opts.AccessLevel != 0 {
-		body["access_level"] = opts.AccessLevel
+	// 同 Add：access_level 必填（本地校验取代旧 raw 形态的零值省略）。
+	if opts.AccessLevel == 0 {
+		return provider.Wrapf(model.PlatformTencentCode, "UpdateProtectedBranchMember", "%w: access_level is required (20/30/40)", provider.ErrInvalidInput)
 	}
-	return t.doRequest(ctx, "UpdateProtectedBranchMember", "PUT",
-		fmt.Sprintf("projects/%s/branches/protected/%s/members/%d", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch), userID), body, nil)
+	if _, err := t.client.Branches.EditProtectedBranchMember(ctx, pid(owner, repo), branch, userID, &gongfeng.EditProtectedBranchMemberOptions{
+		AccessLevel: gongfeng.Ptr(opts.AccessLevel),
+	}); err != nil {
+		return provider.Wrap(model.PlatformTencentCode, "UpdateProtectedBranchMember", err)
+	}
+	return nil
 }
 
 func (t *Provider) RemoveProtectedBranchMember(ctx context.Context, owner, repo, branch string, userID int) error {
-	return t.doRequest(ctx, "RemoveProtectedBranchMember", "DELETE",
-		fmt.Sprintf("projects/%s/branches/protected/%s/members/%d", backendutil.Esc(pid(owner, repo)), backendutil.Esc(branch), userID), nil, nil)
+	if _, err := t.client.Branches.DeleteProtectedBranchMember(ctx, pid(owner, repo), branch, userID); err != nil {
+		return provider.Wrap(model.PlatformTencentCode, "RemoveProtectedBranchMember", err)
+	}
+	return nil
 }
 
 // ===========================================================================
