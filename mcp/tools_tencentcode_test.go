@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,6 +21,9 @@ type fakeTC struct {
 	created          tencentcode.CreateCodeReviewOptions
 	userIssuesOpts   tencentcode.ListUserIssuesOptions
 	milestonePerPage int
+	memberAdded      tencentcode.ProtectedBranchMemberOptions
+	memberUpdated    tencentcode.ProtectedBranchMemberOptions
+	memberRemovedID  int
 }
 
 func (f *fakeTC) ListCodeReviews(ctx context.Context, owner, repo string, opts tencentcode.ListCodeReviewsOptions) ([]*tencentcode.CodeReview, error) {
@@ -57,6 +61,25 @@ func (f *fakeTC) SubscribeIssue(ctx context.Context, owner, repo string, issueID
 
 func (f *fakeTC) UnsubscribeIssue(ctx context.Context, owner, repo string, issueID int) error {
 	f.issueSubscribed = false
+	return nil
+}
+
+func (f *fakeTC) ListProtectedBranchMembers(ctx context.Context, owner, repo, branch string) ([]*tencentcode.ProtectedBranchMember, error) {
+	return []*tencentcode.ProtectedBranchMember{{UserID: 42, Username: "dev", Name: "Dev", AccessLevel: 30}}, nil
+}
+
+func (f *fakeTC) AddProtectedBranchMember(ctx context.Context, owner, repo, branch string, opts tencentcode.ProtectedBranchMemberOptions) error {
+	f.memberAdded = opts
+	return nil
+}
+
+func (f *fakeTC) UpdateProtectedBranchMember(ctx context.Context, owner, repo, branch string, userID int, opts tencentcode.ProtectedBranchMemberOptions) error {
+	f.memberUpdated = opts
+	return nil
+}
+
+func (f *fakeTC) RemoveProtectedBranchMember(ctx context.Context, owner, repo, branch string, userID int) error {
+	f.memberRemovedID = userID
 	return nil
 }
 
@@ -201,5 +224,171 @@ func TestTencentCodePaginationClamped(t *testing.T) {
 	}
 	if ftc.milestonePerPage != provider.MaxPerPage {
 		t.Fatalf("list_milestone_issues per_page = %d, want clamp to %d", ftc.milestonePerPage, provider.MaxPerPage)
+	}
+}
+
+// toolErrorText joins the IsError result's text content.
+func toolErrorText(res *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(tc.Text)
+		}
+	}
+	return b.String()
+}
+
+// TestProtectedBranchMemberTools pins the 工蜂 member-management face inside
+// the shared protection toolset: per-tool gating on TencentCodeExtras,
+// read-only/DenyHighRisk dropping the three writes, and the tool-boundary
+// vocabulary checks (user_id > 0, access_level ∈ {20,30,40}).
+func TestProtectedBranchMemberTools(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+
+	memberTools := []string{
+		"list_protected_branch_members", "add_protected_branch_member",
+		"update_protected_branch_member", "remove_protected_branch_member",
+	}
+	names := listTools(t, connect(t, p, Options{}))
+	for _, want := range memberTools {
+		if !names[want] {
+			t.Errorf("tool %q not mounted (have %v)", want, names)
+		}
+	}
+
+	// Plain fakeProvider has no TencentCodeExtras: none of the four mount.
+	plain := listTools(t, connect(t, fakeProvider{caps: provider.CapabilitySet{}}, Options{}))
+	for _, absent := range memberTools {
+		if plain[absent] {
+			t.Errorf("tool %q mounted without TencentCodeExtras", absent)
+		}
+	}
+
+	sess := connect(t, p, Options{})
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "list_protected_branch_members",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main"},
+	}); err != nil || res.IsError {
+		t.Fatalf("list_protected_branch_members: %v %v", err, res.Content)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "add_protected_branch_member",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "branch": "main", "user_id": 42, "access_level": 30,
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("add_protected_branch_member: %v %v", err, res.Content)
+	}
+	if ftc.memberAdded.UserID != 42 || ftc.memberAdded.AccessLevel != 30 {
+		t.Errorf("memberAdded = %+v, want user 42 level 30", ftc.memberAdded)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "update_protected_branch_member",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "branch": "main", "user_id": 42, "access_level": 40,
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("update_protected_branch_member: %v %v", err, res.Content)
+	}
+	if ftc.memberUpdated.UserID != 42 || ftc.memberUpdated.AccessLevel != 40 {
+		t.Errorf("memberUpdated = %+v, want user 42 level 40", ftc.memberUpdated)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "remove_protected_branch_member",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main", "user_id": 42},
+	}); err != nil || res.IsError {
+		t.Fatalf("remove_protected_branch_member: %v %v", err, res.Content)
+	}
+	if ftc.memberRemovedID != 42 {
+		t.Errorf("memberRemovedID = %d, want 42", ftc.memberRemovedID)
+	}
+}
+
+// TestProtectedBranchMemberValidation pins the tool-boundary vocabulary:
+// unknown access levels and non-positive user IDs are readable tool errors
+// (IsError), never protocol errors and never wire round trips.
+func TestProtectedBranchMemberValidation(t *testing.T) {
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: &fakeTC{}}
+	sess := connect(t, p, Options{})
+
+	cases := []struct {
+		name      string
+		tool      string
+		arguments map[string]any
+		wantText  string
+	}{
+		{
+			name:      "access_level outside vocabulary",
+			tool:      "add_protected_branch_member",
+			arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main", "user_id": 42, "access_level": 50},
+			wantText:  "20|30|40",
+		},
+		{
+			name:      "zero access_level is not a valid explicit level",
+			tool:      "update_protected_branch_member",
+			arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main", "user_id": 42, "access_level": 0},
+			wantText:  "20|30|40",
+		},
+		{
+			name:      "non-positive user_id",
+			tool:      "remove_protected_branch_member",
+			arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main", "user_id": 0},
+			wantText:  "user_id",
+		},
+	}
+	for _, tc := range cases {
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: tc.tool, Arguments: tc.arguments,
+		})
+		if err != nil {
+			t.Errorf("%s: protocol error: %v", tc.name, err)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("%s: must be a tool error, got %v", tc.name, res.Content)
+			continue
+		}
+		if text := toolErrorText(res); !strings.Contains(text, tc.wantText) {
+			t.Errorf("%s: error text %q does not mention %q", tc.name, text, tc.wantText)
+		}
+	}
+}
+
+// TestProtectedBranchMemberModesPinned pins the two registration-time drops:
+// ReadOnly removes the three writes (keeps the read); DenyHighRisk removes
+// the same three (they are access-control changes) and keeps the read.
+func TestProtectedBranchMemberModesPinned(t *testing.T) {
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: &fakeTC{}}
+	writes := []string{"add_protected_branch_member", "update_protected_branch_member", "remove_protected_branch_member"}
+
+	for _, tc := range []struct {
+		label string
+		opts  Options
+	}{
+		{label: "ReadOnly", opts: Options{ReadOnly: true}},
+		{label: "DenyHighRisk", opts: Options{DenyHighRisk: true}},
+	} {
+		names := listTools(t, connect(t, p, tc.opts))
+		for _, absent := range writes {
+			if names[absent] {
+				t.Errorf("write tool %q mounted under %s", absent, tc.label)
+			}
+		}
+		if !names["list_protected_branch_members"] {
+			t.Errorf("read tool list_protected_branch_members missing under %s", tc.label)
+		}
 	}
 }

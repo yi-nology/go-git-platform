@@ -2273,6 +2273,7 @@ func (t *Provider) CreateCommitComment(ctx context.Context, owner, repo, sha str
 func (t *Provider) DownloadCompareChangedFiles(ctx context.Context, owner, repo, from, to string, w io.Writer) error
 func (t *Provider) GetBlob(ctx context.Context, owner, repo, sha string) ([]byte, error)
 func (t *Provider) GetBranch(ctx context.Context, owner, repo, branch string) (*BranchInfo, error)
+func (t *Provider) GetBranchLifecycle(ctx context.Context, owner, repo string, opts BranchLifecycleOptions) ([]*BranchLifecycleEntry, error)
 func (t *Provider) GetCodeReview(ctx context.Context, owner, repo string, reviewID int) (*CodeReview, error)
 func (t *Provider) GetCodeReviewChangedFiles(ctx context.Context, owner, repo string, reviewID int) ([]*model.ChangedFile, error)
 func (t *Provider) GetCommitDiff(ctx context.Context, owner, repo, sha string, opts CommitDiffOptions) ([]*model.ChangedFile, error)
@@ -2285,7 +2286,14 @@ func (t *Provider) InviteCodeReviewer(ctx context.Context, owner, repo string, r
 func (t *Provider) InviteMRReviewer(ctx context.Context, owner, repo string, mrNumber int, opts InviteReviewerOptions) error
 func (t *Provider) ListCodeReviews(ctx context.Context, owner, repo string, opts ListCodeReviewsOptions) ([]*CodeReview, error)
 func (t *Provider) ListCommitComments(ctx context.Context, owner, repo, sha string, page, perPage int) ([]*CommitComment, error)
+func (t *Provider) ListDailyCommitStats(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*DailyCommitStat, error)
+func (t *Provider) ListDailyLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListFileLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListLangLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
 func (t *Provider) ListProtectedBranchMembers(ctx context.Context, owner, repo, branch string) ([]*ProtectedBranchMember, error)
+func (t *Provider) ListUserDailyLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListUserLangLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListUserLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
 func (t *Provider) ProtectBranch(ctx context.Context, owner, repo, branch string, opts ProtectBranchOptions) error
 func (t *Provider) RemoveCodeReviewer(ctx context.Context, owner, repo string, reviewID int, reviewerID string) error
 func (t *Provider) RemoveMRReviewer(ctx context.Context, owner, repo string, mrNumber int, reviewerID int) error
@@ -2307,6 +2315,19 @@ type BranchInfo struct {
 	Name		string	`json:"name"`
 	CommitSHA	string	`json:"commit_sha"`
 	Protected	bool	`json:"protected"`
+}
+type BranchLifecycleEntry struct {
+	Creator		string
+	RefName		string
+	CreateDate	string
+	DeleteUser	string
+	DeleteDate	string
+	LastPusher	string
+	LastPushDate	string
+}
+type BranchLifecycleOptions struct {
+	BranchName	string
+	TagName		string
 }
 type CodeReview struct {
 	ID		int		`json:"id"`
@@ -2371,6 +2392,11 @@ type CreateTagOptions struct {
 	Ref	string
 	Message	string
 }
+type DailyCommitStat struct {
+	Day		string
+	CommitUserCount	int
+	CommitCount	int
+}
 type EditGroupMemberOptions struct {
 	AccessLevel gongfeng.AccessLevelValue
 }
@@ -2395,6 +2421,25 @@ type GroupInfo struct {
 type InviteReviewerOptions struct {
 	ReviewerID		string
 	NecessaryReviewerID	string
+}
+type LineDiffStat struct {
+	Day		string
+	Username	string
+	Lang		string
+	Path		string
+	Commit		string
+	Time		string
+	SourceAdd	int
+	SourceMod	int
+	SourceDel	int
+	CommentAdd	int
+	CommentMod	int
+	CommentDel	int
+	BlankAdd	int
+	BlankMod	int
+	BlankDel	int
+	CommitCount	int
+	CommitFileCount	int
 }
 type ListCodeReviewsOptions struct {
 	State		string
@@ -2522,6 +2567,18 @@ type ShareProjectOptions struct {
 type StarInfo struct {
 	Username	string	`json:"username"`
 	Name		string	`json:"name"`
+}
+type StatsQueryOptions struct {
+	BeginDate	string
+	EndDate		string
+	BranchName	string
+	Author		string
+	Lang		string
+	Timezone	int
+	CommitLimit	int
+	WhitePaths	string
+	BlackPaths	string
+	Page		int
 }
 type SubmitReviewOptions struct {
 	Event	ReviewerEvent
@@ -2673,6 +2730,16 @@ type TencentCodeProjectExtras interface {
 	GetProjectMember(ctx context.Context, owner, repo string, userID int) (*MemberInfo, error)
 
 	EditProjectMember(ctx context.Context, owner, repo string, userID int, opts EditProjectMemberOptions) (*MemberInfo, error)
+}
+type TencentCodeStatsExtras interface {
+	ListDailyCommitStats(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*DailyCommitStat, error)
+	ListDailyLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	ListUserLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	ListLangLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	ListFileLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	ListUserDailyLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	ListUserLangLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
+	GetBranchLifecycle(ctx context.Context, owner, repo string, opts BranchLifecycleOptions) ([]*BranchLifecycleEntry, error)
 }
 type TreeEntryNode struct {
 	ID	string	`json:"id"`

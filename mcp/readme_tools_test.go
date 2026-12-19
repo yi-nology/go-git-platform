@@ -28,6 +28,7 @@ type fakeAllProvider struct {
 	provider.TemplateRepoManager
 	provider.ForkSyncManager
 	tencentcode.TencentCodeExtras
+	tencentcode.TencentCodeStatsExtras
 }
 
 func (f fakeAllProvider) Platform() model.Platform { return model.PlatformGitHub }

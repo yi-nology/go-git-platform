@@ -4,6 +4,42 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.15.0] - 2026-12-19
+
+### Added
+
+- **工蜂 tloc 统计与分支生命周期（`TencentCodeStatsExtras`，平台自有可选
+  能力，全部只读）**：`adapter/tencentcode/stats_extras.go` 新增接口
+  （ListDailyCommitStats/ListDailyLineDiff/ListUserLineDiff/
+  ListLangLineDiff/ListFileLineDiff/ListUserDailyLineDiff/
+  ListUserLangLineDiff/GetBranchLifecycle）+ StatsQueryOptions/
+  BranchLifecycleOptions/DailyCommitStat/LineDiffStat/BranchLifecycleEntry
+  类型；消费方 `p.(tencentcode.TencentCodeStatsExtras)` 断言。wire 测试
+  钉转义路径/query 透传/窗口必填校验（`ErrInvalidInput` 链）。依据
+  go-gongfeng v0.7.x StatisticsService（官方 tloc 孤儿页
+  statisticsCodeLine；users/:uid 与 users/:user_id 占位符双拼写同一
+  端点）。
+- **MCP 工具集扩张（12 个新工具）**：
+  - 新 toolset **`tcstats`**（仅工蜂，门控 TencentCodeStatsExtras，
+    8 个只读工具）：list_daily_commit_stats / list_daily_line_diff /
+    list_user_line_diff / list_lang_line_diff / list_file_line_diff /
+    get_user_line_stats / get_user_lang_stats / get_branch_lifecycle
+    （begin_date/end_date 窗口必填，schema 层与 handler 双重校验）；
+  - `protection` toolset 追加保护分支成员管理 4 工具（门控
+    TencentCodeExtras）：list_protected_branch_members（读）+
+    add/update/remove_protected_branch_member（写，access_level 词表
+    20|30|40 严格校验；三者均入 high-risk 表——访问控制面变更）。
+  - mcp README 工具表同步（readme_tools_test 机检）；之前 risk 表三条
+    先行占位的高危条目随工具落地自然闭合。
+- 依赖随行：`go-gongfeng` v0.7.0 → v0.7.1（ctx 取消不重试实修等，纯
+  additive，MVS 零抬升）。
+
+### Changed
+
+- OAuth2 面**不入 MCP**（裁决记录）：client_secret 经 agent 工具传递是
+  凭据暴露反模式，token 铸造属宿主/消费方关切；SDK 侧 OAuth2 服务
+  （go-gongfeng v0.7.x）保留为库面能力。
+
 ## [v1.14.2] - 2026-12-19
 
 ### Changed

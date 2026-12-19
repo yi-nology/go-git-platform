@@ -84,7 +84,7 @@ func NewServer(p provider.Provider, opts Options) (*mcp.Server, error) {
 	selected := map[string]bool{}
 	for _, t := range opts.Toolsets {
 		if !knownToolsets[t] {
-			return nil, oekiterrors.Newf("unknown toolset %q (known: core, crs, issues, status, search, releases, protection, collaborators, webhooks, tencentcode, ci, repo-extras)", t)
+			return nil, oekiterrors.Newf("unknown toolset %q (known: core, crs, issues, status, search, releases, protection, collaborators, webhooks, tencentcode, tcstats, ci, repo-extras)", t)
 		}
 		selected[t] = true
 	}

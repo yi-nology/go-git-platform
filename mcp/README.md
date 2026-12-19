@@ -20,10 +20,11 @@ AI agent 可直接调用的工具面。
 | `status`(需 CommitStatuses) | `get_commit_statuses` `set_commit_status`(写) `wait_for_status` |
 | `search`(需 Search) | `search_repositories` `search_issues` `search_users` |
 | `releases`(必有) | `list_tags` `list_releases` `get_release` `create_release`(写) |
-| `protection`(需 BranchProtections) | `list_branch_protections` `get_branch_protection` `ensure_branch_protection`(写,幂等收敛) `delete_branch_protection`(写) |
+| `protection`(需 BranchProtections) | `list_branch_protections` `get_branch_protection` `ensure_branch_protection`(写,幂等收敛) `delete_branch_protection`(写) `list_protected_branch_members`(需 TencentCodeExtras: 仅工蜂) `add_protected_branch_member`(写,需 TencentCodeExtras: 仅工蜂) `update_protected_branch_member`(写,需 TencentCodeExtras: 仅工蜂) `remove_protected_branch_member`(写,需 TencentCodeExtras: 仅工蜂) |
 | `collaborators`(需 Collaborators) | `list_collaborators` `add_collaborator`(写) `remove_collaborator`(写) |
 | `webhooks`(必有) | `list_webhooks` `create_webhook`(写) `delete_webhook`(写) `get_webhook`(需 WebhookConfig) `update_webhook`(写,需 WebhookConfig;patch 语义,非 nil 字段才更新,events 为全量替换) |
 | `tencentcode`(仅工蜂,需 TencentCodeExtras) | `list_code_reviews` `get_code_review` `create_code_review`(写) `submit_code_review`(写,event 词表边界校验) `reopen_code_review`(写) `list_user_issues`(跨项目) `list_milestone_issues` `get_issue_subscription` `set_issue_subscription`(写) `get_mr_subscription` `set_mr_subscription`(写) |
+| `tcstats`(仅工蜂,需 TencentCodeStatsExtras,全部只读) | `list_daily_commit_stats` `list_daily_line_diff` `list_user_line_diff` `list_lang_line_diff` `list_file_line_diff` `get_user_line_stats` `get_user_lang_stats` `get_branch_lifecycle` |
 | `ci`(需 CILogManager: GitHub/GitLab/Gitea/GitCode) | `get_failed_ci_logs`(失败 job 日志尾部,~20KB,面向 LLM 归因) |
 | `repo-extras`(按能力挂载) | `create_deployment`(写) `list_deployments` `create_deployment_status`(写,需 DeploymentManager: GitHub) `create_repo_from_template`(写,需 TemplateRepoManager: GitHub/Gitea) `sync_fork`(写,需 ForkSyncManager: GitHub) |
 

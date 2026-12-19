@@ -33,13 +33,16 @@ const (
 // deployments that must also gate these should deny at a proxy/gateway
 // layer or drop the "protection"/"webhooks" toolsets via Options.Toolsets.
 var highRiskTools = map[string]bool{
-	"add_collaborator":         true, // grants repository access
-	"delete_branch_protection": true, // removes a protection rule
-	"delete_issue_comment":     true, // permanent deletion
-	"delete_webhook":           true, // permanent deletion
-	"merge_cr":                 true, // irreversible merge on the server
-	"remove_collaborator":      true, // revokes access
-	"sync_fork":                true, // merges upstream history into the fork
+	"add_collaborator":               true, // grants repository access
+	"delete_branch_protection":       true, // removes a protection rule
+	"delete_issue_comment":           true, // permanent deletion
+	"delete_webhook":                 true, // permanent deletion
+	"add_protected_branch_member":    true, // grants protected-branch write access
+	"merge_cr":                       true, // irreversible merge on the server
+	"remove_collaborator":            true, // revokes access
+	"remove_protected_branch_member": true, // weakens a protection rule
+	"sync_fork":                      true, // merges upstream history into the fork
+	"update_protected_branch_member": true, // changes protected-branch access level
 }
 
 // destructiveTools is the subset of high-risk tools that performs a

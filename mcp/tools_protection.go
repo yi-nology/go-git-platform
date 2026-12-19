@@ -5,6 +5,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	oekiterrors "github.com/oekit/pkg/errors"
+
+	"github.com/yi-nology/go-git-platform/adapter/tencentcode"
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
 	"github.com/yi-nology/go-git-platform/runtime"
@@ -97,4 +100,104 @@ func registerProtection(s *mcp.Server, st *state) {
 		}
 		return map[string]any{"ok": true}, nil
 	})
+
+	// --- 工蜂 protected-branch member management ---
+	//
+	// 工蜂 models protected-branch access as an explicit member list
+	// (TencentCodeExtras), a shape no other platform's BranchProtectionManager
+	// exposes. Gated per provider inside the shared toolset: providers
+	// without the extras interface never see these four.
+	registerProtectedBranchMembers(s, st)
+}
+
+// registerProtectedBranchMembers mounts the four 工蜂 protected-branch
+// member tools, all gated on tencentcode.TencentCodeExtras (every other
+// platform returns early).
+func registerProtectedBranchMembers(s *mcp.Server, st *state) {
+	tx, ok := st.p.(tencentcode.TencentCodeExtras)
+	if !ok {
+		return
+	}
+
+	add(s, st, "list_protected_branch_members", "List protected branch members", "List the members (with access levels) granted access to one protected branch (工蜂).", false, func(ctx context.Context, in branchNameIn) ([]*tencentcode.ProtectedBranchMember, error) {
+		return tx.ListProtectedBranchMembers(ctx, in.Owner, in.Repo, in.Branch)
+	})
+
+	add(s, st, "add_protected_branch_member", "Add protected branch member", "Grant one member access to a protected branch (工蜂). user_id is the platform-global numeric ID.", true, func(ctx context.Context, in protectedBranchMemberIn) (map[string]any, error) {
+		if err := checkProtectedBranchUserID(in.UserID); err != nil {
+			return nil, err
+		}
+		if err := checkProtectedBranchAccessLevel(in.AccessLevel); err != nil {
+			return nil, err
+		}
+		if err := tx.AddProtectedBranchMember(ctx, in.Owner, in.Repo, in.Branch,
+			tencentcode.ProtectedBranchMemberOptions{UserID: in.UserID, AccessLevel: in.AccessLevel}); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "update_protected_branch_member", "Update protected branch member", "Change one member's access level on a protected branch (工蜂). user_id is the platform-global numeric ID.", true, func(ctx context.Context, in protectedBranchMemberIn) (map[string]any, error) {
+		if err := checkProtectedBranchUserID(in.UserID); err != nil {
+			return nil, err
+		}
+		if err := checkProtectedBranchAccessLevel(in.AccessLevel); err != nil {
+			return nil, err
+		}
+		if err := tx.UpdateProtectedBranchMember(ctx, in.Owner, in.Repo, in.Branch, in.UserID,
+			tencentcode.ProtectedBranchMemberOptions{UserID: in.UserID, AccessLevel: in.AccessLevel}); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "remove_protected_branch_member", "Remove protected branch member", "Revoke one member's access to a protected branch (工蜂). user_id is the platform-global numeric ID.", true, func(ctx context.Context, in protectedBranchMemberRemoveIn) (map[string]any, error) {
+		if err := checkProtectedBranchUserID(in.UserID); err != nil {
+			return nil, err
+		}
+		if err := tx.RemoveProtectedBranchMember(ctx, in.Owner, in.Repo, in.Branch, in.UserID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+}
+
+// protectedBranchMemberIn is the input of add/update_protected_branch_member.
+type protectedBranchMemberIn struct {
+	Owner       string `json:"owner"`
+	Repo        string `json:"repo"`
+	Branch      string `json:"branch"`
+	UserID      int    `json:"user_id" jsonschema:"platform-global numeric user ID (> 0)"`
+	AccessLevel int    `json:"access_level" jsonschema:"20 = reporter, 30 = developer, 40 = master"`
+}
+
+// protectedBranchMemberRemoveIn is the input of remove_protected_branch_member.
+type protectedBranchMemberRemoveIn struct {
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	UserID int    `json:"user_id" jsonschema:"platform-global numeric user ID (> 0)"`
+}
+
+// checkProtectedBranchUserID pins the member identity at the tool boundary:
+// a non-positive user_id is meaningless and fails locally instead of as a
+// platform 4xx.
+func checkProtectedBranchUserID(userID int) error {
+	if userID <= 0 {
+		return oekiterrors.Newf("user_id is required and must be > 0")
+	}
+	return nil
+}
+
+// checkProtectedBranchAccessLevel pins 工蜂's documented protected-branch
+// access levels (GitLab-inherited: 20 = reporter, 30 = developer, 40 =
+// master) at the tool boundary — the adapter would pass unknown values to
+// the wire, here they fail with a readable local error instead.
+func checkProtectedBranchAccessLevel(level int) error {
+	switch level {
+	case 20, 30, 40:
+		return nil
+	default:
+		return oekiterrors.Newf("invalid access_level %d (allowed: 20|30|40)", level)
+	}
 }

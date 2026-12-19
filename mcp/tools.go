@@ -21,6 +21,7 @@ const (
 	toolsetCollab   = "collaborators" // repository member management
 	toolsetWebhooks = "webhooks"      // webhook CRUD (+ single get/update where supported)
 	toolsetTC       = "tencentcode"   // 工蜂-native workflow (code reviews, subscriptions, global listings)
+	toolsetTCStats  = "tcstats"       // 工蜂 tloc 代码行统计与分支生命周期，仅工蜂
 	toolsetCI       = "ci"            // CI failure diagnostics (failed job log tails)
 	toolsetExtras   = "repo-extras"   // deployments / templates / fork sync
 )
@@ -56,6 +57,13 @@ var toolsets = []toolset{
 		_, ok := p.(tencentcode.TencentCodeExtras)
 		return ok
 	}, registered: registerTencentCode},
+	// 工蜂 tloc 代码行统计与分支生命周期: mounts only when the concrete
+	// provider implements tencentcode.TencentCodeStatsExtras (every other
+	// platform skips it). All tools are read-only.
+	{name: toolsetTCStats, enabled: func(p provider.Provider) bool {
+		_, ok := p.(tencentcode.TencentCodeStatsExtras)
+		return ok
+	}, registered: registerTCStats},
 	// CI failure diagnostics: mounts when the backend implements
 	// CILogManager (GitHub / GitLab / Gitea; absence = not mounted).
 	{name: toolsetCI, enabled: func(p provider.Provider) bool {
