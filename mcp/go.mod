@@ -3,7 +3,7 @@ module github.com/yi-nology/go-git-platform/mcp
 go 1.27.5
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261218133218-508fb6849e4c
 	github.com/oekit/concurrency v0.51.0
 	github.com/oekit/logx v0.15.1
 	github.com/oekit/pkg v0.83.0
@@ -34,7 +34,7 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/google/go-github/v93 v93.0.0 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
+	github.com/google/jsonschema-go v0.4.4 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
 	github.com/hashicorp/go-retryablehttp v0.7.8 // indirect

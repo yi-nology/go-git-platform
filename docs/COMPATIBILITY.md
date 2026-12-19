@@ -85,7 +85,15 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   `mcp/v1.14.0 → SDK v1.13.3`（深收编轮：错误构造面 Newf 迁移；不消费
   SDK v1.14.0 新面，require 维持 v1.13.3）、
   `mcp/v1.14.2 → SDK v1.14.2`（依赖刷新轮随行：gitlab 间接地板随 SDK 抬至
-  v3.70.0）。
+  v3.70.0）、
+  `mcp/v1.15.0 → SDK v1.15.0`（12 新工具轮：tcstats 8 只读 + 保护分支成员
+  4 工具，require 抬 v1.15.0——该 SDK tag 的 CI MCP 门禁红（单提交引用
+  未发布符号的教训，SDK v1.15.1 承接发布），mcp 内容不受影响）、
+  `mcp/v1.15.1 → SDK v1.15.0`（go-sdk 协议硬化轮：go-sdk 钉 main 伪版本
+  `v1.9.1-0.20261218-508fb68`，33 上游提交——协议版本回退校验 #1606 /
+  ServerRequest.ProtocolVersion 会话协商委托 #1607 / Streamable HTTP
+  POST/GET 助手清理 #1613 / jsonschema-go v0.4.4；协议版本面不变，
+  v1.9.1 已含最新 2025-11-25 revision）。
   MCP-only 修复可保持原 SDK require，只递增 MCP 标签。MCP 二进制只由
   MCP Release 发布；SDK Release 只发布模块与源码。
 - 两者独立升级：SDK 消费方 `go get` 主模块不需要同步动 mcp；从源码构建
