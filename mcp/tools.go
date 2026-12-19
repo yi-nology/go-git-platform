@@ -2,6 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
+	"runtime/debug"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -115,6 +118,13 @@ func pageNum(n int) int {
 
 // --- registration helpers ---
 
+// Tool-call outcomes for the per-call operational log (Options.Logger).
+const (
+	outcomeOK    = "ok"
+	outcomeError = "error"
+	outcomePanic = "panic"
+)
+
 // add mounts one tool. write tools (write=true) are dropped entirely
 // under ReadOnly: the model should not see (and cannot call) mutations
 // it is not allowed to make — the strongest form of read-only mode.
@@ -137,23 +147,47 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 		Description: desc,
 		Annotations: annotationsFor(name, title, write),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, out Out, err error) {
-		// Panic recovery is mandatory here: the MCP SDK (go-sdk v1.9.0,
-		// internal/jsonrpc2) dispatches each request on a bare goroutine
-		// with no recover, and net/http's per-connection recovery does not
-		// cover SDK-internal goroutines. One panicking handler would take
-		// down the whole server process (streamable HTTP = every session).
-		// House rule "panic becomes a per-item Err, never a dead process"
-		// closes at this single choke point: the panic surfaces as an
-		// IsError result the model can react to. The panic value itself is
-		// not echoed (it may carry internal structure details).
+		// Every call closes in one defer: panic recovery, the single
+		// "mcp tool call" ops line, and the best-effort protocol-log
+		// bridge. outcome/errText are captured before the named returns
+		// are rewritten (the body converts failures to IsError results
+		// with a nil protocol error, so err is not observable here).
+		start := time.Now()
+		outcome, errText := outcomeOK, ""
 		defer func() {
+			// Panic recovery is mandatory here: the MCP SDK (go-sdk v1.9.0,
+			// internal/jsonrpc2) dispatches each request on a bare goroutine
+			// with no recover, and net/http's per-connection recovery does not
+			// cover SDK-internal goroutines. One panicking handler would take
+			// down the whole server process (streamable HTTP = every session).
+			// House rule "panic becomes a per-item Err, never a dead process"
+			// closes at this single choke point: the panic surfaces as an
+			// IsError result the model can react to. The panic value itself is
+			// not echoed to the model (it may carry internal structure
+			// details); the ops log records the printable value only.
 			if r := recover(); r != nil {
+				outcome, errText = outcomePanic, fmt.Sprint(r)
 				var zero Out
 				res = &mcp.CallToolResult{
 					IsError: true,
 					Content: []mcp.Content{&mcp.TextContent{Text: "internal error: tool handler panicked"}},
 				}
 				out, err = zero, nil
+			}
+			duration := time.Since(start).Milliseconds()
+			switch outcome {
+			case outcomeOK:
+				st.logger.Info("mcp tool call", "tool", name, "duration_ms", duration, "outcome", outcomeOK)
+			case outcomeError:
+				st.logger.Info("mcp tool call", "tool", name, "duration_ms", duration, "outcome", outcomeError, "err", errText)
+			case outcomePanic:
+				st.logger.Info("mcp tool call", "tool", name, "duration_ms", duration, "outcome", outcomePanic, "err", errText)
+				// Stack goes on a separate Error line: multi-line dump in a
+				// kv pair would bloat the per-call line the dashboards read.
+				st.logger.Error("mcp tool panic", "tool", name, "stack", string(debug.Stack()))
+			}
+			if outcome != outcomeOK {
+				notifyProtocolLog(ctx, req, outcome, name, errText)
 			}
 		}()
 		out, err = h(ctx, in)
@@ -163,6 +197,7 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 			// to (retry, adjust, report). The structured payload is
 			// zeroed so clients never see a success-shaped body paired
 			// with an error.
+			outcome, errText = outcomeError, err.Error()
 			var zero Out
 			res = &mcp.CallToolResult{
 				IsError: true,
@@ -171,6 +206,31 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 			return res, zero, nil
 		}
 		return nil, out, nil
+	})
+}
+
+// notifyProtocolLog forwards a tool-call failure over the MCP logging
+// channel (notifications/message) when the session is reachable. The
+// protocol deprecated this channel as of 2026-07-28 (SEP-2577): new-protocol
+// sessions only receive the notification when the originating request's
+// _meta carries a logLevel (SEP-2575) and old-protocol ones after the
+// client sent logging/setLevel — otherwise the SDK silently drops it,
+// which is exactly the best-effort shape we want. Send failures are
+// swallowed too: the IsError tool response the model reads is
+// authoritative, this is client-facing telemetry. Levels: a provider
+// failure is a warning (routine, model-visible), a panic is an error
+// (internal bug, needs operator attention).
+func notifyProtocolLog(ctx context.Context, req *mcp.CallToolRequest, outcome, name, text string) {
+	if req == nil || req.Session == nil {
+		return
+	}
+	level := mcp.LoggingLevel("warning") //nolint:staticcheck // deprecated (SEP-2577) but the only in-protocol log route; best-effort send by design
+	if outcome == outcomePanic {
+		level = mcp.LoggingLevel("error") //nolint:staticcheck // see above
+	}
+	_ = req.Session.Log(ctx, &mcp.LoggingMessageParams{ //nolint:staticcheck // see above
+		Level: level,
+		Data:  fmt.Sprintf("tool %s outcome=%s: %s", name, outcome, text),
 	})
 }
 

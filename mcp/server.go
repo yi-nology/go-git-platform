@@ -48,6 +48,14 @@ type Options struct {
 	// --high-risk-tools flag); stdio keeps the historical allow-by-default
 	// behavior unless the operator opts in.
 	DenyHighRisk bool
+	// Logger is the structured operational log outlet for per-tool-call
+	// events (one "mcp tool call" line per invocation: tool, duration,
+	// outcome ok/error/panic, plus an Error line with the stack on panic).
+	// nil falls back to the provider package's noop logger, so a zero
+	// Options stays valid and log-free. Deployables wire a real logger here
+	// (the cmd binary injects its logx-backed logger; SDK packages stay on
+	// the injection point and never import logx directly).
+	Logger provider.Logger
 	// Name/Version reported in the MCP initialize handshake; defaults
 	// to "go-git-platform" / the module version.
 	Name string
@@ -65,7 +73,8 @@ type state struct {
 	p            provider.Provider
 	readonly     bool
 	denyHighRisk bool
-	toolset      string // 正在注册的 toolset 名（add() 记账用）
+	logger       provider.Logger // 每次工具调用的运维日志出口（nil 已在 NewServer 兜底为 noop）
+	toolset      string          // 正在注册的 toolset 名（add() 记账用）
 }
 
 // NewServer builds an MCP server over the given provider. The provider
@@ -80,7 +89,11 @@ func NewServer(p provider.Provider, opts Options) (*mcp.Server, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: name, Version: Version()}, nil)
 
-	st := &state{p: p, readonly: opts.ReadOnly, denyHighRisk: opts.DenyHighRisk}
+	logger := opts.Logger
+	if logger == nil {
+		logger = provider.NewNoopLogger()
+	}
+	st := &state{p: p, readonly: opts.ReadOnly, denyHighRisk: opts.DenyHighRisk, logger: logger}
 	selected := map[string]bool{}
 	for _, t := range opts.Toolsets {
 		if !knownToolsets[t] {
@@ -145,3 +158,11 @@ func recordedToolsets() []string {
 	slices.Sort(out)
 	return out
 }
+
+// MountedToolsets returns the toolsets that actually mounted in this
+// process: selected via Options.Toolsets AND passing the provider
+// capability gate (readers see the same accounting the README reconciliation
+// test uses). The registry is process-wide and monotonic, so the value is
+// exact for the deployable's single NewServer call — the intended consumer —
+// and only accumulative in processes that build many servers.
+func MountedToolsets() []string { return recordedToolsets() }
