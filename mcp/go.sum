@@ -102,8 +102,8 @@ github.com/yi-nology/go-git-platform v1.15.2 h1:qb6HN/cAtQxddX4cl6fRF2lVN4v4XWEB
 github.com/yi-nology/go-git-platform v1.15.2/go.mod h1:opsybKiT4g7FSJuKJ+HQ9S89PgEazNVzaQDc67IN1nU=
 github.com/yi-nology/go-gitcode v0.18.0 h1:86tWK79L+lGOoyf1AoKhYouqXeb26SPvcKI3T1gfPBs=
 github.com/yi-nology/go-gitcode v0.18.0/go.mod h1:7WUskajsH/fvcIA9wqoQVLeOL+E7pL/8SbBOhDgxFkc=
-github.com/yi-nology/go-gongfeng v0.7.2 h1:t7VeocoSh6FaKAI+6RaCqIqXw/2drNyjP3hj1geGUp8=
-github.com/yi-nology/go-gongfeng v0.7.2/go.mod h1:yfeVSZsi15OW+LM5xFpR94Jc2Z7pPLl5KlnoEN8Bwwo=
+github.com/yi-nology/go-gongfeng v0.7.3 h1:oTV8SLQaTmKTIV7FaJ9SqCOhe0LW+d0C6Dypb0dd9h4=
+github.com/yi-nology/go-gongfeng v0.7.3/go.mod h1:QvKKrbCC5s4tCmJ3iPCrvIxtLmELU3dlTkXDUcK1uJs=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 gitlab.com/gitlab-org/api/client-go/v3 v3.70.0 h1:uRt+dLl1wayT1al01mMe2TUl+L2CwZw8Tp7WkYnVC8M=
