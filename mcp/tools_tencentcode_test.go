@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -32,6 +34,104 @@ type fakeTC struct {
 	codeInvitedOpts     tencentcode.InviteReviewerOptions
 	codeRemovedID       int
 	codeRemovedReviewer string
+	// repo reads + review gap faces
+	rawBytes       []byte
+	rawRef         string
+	rawPath        string
+	blobSHA        string
+	treePath       string
+	treeRef        string
+	treeRecursive  bool
+	branchQueried  string
+	diffOpts       tencentcode.CommitDiffOptions
+	commentPage    int
+	commentPerPage int
+	commitComment  tencentcode.CreateCommitCommentOptions
+	refType        tencentcode.CommitRefType
+	updatedID      int
+	updateOpts     tencentcode.UpdateCodeReviewOptions
+	changedFilesID int
+	mrReviewNumber int
+	mrSubmitNumber int
+	mrSubmit       tencentcode.SubmitReviewOptions
+	mrReopened     int
+	mrCancelled    int
+}
+
+func (f *fakeTC) GetRepoTree(ctx context.Context, owner, repo, path, ref string, recursive bool) ([]*tencentcode.TreeEntryNode, error) {
+	f.treePath, f.treeRef, f.treeRecursive = path, ref, recursive
+	return []*tencentcode.TreeEntryNode{{ID: "e1", Name: "main.go", Type: "blob", Mode: "100644", Path: "main.go"}}, nil
+}
+
+func (f *fakeTC) GetRawFile(ctx context.Context, owner, repo, ref, path string) ([]byte, error) {
+	f.rawRef, f.rawPath = ref, path
+	return f.rawBytes, nil
+}
+
+func (f *fakeTC) GetBlob(ctx context.Context, owner, repo, sha string) ([]byte, error) {
+	f.blobSHA = sha
+	return f.rawBytes, nil
+}
+
+func (f *fakeTC) GetCommitRawFile(ctx context.Context, owner, repo, sha, path string) ([]byte, error) {
+	return f.rawBytes, nil
+}
+
+func (f *fakeTC) GetBranch(ctx context.Context, owner, repo, branch string) (*tencentcode.BranchInfo, error) {
+	f.branchQueried = branch
+	return &tencentcode.BranchInfo{Name: branch, CommitSHA: "abc123", Protected: true}, nil
+}
+
+func (f *fakeTC) GetCommitDiff(ctx context.Context, owner, repo, sha string, opts tencentcode.CommitDiffOptions) ([]*model.ChangedFile, error) {
+	f.diffOpts = opts
+	return []*model.ChangedFile{{NewPath: "a.go", Additions: 3}}, nil
+}
+
+func (f *fakeTC) ListCommitComments(ctx context.Context, owner, repo, sha string, page, perPage int) ([]*tencentcode.CommitComment, error) {
+	f.commentPage, f.commentPerPage = page, perPage
+	return []*tencentcode.CommitComment{{ID: 1, Body: "hi"}}, nil
+}
+
+func (f *fakeTC) CreateCommitComment(ctx context.Context, owner, repo, sha string, opts tencentcode.CreateCommitCommentOptions) (*tencentcode.CommitComment, error) {
+	f.commitComment = opts
+	return &tencentcode.CommitComment{ID: 2, Body: opts.Note}, nil
+}
+
+func (f *fakeTC) GetCommitRefs(ctx context.Context, owner, repo, sha string, refType tencentcode.CommitRefType) (*tencentcode.CommitRefs, error) {
+	f.refType = refType
+	return &tencentcode.CommitRefs{Branches: []string{"main"}, Tags: []string{"v1"}}, nil
+}
+
+func (f *fakeTC) UpdateCodeReview(ctx context.Context, owner, repo string, reviewID int, opts tencentcode.UpdateCodeReviewOptions) (*tencentcode.CodeReview, error) {
+	f.updatedID = reviewID
+	f.updateOpts = opts
+	return &tencentcode.CodeReview{ID: reviewID, Title: opts.Title, Description: opts.Description}, nil
+}
+
+func (f *fakeTC) GetCodeReviewChangedFiles(ctx context.Context, owner, repo string, reviewID int) ([]*model.ChangedFile, error) {
+	f.changedFilesID = reviewID
+	return []*model.ChangedFile{{NewPath: "b.go"}}, nil
+}
+
+func (f *fakeTC) GetMRReview(ctx context.Context, owner, repo string, mrNumber int) (*tencentcode.MRReview, error) {
+	f.mrReviewNumber = mrNumber
+	return &tencentcode.MRReview{IID: mrNumber, State: "approving"}, nil
+}
+
+func (f *fakeTC) SubmitMRReview(ctx context.Context, owner, repo string, mrNumber int, opts tencentcode.SubmitReviewOptions) error {
+	f.mrSubmitNumber = mrNumber
+	f.mrSubmit = opts
+	return nil
+}
+
+func (f *fakeTC) ReopenMRReview(ctx context.Context, owner, repo string, mrNumber int) error {
+	f.mrReopened = mrNumber
+	return nil
+}
+
+func (f *fakeTC) CancelMRReview(ctx context.Context, owner, repo string, mrNumber int) error {
+	f.mrCancelled = mrNumber
+	return nil
 }
 
 func (f *fakeTC) ListCodeReviews(ctx context.Context, owner, repo string, opts tencentcode.ListCodeReviewsOptions) ([]*tencentcode.CodeReview, error) {
@@ -130,6 +230,12 @@ func TestTencentCodeToolsetMounting(t *testing.T) {
 		"list_user_issues", "list_milestone_issues",
 		"get_issue_subscription", "set_issue_subscription",
 		"get_mr_subscription", "set_mr_subscription",
+		// repo reads + review gap faces
+		"get_repo_tree", "get_raw_file", "get_blob", "get_commit_raw_file",
+		"get_branch", "get_commit_diff", "list_commit_comments",
+		"create_commit_comment", "get_commit_refs",
+		"update_code_review", "get_code_review_changed_files", "get_mr_review",
+		"submit_mr_review", "reopen_mr_review", "cancel_mr_review",
 	} {
 		if !names[want] {
 			t.Errorf("tool %q not mounted (have %v)", want, names)
@@ -216,13 +322,18 @@ func TestTencentCodeReadOnlyDropsMutations(t *testing.T) {
 	}{fakeTC: &fakeTC{}}
 	names := listTools(t, connect(t, p, Options{ReadOnly: true}))
 	for _, absent := range []string{"create_code_review", "submit_code_review", "reopen_code_review",
-		"set_issue_subscription", "set_mr_subscription"} {
+		"set_issue_subscription", "set_mr_subscription",
+		"create_commit_comment", "update_code_review",
+		"submit_mr_review", "reopen_mr_review", "cancel_mr_review"} {
 		if names[absent] {
 			t.Errorf("mutating tool %q mounted in read-only mode", absent)
 		}
 	}
 	for _, want := range []string{"list_code_reviews", "get_code_review", "list_user_issues",
-		"get_issue_subscription", "get_mr_subscription"} {
+		"get_issue_subscription", "get_mr_subscription",
+		"get_repo_tree", "get_raw_file", "get_blob", "get_commit_raw_file",
+		"get_branch", "get_commit_diff", "list_commit_comments", "get_commit_refs",
+		"get_code_review_changed_files", "get_mr_review"} {
 		if !names[want] {
 			t.Errorf("read tool %q missing in read-only mode", want)
 		}
@@ -578,5 +689,302 @@ func TestReviewerManagementModesPinned(t *testing.T) {
 				t.Errorf("tool %q missing under %s", want, tc.label)
 			}
 		}
+	}
+}
+
+// blobResultText decodes a raw-content tool's structured output.
+func blobResultText(t *testing.T, res *mcp.CallToolResult) tcBlobOut {
+	t.Helper()
+	var out tcBlobOut
+	if err := json.Unmarshal([]byte(toolErrorText(res)), &out); err != nil {
+		t.Fatalf("result is not tcBlobOut JSON: %v (%v)", err, res.Content)
+	}
+	return out
+}
+
+// TestTencentCodeRepoReadTools pins the repo-read face: tree query
+// passthrough, branch identity, commit-diff options, the comment pagination
+// clamp, and the get_commit_refs vocabulary gate (invalid ref_type is a
+// readable tool error, never a wire round trip).
+func TestTencentCodeRepoReadTools(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+	ctx := context.Background()
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_repo_tree",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "path": "cmd", "ref": "dev", "recursive": true,
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_repo_tree: %v %v", err, res.Content)
+	}
+	if ftc.treePath != "cmd" || ftc.treeRef != "dev" || !ftc.treeRecursive {
+		t.Errorf("GetRepoTree got path=%q ref=%q recursive=%v, want cmd/dev/true",
+			ftc.treePath, ftc.treeRef, ftc.treeRecursive)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_branch",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "branch": "main"},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_branch: %v %v", err, res.Content)
+	}
+	if ftc.branchQueried != "main" {
+		t.Errorf("GetBranch got branch=%q, want main", ftc.branchQueried)
+	}
+
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_commit_diff",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "sha": "abc", "path": "a.go", "ignore_whitespace": true,
+		},
+	}); err != nil {
+		t.Fatalf("get_commit_diff: %v", err)
+	}
+	if ftc.diffOpts.Path != "a.go" || !ftc.diffOpts.IgnoreWhiteSpace {
+		t.Errorf("GetCommitDiff got opts=%+v, want path=a.go ignore_whitespace=true", ftc.diffOpts)
+	}
+
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_commit_comments",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "sha": "abc", "page": 2, "per_page": 1000},
+	}); err != nil {
+		t.Fatalf("list_commit_comments: %v", err)
+	}
+	if ftc.commentPage != 2 || ftc.commentPerPage != provider.MaxPerPage {
+		t.Errorf("ListCommitComments got page=%d per_page=%d, want page=2 per_page=%d",
+			ftc.commentPage, ftc.commentPerPage, provider.MaxPerPage)
+	}
+
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_commit_refs",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "sha": "abc", "ref_type": "tag"},
+	}); err != nil {
+		t.Fatalf("get_commit_refs: %v", err)
+	}
+	if ftc.refType != tencentcode.CommitRefTag {
+		t.Errorf("GetCommitRefs got ref_type=%q, want tag", ftc.refType)
+	}
+
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_commit_refs",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "sha": "abc", "ref_type": "zzz"},
+	})
+	if err != nil {
+		t.Fatalf("protocol error on invalid ref_type: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("invalid ref_type must be a tool error, got %v", res.Content)
+	}
+	if text := toolErrorText(res); !strings.Contains(text, "all|branch|tag") {
+		t.Errorf("ref_type error text %q does not name the vocabulary", text)
+	}
+}
+
+// TestTencentCodeBlobTruncationGuard pins the 64KiB cap shared by the three
+// raw-content tools: over-budget payloads are cut with the explicit marker
+// (bytes past the cap must not leak) and stay at cap+marker length; within-
+// budget payloads pass through byte-identical with no marker.
+func TestTencentCodeBlobTruncationGuard(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+	ctx := context.Background()
+
+	// 70,000 bytes with a sentinel placed right past the 64KiB cutoff.
+	ftc.rawBytes = make([]byte, 70000)
+	for i := range ftc.rawBytes {
+		ftc.rawBytes[i] = byte('A' + i%26)
+	}
+	copy(ftc.rawBytes[maxToolBlobBytes:], "SENTINEL_BEYOND_CUTOFF")
+
+	marker := fmt.Sprintf("\n\n...[truncated at %d bytes, total %d]", maxToolBlobBytes, len(ftc.rawBytes))
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{
+			name: "get_raw_file",
+			args: map[string]any{"owner": "o", "repo": "r", "ref": "dev", "path": "big.bin"},
+		},
+		{
+			name: "get_blob",
+			args: map[string]any{"owner": "o", "repo": "r", "sha": "abc"},
+		},
+		{
+			name: "get_commit_raw_file",
+			args: map[string]any{"owner": "o", "repo": "r", "sha": "abc", "path": "big.bin"},
+		},
+	}
+	for _, c := range cases {
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+			Name:      c.name,
+			Arguments: c.args,
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: %v %v", c.name, err, res.Content)
+		}
+		out := blobResultText(t, res)
+		if !strings.HasSuffix(out.Content, marker) {
+			t.Errorf("%s: content does not end with truncation marker %q", c.name, marker)
+		}
+		if strings.Contains(out.Content, "SENTINEL_BEYOND_CUTOFF") {
+			t.Errorf("%s: bytes past the cap leaked into the output", c.name)
+		}
+		if len(out.Content) != maxToolBlobBytes+len(marker) {
+			t.Errorf("%s: content length = %d, want cap+marker = %d",
+				c.name, len(out.Content), maxToolBlobBytes+len(marker))
+		}
+	}
+
+	// Within budget: byte-identical passthrough, no marker.
+	ftc.rawBytes = []byte("hello raw world")
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_raw_file",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "ref": "dev", "path": "small.txt"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("get_raw_file small: %v %v", err, res.Content)
+	}
+	out := blobResultText(t, res)
+	if out.Content != "hello raw world" {
+		t.Errorf("small content = %q, want byte-identical passthrough", out.Content)
+	}
+	if ftc.rawRef != "dev" || ftc.rawPath != "small.txt" {
+		t.Errorf("GetRawFile got ref=%q path=%q, want dev/small.txt", ftc.rawRef, ftc.rawPath)
+	}
+}
+
+// TestTencentCodeCommitCommentPassthrough pins the note/path/line/line_type
+// mapping onto CreateCommitCommentOptions at the tool boundary.
+func TestTencentCodeCommitCommentPassthrough(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "create_commit_comment",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "sha": "abc",
+			"note": "looks wrong", "path": "a.go", "line": 12, "line_type": "new",
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("create_commit_comment: %v %v", err, res.Content)
+	}
+	want := tencentcode.CreateCommitCommentOptions{Note: "looks wrong", Path: "a.go", Line: 12, LineType: "new"}
+	if ftc.commitComment != want {
+		t.Errorf("CreateCommitComment got opts=%+v, want %+v", ftc.commitComment, want)
+	}
+}
+
+// TestTencentCodeMRReviewGapTools pins the review-gap face: code review
+// update passthrough, changed-files read, the MR review get/submit/reopen/
+// cancel quartet with recorded identities, and the submit_mr_review event
+// vocabulary boundary (same word list as submit_code_review).
+func TestTencentCodeMRReviewGapTools(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+	ctx := context.Background()
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_code_review",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "review_id": 9, "title": "T2", "description": "D2",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("update_code_review: %v %v", err, res.Content)
+	}
+	if ftc.updatedID != 9 || ftc.updateOpts.Title != "T2" || ftc.updateOpts.Description != "D2" {
+		t.Errorf("UpdateCodeReview got id=%d opts=%+v, want id=9 title=T2 description=D2",
+			ftc.updatedID, ftc.updateOpts)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_code_review_changed_files",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "review_id": 9},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_code_review_changed_files: %v %v", err, res.Content)
+	}
+	if ftc.changedFilesID != 9 {
+		t.Errorf("GetCodeReviewChangedFiles got review=%d, want 9", ftc.changedFilesID)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_mr_review",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_mr_review: %v %v", err, res.Content)
+	}
+	if ftc.mrReviewNumber != 5 {
+		t.Errorf("GetMRReview got mr=%d, want 5", ftc.mrReviewNumber)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "submit_mr_review",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "mr_id": 5, "event": "require_change", "summary": "fix pls",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("submit_mr_review: %v %v", err, res.Content)
+	}
+	if ftc.mrSubmitNumber != 5 || ftc.mrSubmit.Event != tencentcode.ReviewEventRequireChange || ftc.mrSubmit.Summary != "fix pls" {
+		t.Errorf("SubmitMRReview got mr=%d opts=%+v, want mr=5 require_change/fix pls",
+			ftc.mrSubmitNumber, ftc.mrSubmit)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "reopen_mr_review",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 6},
+	}); err != nil || res.IsError {
+		t.Fatalf("reopen_mr_review: %v %v", err, res.Content)
+	}
+	if ftc.mrReopened != 6 {
+		t.Errorf("ReopenMRReview got mr=%d, want 6", ftc.mrReopened)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "cancel_mr_review",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 7},
+	}); err != nil || res.IsError {
+		t.Fatalf("cancel_mr_review: %v %v", err, res.Content)
+	}
+	if ftc.mrCancelled != 7 {
+		t.Errorf("CancelMRReview got mr=%d, want 7", ftc.mrCancelled)
+	}
+
+	// Invalid verdict vocabulary fails at the tool boundary with a readable
+	// message (IsError outcome, not a protocol error, no wire round trip).
+	before := ftc.mrSubmitNumber
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "submit_mr_review",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "event": "lgtm"},
+	})
+	if err != nil {
+		t.Fatalf("protocol error on invalid event: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("invalid event must be a tool error, got %v", res.Content)
+	}
+	if text := toolErrorText(res); !strings.Contains(text, "approve|comment|require_change|deny") {
+		t.Errorf("event error text %q does not name the vocabulary", text)
+	}
+	if ftc.mrSubmitNumber != before {
+		t.Errorf("invalid event reached the backend (mr=%d)", ftc.mrSubmitNumber)
 	}
 }

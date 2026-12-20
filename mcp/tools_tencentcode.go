@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -193,6 +194,9 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	})
 
 	registerReviewReviewerTools(s, st)
+	registerRepoReadTools(s, st)
+	registerCommitReadTools(s, st)
+	registerMRReviewTools(s, st)
 }
 
 // registerReviewReviewerTools mounts the reviewer invite/remove pairs for
@@ -314,4 +318,244 @@ func normalizeTCIssueState(state string) string {
 		return "opened"
 	}
 	return state
+}
+
+// maxToolBlobBytes caps the raw byte payloads of get_raw_file / get_blob /
+// get_commit_raw_file: 64KiB comfortably covers the source files an agent
+// needs to read, while an accidentally requested multi-MB binary can no
+// longer blow the model's context window.
+const maxToolBlobBytes = 64 << 10
+
+// tcBlobOut is the shared output shape of the three raw-content tools. The
+// content field carries at most maxToolBlobBytes bytes; anything longer is
+// cut and marked by truncateBlob.
+type tcBlobOut struct {
+	Path    string `json:"path,omitempty"`
+	SHA     string `json:"sha,omitempty"`
+	Content string `json:"content"`
+}
+
+// truncateBlob converts one raw []byte payload into its tool-surface string:
+// payloads within the 64KiB budget pass through byte-identical, longer ones
+// are cut at the budget and suffixed with an explicit truncation marker that
+// names both the cap and the original total, so the model can tell a capped
+// read from a complete one (and re-fetch in slices if it needs the rest).
+func truncateBlob(b []byte) string {
+	if len(b) <= maxToolBlobBytes {
+		return string(b)
+	}
+	return string(b[:maxToolBlobBytes]) +
+		fmt.Sprintf("\n\n...[truncated at %d bytes, total %d]", maxToolBlobBytes, len(b))
+}
+
+// registerRepoReadTools mounts the repository tree/branch reads and the three
+// raw-content tools (raw file at a ref, blob by sha, commit-scoped raw file).
+// The raw payloads go through the truncateBlob 64KiB guard — the adapter
+// streams them unbounded ([]byte), so the cap must live at this boundary.
+// Split out of registerTencentCode to stay within the gocyclo budget.
+func registerRepoReadTools(s *mcp.Server, st *state) {
+	tc, ok := st.p.(tencentcode.TencentCodeExtras)
+	if !ok {
+		return
+	}
+
+	add(s, st, "get_repo_tree", "Get repo tree", "List one level of the repository tree (path 为空 = 仓库根；ref 为空 = 默认分支；recursive = true 递归展开子目录).", false, func(ctx context.Context, in struct {
+		Owner     string `json:"owner"`
+		Repo      string `json:"repo"`
+		Path      string `json:"path,omitempty" jsonschema:"directory path inside the repository; empty = repository root"`
+		Ref       string `json:"ref,omitempty" jsonschema:"branch, tag or sha; empty = default branch"`
+		Recursive bool   `json:"recursive,omitempty" jsonschema:"true to list nested directories recursively"`
+	}) ([]*tencentcode.TreeEntryNode, error) {
+		return tc.GetRepoTree(ctx, in.Owner, in.Repo, in.Path, in.Ref, in.Recursive)
+	})
+
+	add(s, st, "get_raw_file", "Get raw file", "Read one file's raw (undecoded) content at a ref — no base64 round trip. Payloads are capped at 64KiB with an explicit truncation marker.", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		Ref   string `json:"ref" jsonschema:"branch, tag or sha"`
+		Path  string `json:"path" jsonschema:"file path inside the repository"`
+	}) (tcBlobOut, error) {
+		b, err := tc.GetRawFile(ctx, in.Owner, in.Repo, in.Ref, in.Path)
+		if err != nil {
+			return tcBlobOut{}, err
+		}
+		return tcBlobOut{Path: in.Path, Content: truncateBlob(b)}, nil
+	})
+
+	add(s, st, "get_blob", "Get blob", "Read one blob's content by its sha (text output, capped at 64KiB with a truncation marker).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		SHA   string `json:"sha"`
+	}) (tcBlobOut, error) {
+		b, err := tc.GetBlob(ctx, in.Owner, in.Repo, in.SHA)
+		if err != nil {
+			return tcBlobOut{}, err
+		}
+		return tcBlobOut{SHA: in.SHA, Content: truncateBlob(b)}, nil
+	})
+
+	add(s, st, "get_commit_raw_file", "Get file content at a commit", "Read one file's raw content as of a specific commit (commit-scoped get_raw_file, capped at 64KiB with a truncation marker).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		SHA   string `json:"sha"`
+		Path  string `json:"path" jsonschema:"file path inside the repository"`
+	}) (tcBlobOut, error) {
+		b, err := tc.GetCommitRawFile(ctx, in.Owner, in.Repo, in.SHA, in.Path)
+		if err != nil {
+			return tcBlobOut{}, err
+		}
+		return tcBlobOut{Path: in.Path, Content: truncateBlob(b)}, nil
+	})
+
+	add(s, st, "get_branch", "Get branch", "Fetch one branch with its head commit sha and protection flag (the core list_branches only lists).", false, func(ctx context.Context, in struct {
+		Owner  string `json:"owner"`
+		Repo   string `json:"repo"`
+		Branch string `json:"branch"`
+	}) (*tencentcode.BranchInfo, error) {
+		return tc.GetBranch(ctx, in.Owner, in.Repo, in.Branch)
+	})
+}
+
+// registerCommitReadTools mounts the commit-level face: single-commit diff,
+// comment list/create, and the refs-containing-commit listing. Split out of
+// registerTencentCode to stay within the gocyclo budget.
+func registerCommitReadTools(s *mcp.Server, st *state) {
+	tc, ok := st.p.(tencentcode.TencentCodeExtras)
+	if !ok {
+		return
+	}
+
+	add(s, st, "get_commit_diff", "Get commit diff", "List the files changed by one commit with patch text, optionally restricted to one path or ignoring whitespace changes.", false, func(ctx context.Context, in struct {
+		Owner            string `json:"owner"`
+		Repo             string `json:"repo"`
+		SHA              string `json:"sha"`
+		Path             string `json:"path,omitempty" jsonschema:"restrict the diff to one file path"`
+		IgnoreWhiteSpace bool   `json:"ignore_whitespace,omitempty" jsonschema:"true to ignore whitespace-only changes"`
+	}) ([]*model.ChangedFile, error) {
+		return tc.GetCommitDiff(ctx, in.Owner, in.Repo, in.SHA, tencentcode.CommitDiffOptions{
+			Path: in.Path, IgnoreWhiteSpace: in.IgnoreWhiteSpace,
+		})
+	})
+
+	add(s, st, "list_commit_comments", "List commit comments", "List the comments on one commit, one page at a time (per_page 1-100, default 30).", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		SHA     string `json:"sha"`
+		Page    int    `json:"page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
+	}) ([]*tencentcode.CommitComment, error) {
+		return tc.ListCommitComments(ctx, in.Owner, in.Repo, in.SHA, pageNum(in.Page), perPage(in.PerPage))
+	})
+
+	add(s, st, "create_commit_comment", "Create commit comment", "Comment on a commit, optionally anchored to one file line (path + line + line_type).", true, func(ctx context.Context, in struct {
+		Owner    string `json:"owner"`
+		Repo     string `json:"repo"`
+		SHA      string `json:"sha"`
+		Note     string `json:"note" jsonschema:"comment text"`
+		Path     string `json:"path,omitempty" jsonschema:"file path to anchor the comment to"`
+		Line     int    `json:"line,omitempty" jsonschema:"line number (> 0) to anchor the comment to"`
+		LineType string `json:"line_type,omitempty" jsonschema:"old|new — which side of the diff the line number refers to"`
+	}) (*tencentcode.CommitComment, error) {
+		return tc.CreateCommitComment(ctx, in.Owner, in.Repo, in.SHA, tencentcode.CreateCommitCommentOptions{
+			Note: in.Note, Path: in.Path, Line: in.Line, LineType: in.LineType,
+		})
+	})
+
+	// validCommitRefTypes gates the ref_type filter at the tool boundary
+	// (same pattern as validTCReviewStates) so a typo surfaces as a readable
+	// tool error instead of a platform-side 4xx.
+	validCommitRefTypes := map[string]bool{
+		"all": true, "branch": true, "tag": true,
+	}
+	add(s, st, "get_commit_refs", "Get commit refs", "List the branches and tags containing one commit. ref_type 枚举：all|branch|tag（空 = 平台默认）。", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		SHA     string `json:"sha"`
+		RefType string `json:"ref_type,omitempty" jsonschema:"all|branch|tag; empty = platform default"`
+	}) (*tencentcode.CommitRefs, error) {
+		if in.RefType != "" && !validCommitRefTypes[in.RefType] {
+			return nil, oekiterrors.Newf("invalid ref_type %q (all|branch|tag)", in.RefType)
+		}
+		return tc.GetCommitRefs(ctx, in.Owner, in.Repo, in.SHA, tencentcode.CommitRefType(in.RefType))
+	})
+}
+
+// registerMRReviewTools closes the review-gap face: native code review
+// title/description update + changed-files read, and the MR review workflow's
+// get/submit/reopen/cancel quartet. All four writes are RiskWrite —
+// cancel_mr_review stays out of the high-risk prefix table because
+// reopen_mr_review is its explicit reversible pair.
+func registerMRReviewTools(s *mcp.Server, st *state) {
+	tc, ok := st.p.(tencentcode.TencentCodeExtras)
+	if !ok {
+		return
+	}
+
+	add(s, st, "update_code_review", "Update code review", "Update a 工蜂-native code review's title and description (both fields are submitted as given; an omitted field overwrites with empty).", true, func(ctx context.Context, in struct {
+		Owner       string `json:"owner"`
+		Repo        string `json:"repo"`
+		ReviewID    int    `json:"review_id" jsonschema:"native code review ID"`
+		Title       string `json:"title,omitempty"`
+		Description string `json:"description,omitempty"`
+	}) (*tencentcode.CodeReview, error) {
+		return tc.UpdateCodeReview(ctx, in.Owner, in.Repo, in.ReviewID, tencentcode.UpdateCodeReviewOptions{
+			Title: in.Title, Description: in.Description,
+		})
+	})
+
+	add(s, st, "get_code_review_changed_files", "Get code review changed files", "List the files changed by a 工蜂-native code review, with patch text per file.", false, func(ctx context.Context, in struct {
+		Owner    string `json:"owner"`
+		Repo     string `json:"repo"`
+		ReviewID int    `json:"review_id" jsonschema:"native code review ID"`
+	}) ([]*model.ChangedFile, error) {
+		return tc.GetCodeReviewChangedFiles(ctx, in.Owner, in.Repo, in.ReviewID)
+	})
+
+	add(s, st, "get_mr_review", "Get MR review", "Fetch the review state of one merge request (工蜂 MR review workflow, distinct from the native /review face).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		MRID  int    `json:"mr_id" jsonschema:"merge request number"`
+	}) (*tencentcode.MRReview, error) {
+		return tc.GetMRReview(ctx, in.Owner, in.Repo, in.MRID)
+	})
+
+	add(s, st, "submit_mr_review", "Submit MR review verdict", "Submit a reviewer verdict on a merge request's review workflow (工蜂). event 词表边界校验: approve|comment|require_change|deny.", true, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		MRID    int    `json:"mr_id" jsonschema:"merge request number"`
+		Event   string `json:"event" jsonschema:"approve|comment|require_change|deny"`
+		Summary string `json:"summary,omitempty"`
+	}) (map[string]any, error) {
+		event, err := parseReviewerEvent(in.Event)
+		if err != nil {
+			return nil, err
+		}
+		if err := tc.SubmitMRReview(ctx, in.Owner, in.Repo, in.MRID,
+			tencentcode.SubmitReviewOptions{Event: event, Summary: in.Summary}); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "reopen_mr_review", "Reopen MR review", "Reopen a cancelled merge request review (the reverse of cancel_mr_review).", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		MRID  int    `json:"mr_id" jsonschema:"merge request number"`
+	}) (map[string]any, error) {
+		if err := tc.ReopenMRReview(ctx, in.Owner, in.Repo, in.MRID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "cancel_mr_review", "Cancel MR review", "Cancel an in-progress merge request review (工蜂 MR review workflow); the cancellation is reversible — reopen_mr_review restores the review.", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		MRID  int    `json:"mr_id" jsonschema:"merge request number"`
+	}) (map[string]any, error) {
+		if err := tc.CancelMRReview(ctx, in.Owner, in.Repo, in.MRID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
 }
