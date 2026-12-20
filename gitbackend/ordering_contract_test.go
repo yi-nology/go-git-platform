@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 )
 
@@ -29,7 +30,10 @@ func TestOrderingContract_ListLocalBranches_Alphabetical(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListLocalBranches: %v", err)
 			}
-			want := []string{"alpha", "master", "mid", "zeta"}
+			// git init 的默认分支名随环境（main / master）而变，契约是字母序
+			// ⇒ 期望值按当前默认分支名拼出来再排序，别把 CI 的 master 写死。
+			want := []string{"alpha", currentBranch(t, repo), "mid", "zeta"}
+			sort.Strings(want)
 			if len(bs) != len(want) {
 				t.Fatalf("expected %d branches, got %d: %v", len(want), len(bs), bs)
 			}
@@ -112,7 +116,8 @@ func TestOrderingContract_ListRemoteBranches_Alphabetical(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ListRemoteBranches: %v", err)
 			}
-			want := []string{"alpha", "master", "mid", "zeta"}
+			want := []string{"alpha", currentBranch(t, repo), "mid", "zeta"}
+			sort.Strings(want)
 			if len(bs) != len(want) {
 				t.Fatalf("expected %d remote branches, got %d: %v", len(want), len(bs), bs)
 			}
