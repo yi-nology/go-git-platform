@@ -56,6 +56,22 @@ type fakeTC struct {
 	mrSubmit       tencentcode.SubmitReviewOptions
 	mrReopened     int
 	mrCancelled    int
+	// notes face
+	mrNoteCreatedID     int
+	mrNoteCreateOpts    tencentcode.CreateMRNoteOptions
+	mrNoteListID        int
+	mrNoteListPage      int
+	mrNoteListPer       int
+	mrNoteGotMR         int
+	mrNoteGotNote       int
+	mrNoteUpdatedMR     int
+	mrNoteUpdatedNote   int
+	mrNoteUpdateOpts    tencentcode.UpdateMRNoteOptions
+	issueNoteCreatedID  int
+	issueNoteCreateOpts tencentcode.CreateIssueNoteOptions
+	issueNoteListID     int
+	issueNoteListPage   int
+	issueNoteListPer    int
 }
 
 func (f *fakeTC) GetRepoTree(ctx context.Context, owner, repo, path, ref string, recursive bool) ([]*tencentcode.TreeEntryNode, error) {
@@ -132,6 +148,39 @@ func (f *fakeTC) ReopenMRReview(ctx context.Context, owner, repo string, mrNumbe
 func (f *fakeTC) CancelMRReview(ctx context.Context, owner, repo string, mrNumber int) error {
 	f.mrCancelled = mrNumber
 	return nil
+}
+
+func (f *fakeTC) CreateMRNote(ctx context.Context, owner, repo string, mrIID int, opts tencentcode.CreateMRNoteOptions) (*tencentcode.MRNote, error) {
+	f.mrNoteCreatedID = mrIID
+	f.mrNoteCreateOpts = opts
+	return &tencentcode.MRNote{ID: 11, Body: opts.Body}, nil
+}
+
+func (f *fakeTC) ListMRNotes(ctx context.Context, owner, repo string, mrIID int, page, perPage int) ([]*tencentcode.MRNote, error) {
+	f.mrNoteListID, f.mrNoteListPage, f.mrNoteListPer = mrIID, page, perPage
+	return []*tencentcode.MRNote{{ID: 1, Body: "hi"}}, nil
+}
+
+func (f *fakeTC) GetMRNote(ctx context.Context, owner, repo string, mrIID, noteID int) (*tencentcode.MRNote, error) {
+	f.mrNoteGotMR, f.mrNoteGotNote = mrIID, noteID
+	return &tencentcode.MRNote{ID: noteID, Body: "note"}, nil
+}
+
+func (f *fakeTC) UpdateMRNote(ctx context.Context, owner, repo string, mrIID, noteID int, opts tencentcode.UpdateMRNoteOptions) (*tencentcode.MRNote, error) {
+	f.mrNoteUpdatedMR, f.mrNoteUpdatedNote = mrIID, noteID
+	f.mrNoteUpdateOpts = opts
+	return &tencentcode.MRNote{ID: noteID, Body: opts.Body}, nil
+}
+
+func (f *fakeTC) CreateIssueNote(ctx context.Context, owner, repo string, issueID int, opts tencentcode.CreateIssueNoteOptions) (*tencentcode.IssueNote, error) {
+	f.issueNoteCreatedID = issueID
+	f.issueNoteCreateOpts = opts
+	return &tencentcode.IssueNote{ID: 12, Body: opts.Body}, nil
+}
+
+func (f *fakeTC) ListIssueNotes(ctx context.Context, owner, repo string, issueID int, page, perPage int) ([]*tencentcode.IssueNote, error) {
+	f.issueNoteListID, f.issueNoteListPage, f.issueNoteListPer = issueID, page, perPage
+	return []*tencentcode.IssueNote{{ID: 2, Body: "yo"}}, nil
 }
 
 func (f *fakeTC) ListCodeReviews(ctx context.Context, owner, repo string, opts tencentcode.ListCodeReviewsOptions) ([]*tencentcode.CodeReview, error) {
@@ -236,6 +285,9 @@ func TestTencentCodeToolsetMounting(t *testing.T) {
 		"create_commit_comment", "get_commit_refs",
 		"update_code_review", "get_code_review_changed_files", "get_mr_review",
 		"submit_mr_review", "reopen_mr_review", "cancel_mr_review",
+		// notes face
+		"create_mr_note", "list_mr_notes", "get_mr_note", "update_mr_note",
+		"create_issue_note", "list_issue_notes",
 	} {
 		if !names[want] {
 			t.Errorf("tool %q not mounted (have %v)", want, names)
@@ -247,7 +299,7 @@ func TestTencentCodeToolsetMounting(t *testing.T) {
 // that does not implement TencentCodeExtras mounts none of the tools.
 func TestTencentCodeToolsetSkippedOnOtherPlatforms(t *testing.T) {
 	names := listTools(t, connect(t, fakeProvider{caps: provider.CapabilitySet{}}, Options{}))
-	for _, absent := range []string{"list_code_reviews", "set_issue_subscription", "list_user_issues"} {
+	for _, absent := range []string{"list_code_reviews", "set_issue_subscription", "list_user_issues", "create_mr_note"} {
 		if names[absent] {
 			t.Errorf("tool %q mounted without TencentCodeExtras", absent)
 		}
@@ -324,7 +376,8 @@ func TestTencentCodeReadOnlyDropsMutations(t *testing.T) {
 	for _, absent := range []string{"create_code_review", "submit_code_review", "reopen_code_review",
 		"set_issue_subscription", "set_mr_subscription",
 		"create_commit_comment", "update_code_review",
-		"submit_mr_review", "reopen_mr_review", "cancel_mr_review"} {
+		"submit_mr_review", "reopen_mr_review", "cancel_mr_review",
+		"create_mr_note", "update_mr_note", "create_issue_note"} {
 		if names[absent] {
 			t.Errorf("mutating tool %q mounted in read-only mode", absent)
 		}
@@ -333,7 +386,8 @@ func TestTencentCodeReadOnlyDropsMutations(t *testing.T) {
 		"get_issue_subscription", "get_mr_subscription",
 		"get_repo_tree", "get_raw_file", "get_blob", "get_commit_raw_file",
 		"get_branch", "get_commit_diff", "list_commit_comments", "get_commit_refs",
-		"get_code_review_changed_files", "get_mr_review"} {
+		"get_code_review_changed_files", "get_mr_review",
+		"list_mr_notes", "get_mr_note", "list_issue_notes"} {
 		if !names[want] {
 			t.Errorf("read tool %q missing in read-only mode", want)
 		}
@@ -986,5 +1040,162 @@ func TestTencentCodeMRReviewGapTools(t *testing.T) {
 	}
 	if ftc.mrSubmitNumber != before {
 		t.Errorf("invalid event reached the backend (mr=%d)", ftc.mrSubmitNumber)
+	}
+}
+
+// TestTencentCodeNoteTools pins the MR/issue comment face: create_mr_note's
+// optional anchor fields pass through onto CreateMRNoteOptions only when
+// non-empty, the two list tools clamp pagination at the tool boundary,
+// get/update carry the note identity verbatim, create_issue_note maps body
+// 1:1, and an empty body fails locally as a readable IsError outcome on all
+// three write tools (never a protocol error, never a wire round trip).
+func TestTencentCodeNoteTools(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+	ctx := context.Background()
+
+	// create_mr_note: full optional-field passthrough.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_mr_note",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "mr_id": 5, "body": "LGTM except line 12",
+			"path": "a.go", "line": "12", "line_type": "new", "reviewer_state": "approving",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("create_mr_note: %v %v", err, res.Content)
+	}
+	want := tencentcode.CreateMRNoteOptions{
+		Body: "LGTM except line 12", Path: "a.go", Line: "12",
+		LineType: "new", ReviewerState: "approving",
+	}
+	if ftc.mrNoteCreatedID != 5 || ftc.mrNoteCreateOpts != want {
+		t.Errorf("CreateMRNote got mr=%d opts=%+v, want mr=5 %+v", ftc.mrNoteCreatedID, ftc.mrNoteCreateOpts, want)
+	}
+
+	// Optional fields omitted: they must not leak into the options as
+	// non-empty strings (the adapter only forwards non-empty fields).
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "create_mr_note",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "body": "general comment"},
+	}); err != nil || res.IsError {
+		t.Fatalf("create_mr_note plain: %v %v", err, res.Content)
+	}
+	plain := tencentcode.CreateMRNoteOptions{Body: "general comment"}
+	if ftc.mrNoteCreateOpts != plain {
+		t.Errorf("CreateMRNote plain got opts=%+v, want %+v", ftc.mrNoteCreateOpts, plain)
+	}
+
+	// list_mr_notes: identity + pagination clamp (page 0 → 1, per_page 1000 → MaxPerPage).
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_mr_notes",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "page": 3, "per_page": 1000},
+	}); err != nil {
+		t.Fatalf("list_mr_notes: %v", err)
+	}
+	if ftc.mrNoteListID != 5 || ftc.mrNoteListPage != 3 || ftc.mrNoteListPer != provider.MaxPerPage {
+		t.Errorf("ListMRNotes got mr=%d page=%d per_page=%d, want mr=5 page=3 per_page=%d",
+			ftc.mrNoteListID, ftc.mrNoteListPage, ftc.mrNoteListPer, provider.MaxPerPage)
+	}
+
+	// get_mr_note: identity verbatim.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_mr_note",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "note_id": 77},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_mr_note: %v %v", err, res.Content)
+	}
+	if ftc.mrNoteGotMR != 5 || ftc.mrNoteGotNote != 77 {
+		t.Errorf("GetMRNote got mr=%d note=%d, want mr=5 note=77", ftc.mrNoteGotMR, ftc.mrNoteGotNote)
+	}
+
+	// update_mr_note: body + identity.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_mr_note",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "mr_id": 5, "note_id": 77, "body": "revised: also line 13",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("update_mr_note: %v %v", err, res.Content)
+	}
+	if ftc.mrNoteUpdatedMR != 5 || ftc.mrNoteUpdatedNote != 77 || ftc.mrNoteUpdateOpts.Body != "revised: also line 13" {
+		t.Errorf("UpdateMRNote got mr=%d note=%d opts=%+v, want mr=5 note=77 body=revised",
+			ftc.mrNoteUpdatedMR, ftc.mrNoteUpdatedNote, ftc.mrNoteUpdateOpts)
+	}
+
+	// create_issue_note: body 1:1.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "create_issue_note",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "issue_id": 9, "body": "reproduced on v2"},
+	}); err != nil || res.IsError {
+		t.Fatalf("create_issue_note: %v %v", err, res.Content)
+	}
+	if ftc.issueNoteCreatedID != 9 || ftc.issueNoteCreateOpts.Body != "reproduced on v2" {
+		t.Errorf("CreateIssueNote got issue=%d opts=%+v, want issue=9 body set",
+			ftc.issueNoteCreatedID, ftc.issueNoteCreateOpts)
+	}
+
+	// list_issue_notes: identity + clamp (omitted page → 1, omitted per_page → default 30).
+	if _, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_issue_notes",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "issue_id": 9},
+	}); err != nil {
+		t.Fatalf("list_issue_notes: %v", err)
+	}
+	if ftc.issueNoteListID != 9 || ftc.issueNoteListPage != 1 || ftc.issueNoteListPer != 30 {
+		t.Errorf("ListIssueNotes got issue=%d page=%d per_page=%d, want issue=9 page=1 per_page=30",
+			ftc.issueNoteListID, ftc.issueNoteListPage, ftc.issueNoteListPer)
+	}
+
+	// Empty body: readable IsError outcome on all three write tools, with no
+	// wire round trip — each failing call carries a fresh identity, so the
+	// recorded counters must stay at their earlier successful values.
+	for _, tc := range []struct {
+		name    string
+		tool    string
+		untouch int
+		touched *int
+		args    map[string]any
+	}{
+		{
+			name:    "create_mr_note empty body",
+			tool:    "create_mr_note",
+			untouch: 5, // from the successful create above
+			touched: &ftc.mrNoteCreatedID,
+			args:    map[string]any{"owner": "o", "repo": "r", "mr_id": 50, "body": ""},
+		},
+		{
+			name:    "update_mr_note empty body",
+			tool:    "update_mr_note",
+			untouch: 5,
+			touched: &ftc.mrNoteUpdatedMR,
+			args:    map[string]any{"owner": "o", "repo": "r", "mr_id": 50, "note_id": 770, "body": ""},
+		},
+		{
+			name:    "create_issue_note empty body",
+			tool:    "create_issue_note",
+			untouch: 9,
+			touched: &ftc.issueNoteCreatedID,
+			args:    map[string]any{"owner": "o", "repo": "r", "issue_id": 90, "body": ""},
+		},
+	} {
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Errorf("%s: protocol error: %v", tc.name, err)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("%s: must be a tool error, got %v", tc.name, res.Content)
+			continue
+		}
+		if text := toolErrorText(res); !strings.Contains(text, "body is required") {
+			t.Errorf("%s: error text %q does not name the rule", tc.name, text)
+		}
+		if *tc.touched != tc.untouch {
+			t.Errorf("%s: reached the backend (counter = %d, want %d)", tc.name, *tc.touched, tc.untouch)
+		}
 	}
 }

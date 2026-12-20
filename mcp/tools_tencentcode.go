@@ -197,6 +197,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	registerRepoReadTools(s, st)
 	registerCommitReadTools(s, st)
 	registerMRReviewTools(s, st)
+	registerNoteTools(s, st)
 }
 
 // registerReviewReviewerTools mounts the reviewer invite/remove pairs for
@@ -557,5 +558,98 @@ func registerMRReviewTools(s *mcp.Server, st *state) {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
+	})
+}
+
+// registerNoteTools mounts the MR/issue comment face (工蜂 notes). MR notes
+// get the full CRUD-minus-delete quartet (create/list/get/update — a review
+// comment is drafted, re-read and revised in one agent session), while the
+// issue face keeps list+create: get/update single-issue notes stay in the
+// CLI domain. Empty body fails locally at this boundary (readable tool
+// error) instead of a wire round trip. Split out of registerTencentCode to
+// stay within the gocyclo budget.
+func registerNoteTools(s *mcp.Server, st *state) {
+	tc, ok := st.p.(tencentcode.TencentCodeExtras)
+	if !ok {
+		return
+	}
+
+	type createMRNoteIn struct {
+		Owner         string `json:"owner"`
+		Repo          string `json:"repo"`
+		MRID          int    `json:"mr_id" jsonschema:"merge request number"`
+		Body          string `json:"body" jsonschema:"comment text (required, non-empty)"`
+		Path          string `json:"path,omitempty" jsonschema:"file path anchoring a review comment to one diff line"`
+		Line          string `json:"line,omitempty" jsonschema:"line anchor for a review comment; 平台 wire 收字符串,原样透传"`
+		LineType      string `json:"line_type,omitempty" jsonschema:"diff side the line anchor refers to; 官方文档未列可选值(commit 评论同位字段用 old|new)"`
+		ReviewerState string `json:"reviewer_state,omitempty" jsonschema:"reviewer verdict carried on the comment; 官方文档未列可选值,原样透传"`
+	}
+	add(s, st, "create_mr_note", "Create MR note", "Comment on a merge request, optionally anchoring the comment to one diff line (path + line + line_type) as a review comment.", true, func(ctx context.Context, in createMRNoteIn) (*tencentcode.MRNote, error) {
+		if in.Body == "" {
+			return nil, oekiterrors.Newf("body is required")
+		}
+		return tc.CreateMRNote(ctx, in.Owner, in.Repo, in.MRID, tencentcode.CreateMRNoteOptions{
+			Body:          in.Body,
+			Path:          in.Path,
+			Line:          in.Line,
+			LineType:      in.LineType,
+			ReviewerState: in.ReviewerState,
+		})
+	})
+
+	add(s, st, "list_mr_notes", "List MR notes", "List one page of a merge request's comments (per_page 1-100, default 30).", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		MRID    int    `json:"mr_id" jsonschema:"merge request number"`
+		Page    int    `json:"page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
+	}) ([]*tencentcode.MRNote, error) {
+		return tc.ListMRNotes(ctx, in.Owner, in.Repo, in.MRID, pageNum(in.Page), perPage(in.PerPage))
+	})
+
+	add(s, st, "get_mr_note", "Get MR note", "Fetch one merge request comment by ID.", false, func(ctx context.Context, in struct {
+		Owner  string `json:"owner"`
+		Repo   string `json:"repo"`
+		MRID   int    `json:"mr_id" jsonschema:"merge request number"`
+		NoteID int    `json:"note_id" jsonschema:"comment ID (from list_mr_notes)"`
+	}) (*tencentcode.MRNote, error) {
+		return tc.GetMRNote(ctx, in.Owner, in.Repo, in.MRID, in.NoteID)
+	})
+
+	add(s, st, "update_mr_note", "Update MR note", "Edit a merge request comment's body.", true, func(ctx context.Context, in struct {
+		Owner  string `json:"owner"`
+		Repo   string `json:"repo"`
+		MRID   int    `json:"mr_id" jsonschema:"merge request number"`
+		NoteID int    `json:"note_id" jsonschema:"comment ID (from list_mr_notes)"`
+		Body   string `json:"body" jsonschema:"replacement comment text (required, non-empty)"`
+	}) (*tencentcode.MRNote, error) {
+		if in.Body == "" {
+			return nil, oekiterrors.Newf("body is required")
+		}
+		return tc.UpdateMRNote(ctx, in.Owner, in.Repo, in.MRID, in.NoteID,
+			tencentcode.UpdateMRNoteOptions{Body: in.Body})
+	})
+
+	add(s, st, "create_issue_note", "Create issue note", "Comment on an issue.", true, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		IssueID int    `json:"issue_id" jsonschema:"platform-global issue ID"`
+		Body    string `json:"body" jsonschema:"comment text (required, non-empty)"`
+	}) (*tencentcode.IssueNote, error) {
+		if in.Body == "" {
+			return nil, oekiterrors.Newf("body is required")
+		}
+		return tc.CreateIssueNote(ctx, in.Owner, in.Repo, in.IssueID,
+			tencentcode.CreateIssueNoteOptions{Body: in.Body})
+	})
+
+	add(s, st, "list_issue_notes", "List issue notes", "List one page of an issue's comments (per_page 1-100, default 30).", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		IssueID int    `json:"issue_id" jsonschema:"platform-global issue ID"`
+		Page    int    `json:"page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
+	}) ([]*tencentcode.IssueNote, error) {
+		return tc.ListIssueNotes(ctx, in.Owner, in.Repo, in.IssueID, pageNum(in.Page), perPage(in.PerPage))
 	})
 }
