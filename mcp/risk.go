@@ -39,7 +39,9 @@ var highRiskTools = map[string]bool{
 	"delete_webhook":                 true, // permanent deletion
 	"add_protected_branch_member":    true, // grants protected-branch write access
 	"merge_cr":                       true, // irreversible merge on the server
+	"remove_code_reviewer":           true, // revokes a code-review reviewer assignment
 	"remove_collaborator":            true, // revokes access
+	"remove_mr_reviewer":             true, // revokes an MR reviewer assignment (weakens review constraints)
 	"remove_protected_branch_member": true, // weakens a protection rule
 	"sync_fork":                      true, // merges upstream history into the fork
 	"update_protected_branch_member": true, // changes protected-branch access level

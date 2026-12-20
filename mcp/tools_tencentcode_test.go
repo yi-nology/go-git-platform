@@ -16,14 +16,22 @@ import (
 // touch is real.
 type fakeTC struct {
 	tencentcode.TencentCodeExtras
-	issueSubscribed  bool
-	submitEvent      tencentcode.ReviewerEvent
-	created          tencentcode.CreateCodeReviewOptions
-	userIssuesOpts   tencentcode.ListUserIssuesOptions
-	milestonePerPage int
-	memberAdded      tencentcode.ProtectedBranchMemberOptions
-	memberUpdated    tencentcode.ProtectedBranchMemberOptions
-	memberRemovedID  int
+	issueSubscribed     bool
+	submitEvent         tencentcode.ReviewerEvent
+	created             tencentcode.CreateCodeReviewOptions
+	userIssuesOpts      tencentcode.ListUserIssuesOptions
+	milestonePerPage    int
+	memberAdded         tencentcode.ProtectedBranchMemberOptions
+	memberUpdated       tencentcode.ProtectedBranchMemberOptions
+	memberRemovedID     int
+	mrInvitedNumber     int
+	mrInvitedOpts       tencentcode.InviteReviewerOptions
+	mrRemovedNumber     int
+	mrRemovedReviewer   int
+	codeInvitedID       int
+	codeInvitedOpts     tencentcode.InviteReviewerOptions
+	codeRemovedID       int
+	codeRemovedReviewer string
 }
 
 func (f *fakeTC) ListCodeReviews(ctx context.Context, owner, repo string, opts tencentcode.ListCodeReviewsOptions) ([]*tencentcode.CodeReview, error) {
@@ -83,6 +91,30 @@ func (f *fakeTC) RemoveProtectedBranchMember(ctx context.Context, owner, repo, b
 	return nil
 }
 
+func (f *fakeTC) InviteMRReviewer(ctx context.Context, owner, repo string, mrNumber int, opts tencentcode.InviteReviewerOptions) error {
+	f.mrInvitedNumber = mrNumber
+	f.mrInvitedOpts = opts
+	return nil
+}
+
+func (f *fakeTC) RemoveMRReviewer(ctx context.Context, owner, repo string, mrNumber int, reviewerID int) error {
+	f.mrRemovedNumber = mrNumber
+	f.mrRemovedReviewer = reviewerID
+	return nil
+}
+
+func (f *fakeTC) InviteCodeReviewer(ctx context.Context, owner, repo string, reviewID int, opts tencentcode.InviteReviewerOptions) error {
+	f.codeInvitedID = reviewID
+	f.codeInvitedOpts = opts
+	return nil
+}
+
+func (f *fakeTC) RemoveCodeReviewer(ctx context.Context, owner, repo string, reviewID int, reviewerID string) error {
+	f.codeRemovedID = reviewID
+	f.codeRemovedReviewer = reviewerID
+	return nil
+}
+
 func TestTencentCodeToolsetMounting(t *testing.T) {
 	p := struct {
 		*fakeTC
@@ -93,6 +125,8 @@ func TestTencentCodeToolsetMounting(t *testing.T) {
 	for _, want := range []string{
 		"list_code_reviews", "get_code_review", "create_code_review",
 		"submit_code_review", "reopen_code_review",
+		"invite_mr_reviewer", "remove_mr_reviewer",
+		"invite_code_reviewer", "remove_code_reviewer",
 		"list_user_issues", "list_milestone_issues",
 		"get_issue_subscription", "set_issue_subscription",
 		"get_mr_subscription", "set_mr_subscription",
@@ -389,6 +423,160 @@ func TestProtectedBranchMemberModesPinned(t *testing.T) {
 		}
 		if !names["list_protected_branch_members"] {
 			t.Errorf("read tool list_protected_branch_members missing under %s", tc.label)
+		}
+	}
+}
+
+// TestReviewerManagementTools pins the invite/remove reviewer pair on both
+// the MR review workflow and the native code review: option passthrough
+// (comma-separated ids travel verbatim on the code face), the official-docs
+// "at least one of reviewer_id / necessary_reviewer_id" rule surfacing as a
+// readable tool error that names both parameters, and the remove-side
+// reviewer identity checks.
+func TestReviewerManagementTools(t *testing.T) {
+	ftc := &fakeTC{}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "invite_mr_reviewer",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "mr_id": 5,
+			"reviewer_id": "42", "necessary_reviewer_id": "7",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("invite_mr_reviewer: %v %v", err, res.Content)
+	}
+	if ftc.mrInvitedNumber != 5 || ftc.mrInvitedOpts.ReviewerID != "42" || ftc.mrInvitedOpts.NecessaryReviewerID != "7" {
+		t.Errorf("InviteMRReviewer got mr=%d opts=%+v, want mr=5 reviewer=42 necessary=7",
+			ftc.mrInvitedNumber, ftc.mrInvitedOpts)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "invite_code_reviewer",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "review_id": 8, "reviewer_id": "42,43",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("invite_code_reviewer: %v %v", err, res.Content)
+	}
+	if ftc.codeInvitedID != 8 || ftc.codeInvitedOpts.ReviewerID != "42,43" {
+		t.Errorf("InviteCodeReviewer got review=%d opts=%+v, want review=8 reviewer=42,43",
+			ftc.codeInvitedID, ftc.codeInvitedOpts)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "remove_mr_reviewer",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "reviewer_id": 42},
+	}); err != nil || res.IsError {
+		t.Fatalf("remove_mr_reviewer: %v %v", err, res.Content)
+	}
+	if ftc.mrRemovedNumber != 5 || ftc.mrRemovedReviewer != 42 {
+		t.Errorf("RemoveMRReviewer got mr=%d reviewer=%d, want mr=5 reviewer=42",
+			ftc.mrRemovedNumber, ftc.mrRemovedReviewer)
+	}
+
+	if res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "remove_code_reviewer",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "review_id": 8, "reviewer_id": "42"},
+	}); err != nil || res.IsError {
+		t.Fatalf("remove_code_reviewer: %v %v", err, res.Content)
+	}
+	if ftc.codeRemovedID != 8 || ftc.codeRemovedReviewer != "42" {
+		t.Errorf("RemoveCodeReviewer got review=%d reviewer=%q, want review=8 reviewer=42",
+			ftc.codeRemovedID, ftc.codeRemovedReviewer)
+	}
+
+	// Tool-boundary validation: every malformed call is a readable IsError
+	// outcome (never a protocol error, never a wire round trip).
+	for _, tc := range []struct {
+		name     string
+		tool     string
+		argument map[string]any
+		wantText string
+	}{
+		{
+			name:     "mr invite with neither id",
+			tool:     "invite_mr_reviewer",
+			argument: map[string]any{"owner": "o", "repo": "r", "mr_id": 5},
+			wantText: "necessary_reviewer_id",
+		},
+		{
+			name:     "code invite with neither id",
+			tool:     "invite_code_reviewer",
+			argument: map[string]any{"owner": "o", "repo": "r", "review_id": 8},
+			wantText: "necessary_reviewer_id",
+		},
+		{
+			name:     "mr remove with zero reviewer_id",
+			tool:     "remove_mr_reviewer",
+			argument: map[string]any{"owner": "o", "repo": "r", "mr_id": 5, "reviewer_id": 0},
+			wantText: "reviewer_id",
+		},
+		{
+			name:     "code remove with empty reviewer_id",
+			tool:     "remove_code_reviewer",
+			argument: map[string]any{"owner": "o", "repo": "r", "review_id": 8, "reviewer_id": ""},
+			wantText: "reviewer_id",
+		},
+	} {
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: tc.tool, Arguments: tc.argument,
+		})
+		if err != nil {
+			t.Errorf("%s: protocol error: %v", tc.name, err)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("%s: must be a tool error, got %v", tc.name, res.Content)
+			continue
+		}
+		if text := toolErrorText(res); !strings.Contains(text, tc.wantText) {
+			t.Errorf("%s: error text %q does not mention %q", tc.name, text, tc.wantText)
+		}
+	}
+}
+
+// TestReviewerManagementModesPinned pins the risk split: ReadOnly removes
+// all four writes; DenyHighRisk removes only the two remove_* tools (they
+// revoke review assignments) and keeps the reversible invite_* pair.
+func TestReviewerManagementModesPinned(t *testing.T) {
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: &fakeTC{}}
+
+	for _, tc := range []struct {
+		label   string
+		opts    Options
+		absent  []string
+		present []string
+	}{
+		{
+			label:  "ReadOnly",
+			opts:   Options{ReadOnly: true},
+			absent: []string{"invite_mr_reviewer", "remove_mr_reviewer", "invite_code_reviewer", "remove_code_reviewer"},
+		},
+		{
+			label:   "DenyHighRisk",
+			opts:    Options{DenyHighRisk: true},
+			absent:  []string{"remove_mr_reviewer", "remove_code_reviewer"},
+			present: []string{"invite_mr_reviewer", "invite_code_reviewer"},
+		},
+	} {
+		names := listTools(t, connect(t, p, tc.opts))
+		for _, absent := range tc.absent {
+			if names[absent] {
+				t.Errorf("tool %q mounted under %s", absent, tc.label)
+			}
+		}
+		for _, want := range tc.present {
+			if !names[want] {
+				t.Errorf("tool %q missing under %s", want, tc.label)
+			}
 		}
 	}
 }

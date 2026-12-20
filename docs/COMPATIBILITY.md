@@ -97,6 +97,8 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   tidy check 与已提交 go.sum 不一致[goproxy.cn 传输中断后半次 tidy 的
   残局——go.sum 残留 jsonschema-go v0.4.3 与 go-sdk v1.9.1 正式版四行
   旧哈希]，tag 已被代理锁定 append-only 不可重打，v1.16.0 承接重发）、
+  `mcp/v1.17.0 → SDK v1.15.2`（评审人管理轮：invite/remove × MR/code
+  review 4 工具；invite=RiskWrite 可逆、remove=前缀纪律入高危表）、
   `mcp/v1.16.0 → SDK v1.15.0`（logx 深度集成轮：调用级结构化日志/协议内
   桥/--log-level——**Release 未产出**：tag 打在 rebase 前的本地提交上，
   其祖先不在远端 main（并行会话同窗合入 PR #212 同内容 tidy 修复致
