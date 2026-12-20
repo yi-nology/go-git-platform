@@ -2270,6 +2270,8 @@ func (t *Provider) AddProtectedBranchMember(ctx context.Context, owner, repo, br
 func (t *Provider) CancelMRReview(ctx context.Context, owner, repo string, mrNumber int) error
 func (t *Provider) CreateCodeReview(ctx context.Context, owner, repo string, opts CreateCodeReviewOptions) (*CodeReview, error)
 func (t *Provider) CreateCommitComment(ctx context.Context, owner, repo, sha string, opts CreateCommitCommentOptions) (*CommitComment, error)
+func (t *Provider) CreateIssueNote(ctx context.Context, owner, repo string, issueID int, opts CreateIssueNoteOptions) (*IssueNote, error)
+func (t *Provider) CreateMRNote(ctx context.Context, owner, repo string, mrIID int, opts CreateMRNoteOptions) (*MRNote, error)
 func (t *Provider) DownloadCompareChangedFiles(ctx context.Context, owner, repo, from, to string, w io.Writer) error
 func (t *Provider) GetBlob(ctx context.Context, owner, repo, sha string) ([]byte, error)
 func (t *Provider) GetBranch(ctx context.Context, owner, repo, branch string) (*BranchInfo, error)
@@ -2279,6 +2281,8 @@ func (t *Provider) GetCodeReviewChangedFiles(ctx context.Context, owner, repo st
 func (t *Provider) GetCommitDiff(ctx context.Context, owner, repo, sha string, opts CommitDiffOptions) ([]*model.ChangedFile, error)
 func (t *Provider) GetCommitRawFile(ctx context.Context, owner, repo, sha, path string) ([]byte, error)
 func (t *Provider) GetCommitRefs(ctx context.Context, owner, repo, sha string, refType CommitRefType) (*CommitRefs, error)
+func (t *Provider) GetIssueNote(ctx context.Context, owner, repo string, issueID, noteID int) (*IssueNote, error)
+func (t *Provider) GetMRNote(ctx context.Context, owner, repo string, mrIID, noteID int) (*MRNote, error)
 func (t *Provider) GetMRReview(ctx context.Context, owner, repo string, mrNumber int) (*MRReview, error)
 func (t *Provider) GetRawFile(ctx context.Context, owner, repo, ref, path string) ([]byte, error)
 func (t *Provider) GetRepoTree(ctx context.Context, owner, repo, path, ref string, recursive bool) ([]*TreeEntryNode, error)
@@ -2289,7 +2293,9 @@ func (t *Provider) ListCommitComments(ctx context.Context, owner, repo, sha stri
 func (t *Provider) ListDailyCommitStats(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*DailyCommitStat, error)
 func (t *Provider) ListDailyLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
 func (t *Provider) ListFileLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListIssueNotes(ctx context.Context, owner, repo string, issueID int, page, perPage int) ([]*IssueNote, error)
 func (t *Provider) ListLangLineDiff(ctx context.Context, owner, repo string, opts StatsQueryOptions) ([]*LineDiffStat, error)
+func (t *Provider) ListMRNotes(ctx context.Context, owner, repo string, mrIID int, page, perPage int) ([]*MRNote, error)
 func (t *Provider) ListProtectedBranchMembers(ctx context.Context, owner, repo, branch string) ([]*ProtectedBranchMember, error)
 func (t *Provider) ListUserDailyLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
 func (t *Provider) ListUserLangLineDiff(ctx context.Context, owner, repo string, userID int, opts StatsQueryOptions) ([]*LineDiffStat, error)
@@ -2304,6 +2310,8 @@ func (t *Provider) SubmitCodeReview(ctx context.Context, owner, repo string, rev
 func (t *Provider) SubmitMRReview(ctx context.Context, owner, repo string, mrNumber int, opts SubmitReviewOptions) error
 func (t *Provider) UnprotectBranch(ctx context.Context, owner, repo, branch string) error
 func (t *Provider) UpdateCodeReview(ctx context.Context, owner, repo string, reviewID int, opts UpdateCodeReviewOptions) (*CodeReview, error)
+func (t *Provider) UpdateIssueNote(ctx context.Context, owner, repo string, issueID, noteID int, opts UpdateIssueNoteOptions) (*IssueNote, error)
+func (t *Provider) UpdateMRNote(ctx context.Context, owner, repo string, mrIID, noteID int, opts UpdateMRNoteOptions) (*MRNote, error)
 func (t *Provider) UpdateProtectedBranchMember(ctx context.Context, owner, repo, branch string, userID int, opts ProtectedBranchMemberOptions) error
 func Divergences() []provider.Divergence
 func New(cfg provider.Config) (provider.Provider, error)
@@ -2387,6 +2395,16 @@ type CreateGroupOptions struct {
 	Path		string
 	Description	string
 }
+type CreateIssueNoteOptions struct {
+	Body string
+}
+type CreateMRNoteOptions struct {
+	Body		string
+	Path		string
+	Line		string
+	LineType	string
+	ReviewerState	string
+}
 type CreateTagOptions struct {
 	TagName	string
 	Ref	string
@@ -2421,6 +2439,18 @@ type GroupInfo struct {
 type InviteReviewerOptions struct {
 	ReviewerID		string
 	NecessaryReviewerID	string
+}
+type IssueNote struct {
+	ID		int		`json:"id"`
+	Body		string		`json:"body"`
+	Attachment	string		`json:"attachment"`
+	Author		*model.CRUser	`json:"author"`
+	CreatedAt	string		`json:"created_at"`
+	UpdatedAt	string		`json:"updated_at"`
+	System		bool		`json:"system"`
+
+	NoteableID	int	`json:"noteable_id"`
+	NoteableType	string	`json:"noteable_type"`
 }
 type LineDiffStat struct {
 	Day		string
@@ -2479,6 +2509,18 @@ type ListUsersOptions struct {
 	Page	int
 	PerPage	int
 	Search	string
+}
+type MRNote struct {
+	ID		int		`json:"id"`
+	Body		string		`json:"body"`
+	Attachment	string		`json:"attachment"`
+	Author		*model.CRUser	`json:"author"`
+	CreatedAt	string		`json:"created_at"`
+	UpdatedAt	string		`json:"updated_at"`
+	System		bool		`json:"system"`
+
+	NoteableID	int	`json:"noteable_id"`
+	NoteableType	string	`json:"noteable_type"`
 }
 type MRReview struct {
 	ID		int		`json:"id"`
@@ -2672,6 +2714,22 @@ type TencentCodeExtras interface {
 
 	ListMilestoneIssues(ctx context.Context, owner, repo string, milestoneID int, page, perPage int) ([]*model.Issue, error)
 
+	CreateMRNote(ctx context.Context, owner, repo string, mrIID int, opts CreateMRNoteOptions) (*MRNote, error)
+
+	ListMRNotes(ctx context.Context, owner, repo string, mrIID int, page, perPage int) ([]*MRNote, error)
+
+	GetMRNote(ctx context.Context, owner, repo string, mrIID, noteID int) (*MRNote, error)
+
+	UpdateMRNote(ctx context.Context, owner, repo string, mrIID, noteID int, opts UpdateMRNoteOptions) (*MRNote, error)
+
+	CreateIssueNote(ctx context.Context, owner, repo string, issueID int, opts CreateIssueNoteOptions) (*IssueNote, error)
+
+	ListIssueNotes(ctx context.Context, owner, repo string, issueID int, page, perPage int) ([]*IssueNote, error)
+
+	GetIssueNote(ctx context.Context, owner, repo string, issueID, noteID int) (*IssueNote, error)
+
+	UpdateIssueNote(ctx context.Context, owner, repo string, issueID, noteID int, opts UpdateIssueNoteOptions) (*IssueNote, error)
+
 	DownloadMergeRequestChangedFiles(ctx context.Context, owner, repo string, mrNumber int, w io.Writer) error
 
 	DownloadCommitReviewChangedFiles(ctx context.Context, owner, repo string, reviewID int, w io.Writer) error
@@ -2751,6 +2809,13 @@ type TreeEntryNode struct {
 type UpdateCodeReviewOptions struct {
 	Title		string
 	Description	string
+}
+type UpdateIssueNoteOptions struct {
+	Body string
+}
+type UpdateMRNoteOptions struct {
+	Body		string
+	ReviewerState	string
 }
 type UserDetailInfo struct {
 	ID		int		`json:"id"`

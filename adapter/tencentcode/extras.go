@@ -100,6 +100,29 @@ type TencentCodeExtras interface {
 	// single page; page 0 = first page).
 	ListMilestoneIssues(ctx context.Context, owner, repo string, milestoneID int, page, perPage int) ([]*model.Issue, error)
 
+	// --- Notes (MR/Issue comments) ---
+	// CreateMRNote adds a comment to a merge request; Path/Line/LineType
+	// anchor it to a diff line (review comments). The wire path is the
+	// PLURAL merge_requests/{iid}/notes — a 工蜂 quirk the SDK already
+	// encodes (do not "fix" it).
+	CreateMRNote(ctx context.Context, owner, repo string, mrIID int, opts CreateMRNoteOptions) (*MRNote, error)
+	// ListMRNotes lists one page of a merge request's comments (page 0 =
+	// platform default first page).
+	ListMRNotes(ctx context.Context, owner, repo string, mrIID int, page, perPage int) ([]*MRNote, error)
+	// GetMRNote fetches a single merge request comment by ID.
+	GetMRNote(ctx context.Context, owner, repo string, mrIID, noteID int) (*MRNote, error)
+	// UpdateMRNote edits a merge request comment's body (and optionally its
+	// reviewer state).
+	UpdateMRNote(ctx context.Context, owner, repo string, mrIID, noteID int, opts UpdateMRNoteOptions) (*MRNote, error)
+	// CreateIssueNote adds a comment to an issue.
+	CreateIssueNote(ctx context.Context, owner, repo string, issueID int, opts CreateIssueNoteOptions) (*IssueNote, error)
+	// ListIssueNotes lists one page of an issue's comments.
+	ListIssueNotes(ctx context.Context, owner, repo string, issueID int, page, perPage int) ([]*IssueNote, error)
+	// GetIssueNote fetches a single issue comment by ID.
+	GetIssueNote(ctx context.Context, owner, repo string, issueID, noteID int) (*IssueNote, error)
+	// UpdateIssueNote edits an issue comment's body.
+	UpdateIssueNote(ctx context.Context, owner, repo string, issueID, noteID int, opts UpdateIssueNoteOptions) (*IssueNote, error)
+
 	// --- Archive downloads (MR / native code review variants of
 	// DownloadCompareChangedFiles) ---
 	// DownloadMergeRequestChangedFiles streams a zip of one MR's changed
@@ -246,6 +269,65 @@ type CreateCommitCommentOptions struct {
 	Path     string
 	Line     int
 	LineType string // "old" or "new"
+}
+
+// MRNote represents a comment on a merge request (工蜂 notes wire shape;
+// the resource path is the PLURAL merge_requests/{iid}/notes).
+type MRNote struct {
+	ID         int           `json:"id"`
+	Body       string        `json:"body"`
+	Attachment string        `json:"attachment"`
+	Author     *model.CRUser `json:"author"`
+	CreatedAt  string        `json:"created_at"`
+	UpdatedAt  string        `json:"updated_at"`
+	System     bool          `json:"system"`
+	// NoteableID/NoteableType 镜像 wire 的同名字段（GitLab 族 API 命名），
+	// 非拼写错误。
+	NoteableID   int    `json:"noteable_id"`   //nolint:misspell // wire field name
+	NoteableType string `json:"noteable_type"` //nolint:misspell // wire field name
+}
+
+// CreateMRNoteOptions creates a merge request comment. Body is required;
+// Path/Line/LineType anchor a review comment to a diff line and
+// ReviewerState carries the reviewer verdict — all optional.
+type CreateMRNoteOptions struct {
+	Body          string
+	Path          string
+	Line          string
+	LineType      string // "old" or "new"
+	ReviewerState string
+}
+
+// UpdateMRNoteOptions edits a merge request comment: Body is required,
+// ReviewerState optional.
+type UpdateMRNoteOptions struct {
+	Body          string
+	ReviewerState string
+}
+
+// IssueNote represents a comment on an issue (same 工蜂 notes wire shape
+// as MRNote).
+type IssueNote struct {
+	ID         int           `json:"id"`
+	Body       string        `json:"body"`
+	Attachment string        `json:"attachment"`
+	Author     *model.CRUser `json:"author"`
+	CreatedAt  string        `json:"created_at"`
+	UpdatedAt  string        `json:"updated_at"`
+	System     bool          `json:"system"`
+	// 同 MRNote：镜像 wire 的同名字段，非拼写错误。
+	NoteableID   int    `json:"noteable_id"`   //nolint:misspell // wire field name
+	NoteableType string `json:"noteable_type"` //nolint:misspell // wire field name
+}
+
+// CreateIssueNoteOptions creates an issue comment; Body is required.
+type CreateIssueNoteOptions struct {
+	Body string
+}
+
+// UpdateIssueNoteOptions edits an issue comment; Body is required.
+type UpdateIssueNoteOptions struct {
+	Body string
 }
 
 // CommitRefType selects which refs to return for a commit.
@@ -786,6 +868,138 @@ func (t *Provider) RemoveProtectedBranchMember(ctx context.Context, owner, repo,
 }
 
 // ===========================================================================
+// Notes (MR/Issue comments)
+// ===========================================================================
+
+// CreateMRNote implements TencentCodeExtras. The wire path is the PLURAL
+// merge_requests/{iid}/notes（工蜂命名怪癖，SDK 原样编码，勿"修正"）；
+// body 必填，本地 fail-fast（同 AddProtectedBranchMember 的 typed 校验
+// 口径——零值落 wire 只会得到 4xx）。
+func (t *Provider) CreateMRNote(ctx context.Context, owner, repo string, mrIID int, opts CreateMRNoteOptions) (*MRNote, error) {
+	if opts.Body == "" {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "CreateMRNote", "%w: body is required", provider.ErrInvalidInput)
+	}
+	sdkOpts := &gongfeng.CreateMergeRequestNoteOptions{
+		Body: gongfeng.Ptr(opts.Body),
+	}
+	if opts.Path != "" {
+		sdkOpts.Path = gongfeng.Ptr(opts.Path)
+	}
+	if opts.Line != "" {
+		sdkOpts.Line = gongfeng.Ptr(opts.Line)
+	}
+	if opts.LineType != "" {
+		sdkOpts.LineType = gongfeng.Ptr(opts.LineType)
+	}
+	if opts.ReviewerState != "" {
+		sdkOpts.ReviewerState = gongfeng.Ptr(opts.ReviewerState)
+	}
+	note, _, err := t.client.Notes.CreateMergeRequestNote(ctx, pid(owner, repo), mrIID, sdkOpts)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "CreateMRNote", err)
+	}
+	return noteToMRNote(note), nil
+}
+
+// ListMRNotes implements TencentCodeExtras. page<=0 → 平台默认首页，
+// perPage<=0 → 平台默认页大小（listOptions 经 omitempty 两者皆可省略）。
+func (t *Provider) ListMRNotes(ctx context.Context, owner, repo string, mrIID int, page, perPage int) ([]*MRNote, error) {
+	sdkOpts := &gongfeng.ListMergeRequestNotesOptions{
+		ListOptions: listOptions(page, perPage),
+	}
+	notes, _, err := t.client.Notes.ListMergeRequestNotes(ctx, pid(owner, repo), mrIID, sdkOpts)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "ListMRNotes", err)
+	}
+	result := make([]*MRNote, 0, len(notes))
+	for _, n := range notes {
+		result = append(result, noteToMRNote(n))
+	}
+	return result, nil
+}
+
+// GetMRNote implements TencentCodeExtras.
+func (t *Provider) GetMRNote(ctx context.Context, owner, repo string, mrIID, noteID int) (*MRNote, error) {
+	note, _, err := t.client.Notes.GetMergeRequestNote(ctx, pid(owner, repo), mrIID, noteID)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "GetMRNote", err)
+	}
+	return noteToMRNote(note), nil
+}
+
+// UpdateMRNote implements TencentCodeExtras. body 必填（CreateMRNote 同
+// 口径）；reviewer_state 可选。
+func (t *Provider) UpdateMRNote(ctx context.Context, owner, repo string, mrIID, noteID int, opts UpdateMRNoteOptions) (*MRNote, error) {
+	if opts.Body == "" {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "UpdateMRNote", "%w: body is required", provider.ErrInvalidInput)
+	}
+	sdkOpts := &gongfeng.UpdateMergeRequestNoteOptions{
+		Body: gongfeng.Ptr(opts.Body),
+	}
+	if opts.ReviewerState != "" {
+		sdkOpts.ReviewerState = gongfeng.Ptr(opts.ReviewerState)
+	}
+	note, _, err := t.client.Notes.UpdateMergeRequestNote(ctx, pid(owner, repo), mrIID, noteID, sdkOpts)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "UpdateMRNote", err)
+	}
+	return noteToMRNote(note), nil
+}
+
+// CreateIssueNote implements TencentCodeExtras. body 必填（本地 fail-fast
+// 同 CreateMRNote）。
+func (t *Provider) CreateIssueNote(ctx context.Context, owner, repo string, issueID int, opts CreateIssueNoteOptions) (*IssueNote, error) {
+	if opts.Body == "" {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "CreateIssueNote", "%w: body is required", provider.ErrInvalidInput)
+	}
+	note, _, err := t.client.Notes.CreateIssueNote(ctx, pid(owner, repo), issueID,
+		&gongfeng.CreateIssueNoteOptions{Body: gongfeng.Ptr(opts.Body)})
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "CreateIssueNote", err)
+	}
+	return noteToIssueNote(note), nil
+}
+
+// ListIssueNotes implements TencentCodeExtras.
+func (t *Provider) ListIssueNotes(ctx context.Context, owner, repo string, issueID int, page, perPage int) ([]*IssueNote, error) {
+	sdkOpts := &gongfeng.ListIssueNotesOptions{
+		ListOptions: listOptions(page, perPage),
+	}
+	notes, _, err := t.client.Notes.ListIssueNotes(ctx, pid(owner, repo), issueID, sdkOpts)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "ListIssueNotes", err)
+	}
+	result := make([]*IssueNote, 0, len(notes))
+	for _, n := range notes {
+		result = append(result, noteToIssueNote(n))
+	}
+	return result, nil
+}
+
+// GetIssueNote implements TencentCodeExtras.
+func (t *Provider) GetIssueNote(ctx context.Context, owner, repo string, issueID, noteID int) (*IssueNote, error) {
+	note, _, err := t.client.Notes.GetIssueNote(ctx, pid(owner, repo), issueID, noteID)
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "GetIssueNote", err)
+	}
+	return noteToIssueNote(note), nil
+}
+
+// UpdateIssueNote implements TencentCodeExtras. body 必填（唯一字段，本地
+// fail-fast 同 CreateIssueNote）。
+func (t *Provider) UpdateIssueNote(ctx context.Context, owner, repo string, issueID, noteID int, opts UpdateIssueNoteOptions) (*IssueNote, error) {
+	if opts.Body == "" {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "UpdateIssueNote", "%w: body is required", provider.ErrInvalidInput)
+	}
+	note, _, err := t.client.Notes.UpdateIssueNote(ctx, pid(owner, repo), issueID, noteID,
+		&gongfeng.UpdateIssueNoteOptions{Body: gongfeng.Ptr(opts.Body)})
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "UpdateIssueNote", err)
+	}
+	return noteToIssueNote(note), nil
+}
+
+// ===========================================================================
 // Helpers to convert SDK types to extras types
 // ===========================================================================
 
@@ -819,4 +1033,41 @@ func reviewToMRReview(r *gongfeng.Review) *MRReview {
 		mr.Author = convertUser(r.Author)
 	}
 	return mr
+}
+
+// noteToMRNote maps a gongfeng.Note (shared MR/Issue wire shape) onto the
+// adapter's MRNote; timestamps render in the SDK's canonical +08:00 layout.
+func noteToMRNote(n *gongfeng.Note) *MRNote {
+	mn := &MRNote{
+		ID:           n.ID,
+		Body:         n.Body,
+		Attachment:   n.Attachment,
+		CreatedAt:    n.CreatedAt.String(),
+		UpdatedAt:    n.UpdatedAt.String(),
+		System:       n.System,
+		NoteableID:   n.NoteableID,
+		NoteableType: n.NoteableType,
+	}
+	if n.Author != nil {
+		mn.Author = convertUser(n.Author)
+	}
+	return mn
+}
+
+// noteToIssueNote maps a gongfeng.Note onto the adapter's IssueNote.
+func noteToIssueNote(n *gongfeng.Note) *IssueNote {
+	in := &IssueNote{
+		ID:           n.ID,
+		Body:         n.Body,
+		Attachment:   n.Attachment,
+		CreatedAt:    n.CreatedAt.String(),
+		UpdatedAt:    n.UpdatedAt.String(),
+		System:       n.System,
+		NoteableID:   n.NoteableID,
+		NoteableType: n.NoteableType,
+	}
+	if n.Author != nil {
+		in.Author = convertUser(n.Author)
+	}
+	return in
 }

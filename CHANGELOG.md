@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.16.0] - 2026-12-20
+
+### Added
+
+- **工蜂 notes（评论）能力面上 `TencentCodeExtras`**：`CreateMRNote`/
+  `ListMRNotes`/`GetMRNote`/`UpdateMRNote` + Issue 对偶 4 方法（8 个），
+  结果类型 `MRNote`/`IssueNote`（Author 映射 model.CRUser，时间平台
+  规范格式）；变更方法空 body 本地 `ErrInvalidInput` fail-fast（不落
+  wire）。MR notes wire 路径为**复数** merge_requests/{iid}/notes
+  （SDK 原样编码的平台特例，勿"修正"）。金样 +65 行同变更重生成。
+  MCP note 工具随下一 mcp 版本线发布。
+
 ## [v1.15.2] - 2026-12-20
 
 ### Changed
