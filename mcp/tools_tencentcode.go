@@ -198,6 +198,7 @@ func registerTencentCode(s *mcp.Server, st *state) {
 	registerCommitReadTools(s, st)
 	registerMRReviewTools(s, st)
 	registerNoteTools(s, st)
+	registerProjectManageTools(s, st)
 }
 
 // registerReviewReviewerTools mounts the reviewer invite/remove pairs for
@@ -651,5 +652,187 @@ func registerNoteTools(s *mcp.Server, st *state) {
 		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	}) ([]*tencentcode.IssueNote, error) {
 		return tc.ListIssueNotes(ctx, in.Owner, in.Repo, in.IssueID, pageNum(in.Page), perPage(in.PerPage))
+	})
+}
+
+// --- 工蜂 project management (watch / star / fork relation / tag writes / events) ---
+//
+// 工蜂 project-level management face behind TencentCodeProjectExtras — a
+// different interface from TencentCodeExtras, so unlike the family helpers
+// above (each re-asserting TencentCodeExtras) the assertion happens once in
+// registerProjectManageTools and the family helpers below receive the typed
+// receiver. Tag naming: the releases toolset occupies only list_tags (it
+// never had create/get/delete tag tools), so this face takes the plain
+// create_tag/get_tag/delete_tag names.
+
+// registerProjectManageTools mounts the 工蜂 project-management face: watch
+// status, stars, fork-relation management, direct tag writes (ReleaseManager
+// only lists tags) and the activity feed. Returns silently when the provider
+// does not implement TencentCodeProjectExtras — every other platform never
+// sees these tools.
+func registerProjectManageTools(s *mcp.Server, st *state) {
+	px, ok := st.p.(tencentcode.TencentCodeProjectExtras)
+	if !ok {
+		return
+	}
+	registerWatchStarTools(s, st, px)
+	registerForkTagEventTools(s, st, px)
+}
+
+// registerWatchStarTools mounts the 关注/Star face: the two status reads, the
+// watch/unwatch and star/unstar writes and the stargazer list. All four
+// writes are RiskWrite: watch/star are personal-preference toggles fully
+// reversible by their counterparts (star_project even reports the previous
+// state), and neither weakens a constraint nor grants access.
+func registerWatchStarTools(s *mcp.Server, st *state, px tencentcode.TencentCodeProjectExtras) {
+	add(s, st, "get_watch_status", "Get watch status", "Report whether the authenticated user watches the project (工蜂).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		watching, err := px.GetWatchStatus(ctx, in.Owner, in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"watching": watching}, nil
+	})
+
+	add(s, st, "watch_project", "Watch project", "Make the authenticated user watch the project (工蜂).", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (*tencentcode.WatcherInfo, error) {
+		return px.WatchProject(ctx, in.Owner, in.Repo)
+	})
+
+	add(s, st, "unwatch_project", "Unwatch project", "Remove the authenticated user's watch on the project (工蜂).", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		if err := px.UnwatchProject(ctx, in.Owner, in.Repo); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "get_star_status", "Get star status", "Report whether the authenticated user starred the project (工蜂).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		starred, err := px.GetStarStatus(ctx, in.Owner, in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"starred": starred}, nil
+	})
+
+	add(s, st, "star_project", "Star project", "Star the project (工蜂); the result reports the previously starred state.", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		prev, err := px.StarProject(ctx, in.Owner, in.Repo)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "previously_starred": prev}, nil
+	})
+
+	add(s, st, "unstar_project", "Unstar project", "Remove the authenticated user's star from the project (工蜂).", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		if err := px.UnstarProject(ctx, in.Owner, in.Repo); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "list_project_stars", "List project stars", "List the project's stargazers, one page at a time (per_page 1-100, default 30).", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		Page    int    `json:"page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
+	}) ([]*tencentcode.StarInfo, error) {
+		return px.ListProjectStars(ctx, in.Owner, in.Repo, pageNum(in.Page), perPage(in.PerPage))
+	})
+}
+
+// registerForkTagEventTools mounts the fork-relation pair, the direct tag
+// write face and the activity feed. Risk split: unlink_fork_relation stays
+// RiskWrite — unlink_ is not one of the destructive prefixes, the link is
+// bookkeeping metadata (no code/history/tags destroyed, no constraint
+// weakened) and link_fork_relation restores the exact prior state with the
+// same forked_from_id (same exemption reasoning as cancel_mr_review /
+// ensure_branch_protection); delete_tag is a permanent deletion and
+// therefore sits in highRiskTools.
+func registerForkTagEventTools(s *mcp.Server, st *state, px tencentcode.TencentCodeProjectExtras) {
+	add(s, st, "link_fork_relation", "Link fork relation", "Link the project to the platform-global ID of the upstream project it was forked from (工蜂 fork relation). 可由 unlink_fork_relation 对偶撤销.", true, func(ctx context.Context, in struct {
+		Owner        string `json:"owner"`
+		Repo         string `json:"repo"`
+		ForkedFromID int    `json:"forked_from_id" jsonschema:"platform-global numeric ID of the upstream project (> 0)"`
+	}) (map[string]any, error) {
+		if in.ForkedFromID <= 0 {
+			return nil, oekiterrors.Newf("forked_from_id is required and must be > 0")
+		}
+		if err := px.CreateForkRelation(ctx, in.Owner, in.Repo, in.ForkedFromID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "unlink_fork_relation", "Unlink fork relation", "Remove the project's fork relation to its upstream (工蜂); reversible — link_fork_relation restores the link with the same forked_from_id.", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}) (map[string]any, error) {
+		if err := px.DeleteForkRelation(ctx, in.Owner, in.Repo); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "create_tag", "Create project tag", "Create a tag pointing at ref (工蜂 direct tag write, distinct from the releases toolset's release publishing); message 空 = 轻量标签.", true, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		TagName string `json:"tag_name" jsonschema:"tag name to create"`
+		Ref     string `json:"ref" jsonschema:"commit sha or branch the tag points at"`
+		Message string `json:"message,omitempty" jsonschema:"tag message; empty = lightweight tag"`
+	}) (*tencentcode.TagDetail, error) {
+		if in.TagName == "" {
+			return nil, oekiterrors.Newf("tag_name is required")
+		}
+		if in.Ref == "" {
+			return nil, oekiterrors.Newf("ref is required")
+		}
+		return px.CreateTag(ctx, in.Owner, in.Repo, tencentcode.CreateTagOptions{
+			TagName: in.TagName, Ref: in.Ref, Message: in.Message,
+		})
+	})
+
+	add(s, st, "get_tag", "Get project tag", "Fetch one tag with its message and target commit (工蜂; the releases toolset's list_tags only lists names).", false, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		Tag   string `json:"tag" jsonschema:"tag name"`
+	}) (*tencentcode.TagDetail, error) {
+		return px.GetTag(ctx, in.Owner, in.Repo, in.Tag)
+	})
+
+	add(s, st, "delete_tag", "Delete project tag", "Permanently delete a tag from the project (工蜂); irreversible — re-create with create_tag if needed.", true, func(ctx context.Context, in struct {
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+		Tag   string `json:"tag" jsonschema:"tag name"`
+	}) (map[string]any, error) {
+		if err := px.DeleteTag(ctx, in.Owner, in.Repo, in.Tag); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+
+	add(s, st, "list_project_events", "List project events", "List the project's activity feed, one page at a time (per_page 1-100, default 30).", false, func(ctx context.Context, in struct {
+		Owner   string `json:"owner"`
+		Repo    string `json:"repo"`
+		Page    int    `json:"page,omitempty"`
+		PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
+	}) ([]*tencentcode.ProjectEventInfo, error) {
+		return px.ListProjectEvents(ctx, in.Owner, in.Repo, tencentcode.ListProjectEventsOptions{
+			Page: pageNum(in.Page), PerPage: perPage(in.PerPage),
+		})
 	})
 }

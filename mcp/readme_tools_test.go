@@ -28,6 +28,7 @@ type fakeAllProvider struct {
 	provider.TemplateRepoManager
 	provider.ForkSyncManager
 	tencentcode.TencentCodeExtras
+	tencentcode.TencentCodeProjectExtras
 	tencentcode.TencentCodeStatsExtras
 }
 

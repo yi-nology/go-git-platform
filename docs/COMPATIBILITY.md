@@ -97,6 +97,9 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
   tidy check 与已提交 go.sum 不一致[goproxy.cn 传输中断后半次 tidy 的
   残局——go.sum 残留 jsonschema-go v0.4.3 与 go-sdk v1.9.1 正式版四行
   旧哈希]，tag 已被代理锁定 append-only 不可重打，v1.16.0 承接重发）、
+  `mcp/v1.20.0 → SDK v1.16.0`（缺口 D 收口轮：watch/star/fork-relation/
+  tag 写/events 13 工具——delete_tag 入高危+destructive 双表，unlink
+  按 link 对偶可逆推理维持 RiskWrite；tencentcode 工具集达 49 个）、
   `mcp/v1.19.0 → SDK v1.16.0`（notes 工具轮：MR/Issue note 6 工具，
   require 抬 v1.16.0——notes 面 SDK 侧载体）、
   `mcp/v1.18.0 → SDK v1.15.2`（读族与评审缺口轮：repo tree/blob/raw

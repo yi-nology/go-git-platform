@@ -1199,3 +1199,407 @@ func TestTencentCodeNoteTools(t *testing.T) {
 		}
 	}
 }
+
+// fakeProjectExtras embeds the nil TencentCodeProjectExtras interface; only
+// what the tools touch is real.
+type fakeProjectExtras struct {
+	tencentcode.TencentCodeProjectExtras
+	watchQueried bool
+	watchStatus  bool
+	watched      bool
+	unwatched    bool
+	starQueried  bool
+	starStatus   bool
+	starPrev     bool
+	unstarred    bool
+	starsPage    int
+	starsPer     int
+	forkLinkedID int
+	forkUnlinked bool
+	tagCreated   tencentcode.CreateTagOptions
+	tagQueried   string
+	tagDeleted   string
+	eventsOpts   tencentcode.ListProjectEventsOptions
+}
+
+func (f *fakeProjectExtras) GetWatchStatus(ctx context.Context, owner, repo string) (bool, error) {
+	f.watchQueried = true
+	return f.watchStatus, nil
+}
+
+func (f *fakeProjectExtras) WatchProject(ctx context.Context, owner, repo string) (*tencentcode.WatcherInfo, error) {
+	f.watched = true
+	return &tencentcode.WatcherInfo{Username: "dev", Name: "Dev"}, nil
+}
+
+func (f *fakeProjectExtras) UnwatchProject(ctx context.Context, owner, repo string) error {
+	f.unwatched = true
+	return nil
+}
+
+func (f *fakeProjectExtras) GetStarStatus(ctx context.Context, owner, repo string) (bool, error) {
+	f.starQueried = true
+	return f.starStatus, nil
+}
+
+func (f *fakeProjectExtras) StarProject(ctx context.Context, owner, repo string) (bool, error) {
+	return f.starPrev, nil
+}
+
+func (f *fakeProjectExtras) UnstarProject(ctx context.Context, owner, repo string) error {
+	f.unstarred = true
+	return nil
+}
+
+func (f *fakeProjectExtras) ListProjectStars(ctx context.Context, owner, repo string, page, perPage int) ([]*tencentcode.StarInfo, error) {
+	f.starsPage, f.starsPer = page, perPage
+	return []*tencentcode.StarInfo{{Username: "a"}, {Username: "b"}}, nil
+}
+
+func (f *fakeProjectExtras) CreateForkRelation(ctx context.Context, owner, repo string, forkedFromID int) error {
+	f.forkLinkedID = forkedFromID
+	return nil
+}
+
+func (f *fakeProjectExtras) DeleteForkRelation(ctx context.Context, owner, repo string) error {
+	f.forkUnlinked = true
+	return nil
+}
+
+func (f *fakeProjectExtras) CreateTag(ctx context.Context, owner, repo string, opts tencentcode.CreateTagOptions) (*tencentcode.TagDetail, error) {
+	f.tagCreated = opts
+	return &tencentcode.TagDetail{Name: opts.TagName, CommitSHA: "abc123"}, nil
+}
+
+func (f *fakeProjectExtras) GetTag(ctx context.Context, owner, repo, tag string) (*tencentcode.TagDetail, error) {
+	f.tagQueried = tag
+	return &tencentcode.TagDetail{Name: tag, Message: "release v1", CommitSHA: "abc123"}, nil
+}
+
+func (f *fakeProjectExtras) DeleteTag(ctx context.Context, owner, repo, tag string) error {
+	f.tagDeleted = tag
+	return nil
+}
+
+func (f *fakeProjectExtras) ListProjectEvents(ctx context.Context, owner, repo string, opts tencentcode.ListProjectEventsOptions) ([]*tencentcode.ProjectEventInfo, error) {
+	f.eventsOpts = opts
+	return []*tencentcode.ProjectEventInfo{{ActionName: "pushed", AuthorUsername: "dev"}}, nil
+}
+
+// projectManageTools is the 13-tool 工蜂 project-management face mounted by
+// registerProjectManageTools behind TencentCodeProjectExtras.
+var projectManageTools = []string{
+	"get_watch_status", "watch_project", "unwatch_project",
+	"get_star_status", "star_project", "unstar_project", "list_project_stars",
+	"link_fork_relation", "unlink_fork_relation",
+	"create_tag", "get_tag", "delete_tag",
+	"list_project_events",
+}
+
+// projectManageWrites is the RiskWrite subset; the five reads stay mounted
+// in every mode.
+var projectManageWrites = []string{
+	"watch_project", "unwatch_project",
+	"star_project", "unstar_project",
+	"link_fork_relation", "unlink_fork_relation",
+	"create_tag", "delete_tag",
+}
+
+// TestProjectManageToolsMounting pins the gate and the full 13-tool face: a
+// provider implementing TencentCodeProjectExtras on top of TencentCodeExtras
+// mounts all thirteen; TencentCodeExtras alone (the base face) mounts none of
+// them — the two extras interfaces are gated independently.
+func TestProjectManageToolsMounting(t *testing.T) {
+	p := struct {
+		*fakeTC
+		*fakeProjectExtras
+		fakeProvider
+	}{fakeTC: &fakeTC{}, fakeProjectExtras: &fakeProjectExtras{}}
+	names := listTools(t, connect(t, p, Options{}))
+	for _, want := range projectManageTools {
+		if !names[want] {
+			t.Errorf("tool %q not mounted (have %v)", want, names)
+		}
+	}
+
+	baseOnly := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: &fakeTC{}}
+	names = listTools(t, connect(t, baseOnly, Options{}))
+	if !names["list_code_reviews"] {
+		t.Error("base tencentcode face missing (sanity)")
+	}
+	for _, absent := range projectManageTools {
+		if names[absent] {
+			t.Errorf("tool %q mounted without TencentCodeProjectExtras", absent)
+		}
+	}
+}
+
+// TestProjectManageModesPinned pins the risk split of the face: ReadOnly
+// drops all eight writes and keeps the five reads; DenyHighRisk drops only
+// delete_tag (the face's one permanent deletion, a highRiskTools entry) and
+// keeps every other write — unlink_fork_relation stays mounted because the
+// link is reversible by link_fork_relation.
+func TestProjectManageModesPinned(t *testing.T) {
+	p := struct {
+		*fakeTC
+		*fakeProjectExtras
+		fakeProvider
+	}{fakeTC: &fakeTC{}, fakeProjectExtras: &fakeProjectExtras{}}
+	reads := []string{"get_watch_status", "get_star_status", "list_project_stars", "get_tag", "list_project_events"}
+
+	for _, tc := range []struct {
+		label   string
+		opts    Options
+		absent  []string
+		present []string
+	}{
+		{label: "ReadOnly", opts: Options{ReadOnly: true}, absent: projectManageWrites, present: reads},
+		{label: "DenyHighRisk", opts: Options{DenyHighRisk: true}, absent: []string{"delete_tag"},
+			present: append(append([]string{}, reads...),
+				"watch_project", "unwatch_project", "star_project", "unstar_project",
+				"link_fork_relation", "unlink_fork_relation", "create_tag")},
+	} {
+		names := listTools(t, connect(t, p, tc.opts))
+		for _, absent := range tc.absent {
+			if names[absent] {
+				t.Errorf("tool %q mounted under %s", absent, tc.label)
+			}
+		}
+		for _, want := range tc.present {
+			if !names[want] {
+				t.Errorf("tool %q missing under %s", want, tc.label)
+			}
+		}
+	}
+}
+
+// TestProjectManageToolCalls pins the option passthrough and the
+// tool-boundary validation of the project-management face: watch/star status
+// reads and writes, the star previous-state passthrough, the pagination
+// clamp on both list tools, the forked_from_id > 0 rule (malformed calls are
+// readable IsError outcomes with no wire round trip), the create_tag option
+// mapping and the tag identity carried by get/delete.
+func TestProjectManageToolCalls(t *testing.T) {
+	fpx := &fakeProjectExtras{starPrev: true}
+	p := struct {
+		*fakeTC
+		*fakeProjectExtras
+		fakeProvider
+	}{fakeTC: &fakeTC{}, fakeProjectExtras: fpx}
+	sess := connect(t, p, Options{})
+	ctx := context.Background()
+
+	// Watch face: status read reached, watch/unwrite writes reached.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_watch_status",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_watch_status: %v %v", err, res.Content)
+	}
+	if !fpx.watchQueried {
+		t.Error("GetWatchStatus was not reached")
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "watch_project",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("watch_project: %v %v", err, res.Content)
+	}
+	if !fpx.watched {
+		t.Error("WatchProject was not reached")
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "unwatch_project",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("unwatch_project: %v %v", err, res.Content)
+	}
+	if !fpx.unwatched {
+		t.Error("UnwatchProject was not reached")
+	}
+
+	// Star face: status read, star write reporting the previous state,
+	// unstar write.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_star_status",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_star_status: %v %v", err, res.Content)
+	}
+	if !fpx.starQueried {
+		t.Error("GetStarStatus was not reached")
+	}
+
+	res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "star_project",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("star_project: %v %v", err, res.Content)
+	}
+	var starOut map[string]any
+	if err := json.Unmarshal([]byte(toolErrorText(res)), &starOut); err != nil {
+		t.Fatalf("star_project output is not JSON: %v (%v)", err, res.Content)
+	}
+	if starOut["previously_starred"] != true {
+		t.Errorf("star_project previously_starred = %v, want true (fake starPrev)", starOut["previously_starred"])
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "unstar_project",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("unstar_project: %v %v", err, res.Content)
+	}
+	if !fpx.unstarred {
+		t.Error("UnstarProject was not reached")
+	}
+
+	// Both list tools clamp pagination at the tool boundary: explicit
+	// per_page 1000 → MaxPerPage, omitted page → 1, omitted per_page → 30.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_project_stars",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "page": 2, "per_page": 1000},
+	}); err != nil || res.IsError {
+		t.Fatalf("list_project_stars: %v %v", err, res.Content)
+	}
+	if fpx.starsPage != 2 || fpx.starsPer != provider.MaxPerPage {
+		t.Errorf("ListProjectStars got page=%d per_page=%d, want page=2 per_page=%d",
+			fpx.starsPage, fpx.starsPer, provider.MaxPerPage)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_project_events",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("list_project_events: %v %v", err, res.Content)
+	}
+	if fpx.eventsOpts.Page != 1 || fpx.eventsOpts.PerPage != 30 {
+		t.Errorf("ListProjectEvents got opts=%+v, want page=1 per_page=30", fpx.eventsOpts)
+	}
+
+	// Fork relation: link records the upstream ID, malformed forked_from_id
+	// is a readable IsError outcome with no wire round trip, unlink reached.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "link_fork_relation",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "forked_from_id": 123},
+	}); err != nil || res.IsError {
+		t.Fatalf("link_fork_relation: %v %v", err, res.Content)
+	}
+	if fpx.forkLinkedID != 123 {
+		t.Errorf("CreateForkRelation got forked_from_id=%d, want 123", fpx.forkLinkedID)
+	}
+
+	res, err = sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "link_fork_relation",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "forked_from_id": 0},
+	})
+	if err != nil {
+		t.Fatalf("protocol error on zero forked_from_id: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("zero forked_from_id must be a tool error, got %v", res.Content)
+	}
+	if text := toolErrorText(res); !strings.Contains(text, "forked_from_id") {
+		t.Errorf("forked_from_id error text %q does not name the parameter", text)
+	}
+	if fpx.forkLinkedID != 123 {
+		t.Errorf("malformed link reached the backend (forked_from_id=%d)", fpx.forkLinkedID)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "unlink_fork_relation",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil || res.IsError {
+		t.Fatalf("unlink_fork_relation: %v %v", err, res.Content)
+	}
+	if !fpx.forkUnlinked {
+		t.Error("DeleteForkRelation was not reached")
+	}
+
+	// create_tag: full option passthrough, then the lightweight form (message
+	// omitted must not leak a non-empty Message), then the two required-field
+	// guards as readable IsError outcomes.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name: "create_tag",
+		Arguments: map[string]any{
+			"owner": "o", "repo": "r", "tag_name": "v1.0", "ref": "main", "message": "release v1",
+		},
+	}); err != nil || res.IsError {
+		t.Fatalf("create_tag: %v %v", err, res.Content)
+	}
+	wantTag := tencentcode.CreateTagOptions{TagName: "v1.0", Ref: "main", Message: "release v1"}
+	if fpx.tagCreated != wantTag {
+		t.Errorf("CreateTag got opts=%+v, want %+v", fpx.tagCreated, wantTag)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "create_tag",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "tag_name": "v1.1", "ref": "main"},
+	}); err != nil || res.IsError {
+		t.Fatalf("create_tag lightweight: %v %v", err, res.Content)
+	}
+	lightTag := tencentcode.CreateTagOptions{TagName: "v1.1", Ref: "main"}
+	if fpx.tagCreated != lightTag {
+		t.Errorf("CreateTag lightweight got opts=%+v, want %+v (empty message = lightweight)", fpx.tagCreated, lightTag)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		tool     string
+		args     map[string]any
+		wantText string
+	}{
+		{
+			name:     "create_tag without tag_name",
+			tool:     "create_tag",
+			args:     map[string]any{"owner": "o", "repo": "r", "ref": "main"},
+			wantText: "tag_name",
+		},
+		{
+			name:     "create_tag without ref",
+			tool:     "create_tag",
+			args:     map[string]any{"owner": "o", "repo": "r", "tag_name": "v2.0"},
+			wantText: "ref",
+		},
+	} {
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Errorf("%s: protocol error: %v", tc.name, err)
+			continue
+		}
+		if !res.IsError {
+			t.Errorf("%s: must be a tool error, got %v", tc.name, res.Content)
+			continue
+		}
+		if text := toolErrorText(res); !strings.Contains(text, tc.wantText) {
+			t.Errorf("%s: error text %q does not mention %q", tc.name, text, tc.wantText)
+		}
+	}
+
+	// get_tag / delete_tag carry the tag identity verbatim.
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_tag",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "tag": "v1.0"},
+	}); err != nil || res.IsError {
+		t.Fatalf("get_tag: %v %v", err, res.Content)
+	}
+	if fpx.tagQueried != "v1.0" {
+		t.Errorf("GetTag got tag=%q, want v1.0", fpx.tagQueried)
+	}
+
+	if res, err := sess.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "delete_tag",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "tag": "v1.0"},
+	}); err != nil || res.IsError {
+		t.Fatalf("delete_tag: %v %v", err, res.Content)
+	}
+	if fpx.tagDeleted != "v1.0" {
+		t.Errorf("DeleteTag got tag=%q, want v1.0", fpx.tagDeleted)
+	}
+}

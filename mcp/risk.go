@@ -36,6 +36,7 @@ var highRiskTools = map[string]bool{
 	"add_collaborator":               true, // grants repository access
 	"delete_branch_protection":       true, // removes a protection rule
 	"delete_issue_comment":           true, // permanent deletion
+	"delete_tag":                     true, // permanent deletion of a project tag (工蜂 direct tag write)
 	"delete_webhook":                 true, // permanent deletion
 	"add_protected_branch_member":    true, // grants protected-branch write access
 	"merge_cr":                       true, // irreversible merge on the server
@@ -53,6 +54,7 @@ var highRiskTools = map[string]bool{
 var destructiveTools = map[string]bool{
 	"delete_branch_protection": true,
 	"delete_issue_comment":     true,
+	"delete_tag":               true,
 	"delete_webhook":           true,
 	"merge_cr":                 true,
 	"remove_collaborator":      true,
