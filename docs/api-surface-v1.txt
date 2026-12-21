@@ -1052,6 +1052,8 @@ type IssueComment struct {
 	Author		*CRUser		`json:"author,omitempty"`
 	CreatedAt	time.Time	`json:"created_at"`
 	UpdatedAt	time.Time	`json:"updated_at"`
+
+	System	bool	`json:"system,omitempty"`
 }
 type IssueLabel struct {
 	ID	int64	`json:"id"`

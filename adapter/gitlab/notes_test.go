@@ -85,3 +85,74 @@ func TestGitLab_ListNotes_PaginatesMRNotes(t *testing.T) {
 		}
 	}
 }
+
+// v1.18.0: IssueComment.System 识别系统备注（GitLab note.system）——搬迁同步
+// 系统备注（assigned/closed/labeled 等机器人事件）时应跳过，不能污染目标仓。
+
+func TestListNotes_SystemFlag(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		writeListPage(w, r, []map[string]any{
+			{"id": 1, "body": "human", "system": false,
+				"author":     map[string]any{"id": 1, "username": "dev", "name": "dev"},
+				"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+			{"id": 2, "body": "assigned to @a", "system": true,
+				"author":     map[string]any{"id": 2, "username": "bot", "name": "bot"},
+				"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+		})
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	cs, err := p.ListNotes(context.Background(), "o", "r", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/api/v4/projects/o/r/merge_requests/7/notes"; gotPath != want {
+		t.Fatalf("应打 MR notes 端点 %s，got %s", want, gotPath)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("应返回 2 条备注，got %d", len(cs))
+	}
+	if cs[0].System {
+		t.Fatalf("人工备注不应标 System: %+v", cs[0])
+	}
+	if !cs[1].System {
+		t.Fatalf("系统备注应标 System: %+v", cs[1])
+	}
+}
+
+func TestListIssueComments_SystemFlag(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		writeListPage(w, r, []map[string]any{
+			{"id": 11, "body": "human comment", "system": false,
+				"author":     map[string]any{"id": 1, "username": "dev", "name": "dev"},
+				"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+			{"id": 12, "body": "closed", "system": true,
+				"author":     map[string]any{"id": 2, "username": "bot", "name": "bot"},
+				"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+		})
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+
+	cs, err := p.ListIssueComments(context.Background(), "o", "r", "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/api/v4/projects/o/r/issues/5/notes"; gotPath != want {
+		t.Fatalf("应打 issue notes 端点 %s，got %s", want, gotPath)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("应返回 2 条评论，got %d", len(cs))
+	}
+	if cs[0].System {
+		t.Fatalf("人工评论不应标 System: %+v", cs[0])
+	}
+	if !cs[1].System {
+		t.Fatalf("系统备注应标 System: %+v", cs[1])
+	}
+}

@@ -63,6 +63,8 @@ type IssueComment struct {
 	Author    *CRUser   `json:"author,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// System 是平台系统备注(GitLab note.system / 机器人事件),搬迁同步时应跳过。
+	System bool `json:"system,omitempty"`
 }
 
 // Mentions returns the deduplicated @usernames found in the comment body.

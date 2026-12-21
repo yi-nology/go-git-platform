@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.18.0] - 2026-12-21
+
+### Added
+
+- **`IssueComment.System`**（json `system,omitempty`）：GitLab adapter 从
+  `Note.System` 填充（`ListIssueComments`/`ListNotes` 与单条 create/update
+  共用 `convertIssueComment`）；搬迁双写跳过系统备注（assigned/closed/
+  labeled 等机器人事件）用。API 金样同步新增 `IssueComment.System` 行。
+
 ## [v1.17.0] - 2026-12-21
 
 ### Added

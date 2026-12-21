@@ -384,6 +384,7 @@ func convertIssueComment(n *gitlab.Note) *model.IssueComment {
 		Author:    convertNoteAuthor(n.Author),
 		CreatedAt: timeOrZero(n.CreatedAt),
 		UpdatedAt: timeOrZero(n.UpdatedAt),
+		System:    n.System,
 	}
 }
 
