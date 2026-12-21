@@ -127,6 +127,10 @@ type AddDeployKeyOptions struct {
 	Key		string	`json:"key"`
 	ReadOnly	bool	`json:"read_only,omitempty"`
 }
+type ArchiveManager interface {
+	ArchiveRepo(ctx context.Context, owner, repo string) error
+	UnarchiveRepo(ctx context.Context, owner, repo string) error
+}
 type BranchManager interface {
 	ListBranches(ctx context.Context, owner, repo string) ([]*model.PlatformBranch, error)
 	CreateBranch(ctx context.Context, owner, repo, branch, ref string) (*model.PlatformBranch, error)
@@ -170,6 +174,7 @@ type CapabilitySet struct {
 	RepoTemplates		bool
 	ForkSync		bool
 	TeamReviews		bool
+	Archive			bool
 }
 type ChangeRequestManager interface {
 	CreateCR(ctx context.Context, opts CreateCROptions) (*model.ChangeRequest, error)
@@ -1557,6 +1562,7 @@ func (p *Provider) AddDeployKey(ctx context.Context, owner, repo string, opts pr
 func (p *Provider) AddIssueCommentReaction(ctx context.Context, owner, repo string, commentID int64, emoji string) (*model.Reaction, error)
 func (p *Provider) AddIssueLabels(ctx context.Context, owner, repo, number string, labels []string) error
 func (p *Provider) AddIssueReaction(ctx context.Context, owner, repo, number, emoji string) (*model.Reaction, error)
+func (p *Provider) ArchiveRepo(ctx context.Context, owner, repo string) error
 func (p *Provider) Capabilities() provider.CapabilitySet
 func (p *Provider) CloseCR(ctx context.Context, owner, repo, number string) (*model.ChangeRequest, error)
 func (p *Provider) CloseIssue(ctx context.Context, owner, repo, number string) (*model.Issue, error)
@@ -1654,6 +1660,7 @@ func (p *Provider) SearchIssues(ctx context.Context, opts provider.SearchIssuesO
 func (p *Provider) SearchRepos(ctx context.Context, opts provider.SearchReposOptions) ([]*model.SearchRepoResult, *int, error)
 func (p *Provider) SearchUsers(ctx context.Context, opts provider.SearchUsersOptions) ([]*model.SearchUserResult, *int, error)
 func (p *Provider) TestConnection(ctx context.Context) (*model.TestConnectionResult, error)
+func (p *Provider) UnarchiveRepo(ctx context.Context, owner, repo string) error
 func (p *Provider) UpdateBranchProtection(ctx context.Context, owner, repo, branch string, opts provider.UpdateBranchProtectionOptions) (*model.BranchProtection, error)
 func (p *Provider) UpdateCR(ctx context.Context, owner, repo, number string, opts provider.UpdateCROptions) (*model.ChangeRequest, error)
 func (p *Provider) UpdateCRLabels(ctx context.Context, owner, repo, number string, labels []string) error

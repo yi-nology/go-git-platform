@@ -112,10 +112,10 @@ grep -rnE '\bprovider\.(DetectPlatform|DetectResult|RegisterHostAlias|EnsureWebh
   `NormalizePageOpts`、`RateLimitRecovery`、`Version`；
 - **能力声明（R1）**：`Operation`、`OperationSupport`、`OperationCapable`、
   `DeriveOperationSupport`、`CheckOperation`、`AllOperations`；
-- **32 个 `XxxManager` 接口**：`IssueManager`、`RepoManager`、`WebhookManager`、
-  `BranchProtectionManager`、`CommitStatusManager`、`DeploymentKeyManager`、
-  `ChangeRequestManager`、`ReviewManager`、`ReleaseManager`、`GistManager`、
-  `NotificationManager`、`SearchManager`、`FileManager`、`DiffManager`、
+- **33 个 `XxxManager` 接口**：`ArchiveManager`、`IssueManager`、`RepoManager`、
+  `WebhookManager`、`BranchProtectionManager`、`CommitStatusManager`、
+  `DeploymentKeyManager`、`ChangeRequestManager`、`ReviewManager`、`ReleaseManager`、
+  `GistManager`、`NotificationManager`、`SearchManager`、`FileManager`、`DiffManager`、
   `LabelManager`、`MilestoneManager`、`CollaboratorManager`、`BranchManager`、
   `CommitManager`、`CILogManager`、`DeploymentManager`、`ForkSyncManager`、
   `MigrationManager`、`NoteManager`、`ReactionManager`、`ReleaseAssetManager`、

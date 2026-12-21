@@ -39,7 +39,7 @@
 // The returned Provider composes eight core sub-interface families —
 // repositories, change requests (PRs/MRs), webhooks, branches, diffs,
 // commits, files, and releases — so consumer code can depend on the narrow
-// slice it needs. A further 23 capability families are optional: backends
+// slice it needs. A further 24 capability families are optional: backends
 // declare them via Capabilities() and consumers reach them with a type
 // assertion (the README capability matrix lists all of them per platform).
 //

@@ -17,17 +17,16 @@ import (
 // table row, or a table row whose suite is not mounted, fails here. The
 // optional-capability families that still carry only CapabilitySet
 // declaration checks are listed as explicitly uncovered so the gap stays
-// machine-visible instead of silently implied; that list is now empty —
-// Gists/Starred left it (2C T1), Migrations/ReleaseAssets (2C T2),
-// Deployments/ForkSync (2C T3), TeamReviews (2C T4) — all seven optional
-// families of roadmap §2.4 have wire suites. The third-way
+// machine-visible instead of silently implied; that list held Gists/Starred
+// (2C T1), Migrations/ReleaseAssets (2C T2), Deployments/ForkSync (2C T3),
+// TeamReviews (2C T4) and emptied in 2C T5 — all seven optional families of
+// roadmap §2.4 have wire suites — before ArchiveManager (GitLab-only, pinned
+// in adapter/gitlab/archive_test.go) registered as the current gap. The third-way
 // check (TestCapabilityFamiliesAllRegistered) pins every CapabilitySet
 // field into one of the two registries.
 // coveredFamilies maps each manager family to the suite that carries its
 // behavior assertions. Core families must all be present here; an optional
-// capability family with no shared suite yet would be absent — see the
-// uncoveredFamilies registry below (empty since 2C T5: every optional family
-// of roadmap §2.4 has a wire suite).
+// capability family with no shared suite yet goes in uncoveredFamilies below.
 var coveredFamilies = map[string]string{
 	"LabelManager":            "LabelsSuite",
 	"IssueManager":            "IssuesSuite",
@@ -157,8 +156,12 @@ func mountedRunSubtests(t *testing.T) map[string]bool {
 // uncoveredFamilies 历史缺口已清零 2C，新可选族先入 coveredFamilies——
 // 保留注册表以维持 TestCapabilityFamiliesAllRegistered 的 covered∪uncovered
 // 语义（翻转守卫 TestOptionalCapabilityFamiliesUncovered 已随 T5 删除：
-// 空循环断言不了任何东西，缺口可见性由本空表与 AllRegistered 承接）。
-var uncoveredFamilies = map[string]string{}
+// 空循环断言不了任何东西，缺口可见性由本注册表与 AllRegistered 承接）。
+// ArchiveManager 目前无共享 wire 套件（仅 GitLab，行为由 adapter/gitlab/
+// archive_test.go 钉住），登记在此保持机器可见。
+var uncoveredFamilies = map[string]string{
+	"ArchiveManager": "",
+}
 
 // capFieldToFamily maps every CapabilitySet field to its manager family —
 // the third direction of the coverage matrix (issue #123): the two original
@@ -189,6 +192,7 @@ var capFieldToFamily = map[string]string{
 	"RepoTemplates":     "RepoTemplateManager",
 	"ForkSync":          "ForkSyncManager",
 	"TeamReviews":       "TeamReviewManager",
+	"Archive":           "ArchiveManager",
 }
 
 // TestCapabilityFamiliesAllRegistered is the third-way assertion (issue

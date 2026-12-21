@@ -89,6 +89,7 @@ func printDeclarations(caps provider.CapabilitySet) {
 		{"RepoTemplates", caps.RepoTemplates},
 		{"ForkSync", caps.ForkSync},
 		{"TeamReviews", caps.TeamReviews},
+		{"Archive", caps.Archive},
 	} {
 		mark := "  -"
 		if e.on {

@@ -19,7 +19,7 @@ A unified Go SDK for 7 Git hosting platforms — plus local git operations, CI-f
 **Highlights**
 
 - **Unified transport layer** — one auth/retry/hooks/rate-limit/logging pipeline for every platform; third-party SDKs (go-github, gitlab client-go, …) plug in via `http.RoundTripper`
-- **Capability-gated optional APIs** — 23 optional capability interfaces declared via `Capabilities()`; absence is expressed by not declaring, never by stub methods
+- **Capability-gated optional APIs** — 24 optional capability interfaces declared via `Capabilities()`; absence is expressed by not declaring, never by stub methods
 - **CI failure diagnostics** — `CILogManager` (GitHub / GitLab / Gitea / GitCode) returns failed jobs with the tail of their execution logs, sized for LLM consumption; declared via `Capabilities().CILogs`
 - **Agent/automation primitives** — `WaitForCommitStatus` (CI gates), bounded-concurrency batch file reads, page-walking iterators (`Each`/`Collect`), field `projection` to shrink payloads before feeding LLMs
 - **Rotating credentials** — `Config.TokenSource` supplies the access token per request, so expiring credentials (GitHub App installation tokens, OAuth) rotate without rebuilding the provider; the `auth/githubapp` package mints the RS256 JWT and its caching `InstallationTokenSource` exchanges it once per hour
@@ -111,6 +111,7 @@ if caps := p.Capabilities(); caps.Reviews {
 | RepoTemplates | ✅ | — | ✅ | — | — | — | — | `TemplateRepoManager` (`Capabilities().RepoTemplates`) |
 | ForkSync | ✅ | — | — | — | — | — | — | `ForkSyncManager` (`Capabilities().ForkSync`) |
 | TeamReviews | ✅ | — | ✅ | ✅ | — | — | — | `TeamReviewManager` (`Capabilities().TeamReviews`) |
+| Archive | — | ✅ | — | — | — | — | — | `ArchiveManager` |
 
 The matrix stays honest: `examples/capabilities` probes every declared capability with read-only calls (`PLATFORM=gitea PLATFORM_TOKEN=xxx OWNER=o REPO=r go run ./examples/capabilities`).
 
@@ -300,7 +301,7 @@ type Provider interface {
 }
 ```
 
-### 可选能力(23 项 + CI 日志)
+### 可选能力(24 项 + CI 日志)
 
 可选能力不进入 `Provider` 组合, 调用方通过 `Capabilities()` 声明式判断(或直接类型断言):
 
@@ -576,14 +577,14 @@ go-git-platform/
 │   └── projection/              # 字段投影 (LLM/agent 上下文经济)
 │
 ├── provider/                    # 契约缝: 接口 + 选项 + 错误 + 工厂 + 能力/分歧
-│   ├── provider.go              # Provider 接口 + CapabilitySet (23 项能力声明)
+│   ├── provider.go              # Provider 接口 + CapabilitySet (24 项能力声明)
 │   ├── options.go               # 所有 Options/Result 类型 (集中定义)
 │   ├── errors.go                # ProviderError + Wrap/New 助手 + 状态码反射
 │   ├── capabilities.go divergence.go operation.go patch.go
 │   ├── factory.go registry.go   # 平台注册 + NewProvider
 │   ├── logger.go middleware.go retry.go tokensource.go version.go
 │   ├── stateutil.go diffutil.go files.go pagination.go
-│   └── iface_*.go               # 27 个能力接口族 (数据实体已剥离到 model)
+│   └── iface_*.go               # 28 个能力接口族 (数据实体已剥离到 model)
 │
 ├── runtime/                     # 机器层: 检测/期望态/门禁/批量/分页/缓存/验证
 │   ├── detect.go manager.go     # 平台自动检测 + TTL 缓存 Manager (SHA256 键 + Janitor)

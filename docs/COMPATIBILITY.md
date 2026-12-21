@@ -14,10 +14,10 @@
 `CapabilitySet` 每个字段都有矩阵行。矩阵漂移会被 `go test ./...` 红灯拦下。
 
 `Provider` 组合 8 个核心子接口（repos / change requests / webhooks /
-branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
+branches / diffs / commits / files / releases）+ 24 个可选能力接口（经
 `Capabilities()` 声明、类型断言消费；缺席 = 不声明，永不以 stub 表达）。
 
-**快照**（快照日期 2026-11-17；对账测试 `adapter/all.TestReadmeMatrixMatchesCapabilities`）：
+**快照**（快照日期 2026-12-21；对账测试 `adapter/all.TestReadmeMatrixMatchesCapabilities`）：
 
 | Capability | GH | GitLab | Gitea | Forgejo | Gitee | GitCode | Tencent | Interface |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|---|
@@ -44,6 +44,7 @@ branches / diffs / commits / files / releases）+ 23 个可选能力接口（经
 | RepoTemplates | ✅ | — | ✅ | — | — | — | — | `TemplateRepoManager` (`Capabilities().RepoTemplates`) |
 | ForkSync | ✅ | — | — | — | — | — | — | `ForkSyncManager` (`Capabilities().ForkSync`) |
 | TeamReviews | ✅ | — | ✅ | ✅ | — | — | — | `TeamReviewManager` (`Capabilities().TeamReviews`) |
+| Archive | — | ✅ | — | — | — | — | — | `ArchiveManager` |
 
 脚注（¹ GitCode 部分能力 live 404 已摘除；² 通知仅仓库域可用；⁵ CI 失败
 日志走 v8 Actions 面）的完整语义与证据链以 README 对应节与
