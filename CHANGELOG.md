@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.18.1] - 2026-12-21
+
+### Changed
+
+- **三方依赖全量升级到最新兼容版**：`github.com/yi-nology/go-gongfeng`
+  v0.7.2 → v0.7.3、`github.com/go-openapi/go-yaml` v0.0.7 → v0.0.8、
+  `github.com/go-viper/mapstructure/v2` v2.5.0 → v2.6.0；`mcp` 子模块同步升级
+  并跟进 `github.com/yi-nology/go-git-platform` 至 v1.18.0。本地 root/mcp
+  `go test ./...` 与 `go vet ./...` 全绿。
+
 ## [v1.18.0] - 2026-12-21
 
 ### Added
