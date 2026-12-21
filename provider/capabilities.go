@@ -33,6 +33,7 @@ func DeriveCapabilities(p Provider) CapabilitySet {
 	_, repoTemplates := p.(TemplateRepoManager)
 	_, forkSync := p.(ForkSyncManager)
 	_, teamReviews := p.(TeamReviewManager)
+	_, archive := p.(ArchiveManager)
 	return CapabilitySet{
 		Issues:            issues,
 		Search:            search,
@@ -57,5 +58,6 @@ func DeriveCapabilities(p Provider) CapabilitySet {
 		RepoTemplates:     repoTemplates,
 		ForkSync:          forkSync,
 		TeamReviews:       teamReviews,
+		Archive:           archive,
 	}
 }

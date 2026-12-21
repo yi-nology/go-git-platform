@@ -43,6 +43,7 @@ type CapabilitySet struct {
 	RepoTemplates     bool // provider.TemplateRepoManager
 	ForkSync          bool // provider.ForkSyncManager
 	TeamReviews       bool // provider.TeamReviewManager
+	Archive           bool // provider.ArchiveManager
 }
 
 // Provider is the unified interface for all Git hosting platforms.
