@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -302,7 +301,7 @@ func EnsureBranchProtection(ctx context.Context, bpm provider.BranchProtectionMa
 	cur, err := bpm.GetBranchProtection(ctx, owner, repo, opts.BranchName)
 	if err == nil && cur != nil {
 		if bad := ensureUnconvergedFields(cur, opts); len(bad) > 0 {
-			return "", nil, fmt.Errorf(
+			return "", nil, oekiterrors.Newf(
 				"EnsureBranchProtection cannot converge %s: value-typed create options cannot express \"omitted\"; use UpdateBranchProtection directly",
 				strings.Join(bad, ", "))
 		}

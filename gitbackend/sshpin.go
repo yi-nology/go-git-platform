@@ -3,7 +3,6 @@ package gitbackend
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -46,7 +45,7 @@ func (b *NativeGitBackend) resolveSSHPin(ctx context.Context, repoPath string, a
 		return auth, noop, nil
 	}
 	if len(targets) == 0 {
-		return auth, noop, fmt.Errorf(
+		return auth, noop, oekiterrors.Newf(
 			"HostKeyFingerprint 已设置，但无法从命令解析出远端主机（native 钉扎依赖 ssh-keyscan 预校验）。" +
 				"请使用 ssh:// URL、可解析的 remote 名称，或改设 KnownHostsPath")
 	}

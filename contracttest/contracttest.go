@@ -417,9 +417,11 @@ func ParseSigned(t testing.TB, p provider.Provider, req *http.Request, secret st
 
 func testContextCancel(t *testing.T, h Harness) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
 		select {
 		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 		}
 	}))
 	defer srv.Close()

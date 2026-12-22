@@ -11,7 +11,6 @@ package projection
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/oekit/pkg/encoding"
@@ -45,7 +44,7 @@ func Project(v any, fields ...string) (map[string]any, error) {
 		return nil, oekiterrors.Wrap(err, "projection: document is not a JSON object")
 	}
 	if len(fields) == 0 {
-		return nil, fmt.Errorf("projection: no fields selected (pass at least one field, or \"*\" for the full document)")
+		return nil, oekiterrors.Newf("projection: no fields selected (pass at least one field, or \"*\" for the full document)")
 	}
 
 	keep := keepTree{}

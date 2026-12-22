@@ -144,16 +144,6 @@ func importPath(rel string) string {
 	return modulePath + "/" + rel
 }
 
-// ExtractPackage returns the exported API surface of one repo-relative
-// package (see ExtractPackages for the semantics).
-func ExtractPackage(rel string) ([]string, error) {
-	surfaces, err := ExtractPackages([]string{rel})
-	if err != nil {
-		return nil, err
-	}
-	return surfaces[rel], nil
-}
-
 // ExtractPackages returns the exported API surface of the given repo-relative
 // packages: for each, every exported package-level
 // func/method/type/const/var rendered through go/printer, one symbol per

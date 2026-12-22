@@ -281,10 +281,9 @@ func copyRateLimitHints(pe *ProviderError, cur error) {
 // message. The format is intentionally simple ("%s/%s") so platform code can
 // embed the resource identifier without re-implementing the prefix logic.
 func Wrapf(platform model.Platform, op, format string, args ...any) error {
-	// oekiterrors.Errorf (issue #68): same shape as fmt.Errorf but keeps the
-	// cause chain for %w verbs and satisfies the "no bare fmt.Errorf" rule —
-	// this spot is outside the package's double-chain exemption quota.
-	cause := fmt.Errorf(format, args...)
+	// 规则一：格式化错误构造统一走 oekiterrors.Newf（fmt.Errorf 语义直通，
+	// 保留 %w cause 链），禁止裸 fmt.Errorf。
+	cause := oekiterrors.Newf(format, args...)
 	return &ProviderError{Platform: platform, Op: op, Cause: cause}
 }
 
@@ -297,9 +296,7 @@ func New(platform model.Platform, op string, status int, body string) error {
 		Cause:      classifyStatusCode(status),
 	}
 	if body != "" && pe.Cause != nil {
-		// oekiterrors.Errorf（issue #132）：单 %w + 动态 body 的格式化包装
-		// 不在「纯 %w 双链」永久豁免面内——oekiterrors.Errorf 与 fmt.Errorf
-		// 同型且保留 cause 链,规则一面归零。
+		// 状态码+body 的格式化包装走 oekiterrors.Newf 单源（%w 保留 cause 链）。
 		pe.Cause = oekiterrors.Newf("%w: %s", pe.Cause, body)
 	}
 	return pe
