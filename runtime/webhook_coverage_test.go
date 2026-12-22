@@ -9,7 +9,6 @@ package runtime
 
 import (
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -151,13 +150,14 @@ func TestGitCodeWebhookValidator_Validate(t *testing.T) {
 }
 
 // TestHmacValidator_Validate 覆盖 0% 的泛型 HmacValidator.Validate：
-// 算法白名单（sha1/sha512/空/未知回落 sha256）、可配前缀剥离与错前缀拒绝、
-// 缺头/空密钥/错签的哨兵链。
+// 算法白名单（sha384/sha512/空/未知回落 sha256；sha1/sha224 按上游 v0.87
+// 收紧后拒绝且不 panic）、可配前缀剥离与错前缀拒绝、缺头/空密钥/错签的
+// 哨兵链。
 func TestHmacValidator_Validate(t *testing.T) {
 	const secret = "generic-secret"
 	body := `{"n":1}`
-	sha1Sig := hmacHexSum(sha1.New, secret, body)
 	sha256Sig := hmacHexSum(sha256.New, secret, body)
+	sha384Sig := hmacHexSum(sha512.New384, secret, body)
 	sha512Sig := hmacHexSum(sha512.New, secret, body)
 	wrong := hmacHexSum(sha256.New, "other", body)
 
@@ -168,17 +168,19 @@ func TestHmacValidator_Validate(t *testing.T) {
 		secret  string
 		wantErr bool
 	}{
-		{"sha1 with configured prefix", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha1", Prefix: "sha1="}, "sha1=" + sha1Sig, secret, false},
-		{"prefix configured but bare hex accepted", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha1", Prefix: "sha1="}, sha1Sig, secret, false},
+		{"sha384 with configured prefix", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha384", Prefix: "sha384="}, "sha384=" + sha384Sig, secret, false},
+		{"prefix configured but bare hex accepted", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha384", Prefix: "sha384="}, sha384Sig, secret, false},
 		{"sha512 bare hex", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha512"}, sha512Sig, secret, false},
 		{"empty algorithm defaults sha256", &HmacValidator{Header: "X-Custom-Sig"}, sha256Sig, secret, false},
 		{"unknown algorithm falls back sha256", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "md5"}, sha256Sig, secret, false},
-		{"algorithm matching is case-insensitive", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "SHA1", Prefix: "sha1="}, "sha1=" + sha1Sig, secret, false},
+		{"algorithm matching is case-insensitive", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "SHA384", Prefix: "sha384="}, "sha384=" + sha384Sig, secret, false},
+		{"sha1 rejected without panicking", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha1"}, sha256Sig, secret, true},
+		{"sha224 rejected without panicking", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha224"}, sha256Sig, secret, true},
 		{"wrong prefix is not stripped: decode fails", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha256", Prefix: "sha256="}, "md5=" + sha256Sig, secret, true},
 		{"missing signature header", &HmacValidator{Header: "X-Custom-Sig"}, "", secret, true},
 		{"empty secret", &HmacValidator{Header: "X-Custom-Sig"}, sha256Sig, "", true},
 		{"wrong signature", &HmacValidator{Header: "X-Custom-Sig"}, wrong, secret, true},
-		{"algorithm mismatch: sha1 declared, sha256 sent", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha1"}, sha256Sig, secret, true},
+		{"algorithm mismatch: sha512 declared, sha256 sent", &HmacValidator{Header: "X-Custom-Sig", Algorithm: "sha512"}, sha256Sig, secret, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

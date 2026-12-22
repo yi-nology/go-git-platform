@@ -315,12 +315,14 @@ func (v GiteeWebhookValidator) Validate(r *http.Request, body []byte, secret str
 	return nil
 }
 
-// HmacValidator is a lower-level helper that supports arbitrary hash
-// algorithms. It is intended for use by platform implementations that need
-// something other than SHA-256.
+// HmacValidator is a lower-level helper for custom webhook signature schemes.
+// Algorithm selects the HMAC hash: "sha256" (default), "sha384" or "sha512".
+// SHA-1/SHA-224 are rejected by Validate (oekit/pkg v0.87 dropped weak hashes
+// from the HMAC whitelist); an unknown/empty value keeps the historical
+// sha256 fallback.
 type HmacValidator struct {
 	Header    string
-	Algorithm string // "sha1", "sha256", "sha512"
+	Algorithm string // "sha256" (default), "sha384", "sha512"; SHA-1/SHA-224 rejected
 	Prefix    string // expected signature prefix ("sha256=")
 }
 
@@ -344,8 +346,13 @@ func (h *HmacValidator) Validate(r *http.Request, body []byte, secret string) er
 	}
 	var hash crypto.Hash
 	switch algo {
-	case "sha1":
-		hash = crypto.SHA1
+	case "sha1", "sha224":
+		// pkg v0.87 收窄 HMAC 算法白名单（SHA-256/384/512）；在委托构造器前
+		// fail-closed 返回验证错误，避免上游构造期 panic 打穿调用方。
+		return oekiterrors.Wrap(provider.ErrWebhookValidation,
+			"unsupported HMAC algorithm", "algorithm", algo, "allowed", "sha256,sha384,sha512")
+	case "sha384":
+		hash = crypto.SHA384
 	case "sha512":
 		hash = crypto.SHA512
 	default:

@@ -123,8 +123,8 @@ github.com/oekit/concurrency v0.53.0 h1:G5Hk1s1MGu91mqD7+x+jEjiomVCC1HSrJI2MGSsG
 github.com/oekit/concurrency v0.53.0/go.mod h1:Un03wIJ1pY0FLg7zI99ZLX/p2Bhk/adbe0lWYpP7dbE=
 github.com/oekit/logx v0.17.0 h1:omcaBgQ6u/Oa1fg/iMaE+6y0xzvwKt4+JXQHV4lGFa0=
 github.com/oekit/logx v0.17.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
-github.com/oekit/pkg v0.86.0 h1:v+i+YIk2/sFEKl6sf9wPoqIsH8Bal1OY5eCrOYSyrwc=
-github.com/oekit/pkg v0.86.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
+github.com/oekit/pkg v0.87.0 h1:bN5xqmMTQ8fBtzm/wxb7Rv7AIUlfJdSEqzwvdHPg1Es=
+github.com/oekit/pkg v0.87.0/go.mod h1:Cr6sJpBX2a0gAIgLa32+NY69h/UZtuN6L1ZdXtP9upo=
 github.com/oklog/ulid/v2 v2.1.2 h1:IEclFb9JNvzYA6MW2SCxbLzcHTVsfqm3PrqGQJH5zec=
 github.com/oklog/ulid/v2 v2.1.2/go.mod h1:rcEKHmBBKfef9DhnvX7y1HZBYxjXb0cP5ExxNsTT1QQ=
 github.com/onsi/gomega v1.34.1 h1:EUMJIKUjM8sKjYbtxQI9A4z2o+rruxnzNvpknOXie6k=
@@ -153,8 +153,8 @@ github.com/yi-nology/go-gitcode v0.18.0 h1:86tWK79L+lGOoyf1AoKhYouqXeb26SPvcKI3T
 github.com/yi-nology/go-gitcode v0.18.0/go.mod h1:7WUskajsH/fvcIA9wqoQVLeOL+E7pL/8SbBOhDgxFkc=
 github.com/yi-nology/go-gongfeng v0.7.4 h1:of/LrwxJn/ABdRTy+Hl75urZMDYCvG/2rrM+bSWhu54=
 github.com/yi-nology/go-gongfeng v0.7.4/go.mod h1:GFjXZZ6F8Gsj5yIbfNfOuLDp0u2Nyrgli0ZITeWm4f8=
-gitlab.com/gitlab-org/api/client-go/v3 v3.70.0 h1:uRt+dLl1wayT1al01mMe2TUl+L2CwZw8Tp7WkYnVC8M=
-gitlab.com/gitlab-org/api/client-go/v3 v3.70.0/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
+gitlab.com/gitlab-org/api/client-go/v3 v3.70.1 h1:Rs4G5KDuK0s8FketWIAS2xJLgIwvPelUTkdHlyzjpVs=
+gitlab.com/gitlab-org/api/client-go/v3 v3.70.1/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACkg1iLfiJU5Ep61QUkGW8qpdssI0+w=
