@@ -8,8 +8,8 @@ require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/go-github/v93 v93.0.0
 	github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18
-	github.com/oekit/concurrency v0.53.0
-	github.com/oekit/logx v0.17.0
+	github.com/oekit/concurrency v0.54.0
+	github.com/oekit/logx v0.18.0
 	github.com/oekit/pkg v0.87.0
 	github.com/stretchr/testify v1.12.1
 	github.com/yi-nology/go-gitcode v0.18.0
