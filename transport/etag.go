@@ -307,9 +307,32 @@ func hasNoStoreDirective(h http.Header) bool {
 	return false
 }
 
-// store caches body for req/resp. Content-Encoding and Content-Length are
-// dropped from the stored headers: bodies are stored decoded, and the
-// synthesized response recomputes the length.
+// storedResponseHeaders clones resp.Header for cache replay. Content-Encoding
+// and Content-Length are dropped (bodies are stored decoded and the synthesized
+// response recomputes the length); connection-scoped hop-by-hop headers are
+// dropped per RFC 9111 §3.1 (including headers named by Connection); and
+// Set-Cookie is dropped so a synthesized 304 replay cannot re-issue a stale
+// cookie to the caller.
+func storedResponseHeaders(h http.Header) http.Header {
+	stored := h.Clone()
+	for _, v := range h.Values("Connection") {
+		for _, name := range strings.Split(v, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				stored.Del(name)
+			}
+		}
+	}
+	for _, name := range []string{
+		"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
+		"TE", "Trailer", "Transfer-Encoding", "Upgrade",
+		"Content-Encoding", "Content-Length", "Set-Cookie",
+	} {
+		stored.Del(name)
+	}
+	return stored
+}
+
+// store caches body for req/resp.
 func (c *ETagCache) store(req *http.Request, resp *http.Response, body []byte) {
 	if !c.cacheable(req, resp) || int64(len(body)) > c.maxBodySize {
 		return
@@ -318,12 +341,9 @@ func (c *ETagCache) store(req *http.Request, resp *http.Response, body []byte) {
 	if !ok {
 		return
 	}
-	h := resp.Header.Clone()
-	h.Del("Content-Encoding")
-	h.Del("Content-Length")
 	entry := etagEntry{
 		etag:   resp.Header.Get("ETag"),
-		header: h,
+		header: storedResponseHeaders(resp.Header),
 		body:   append([]byte(nil), body...),
 		vary:   vary,
 	}
