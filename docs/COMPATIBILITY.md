@@ -101,6 +101,9 @@ branches / diffs / commits / files / releases）+ 24 个可选能力接口（经
   `mcp/v1.20.0 → SDK v1.16.0`（缺口 D 收口轮：watch/star/fork-relation/
   tag 写/events 13 工具——delete_tag 入高危+destructive 双表，unlink
   按 link 对偶可逆推理维持 RiskWrite；tencentcode 工具集达 49 个）、
+  `mcp/v1.20.2 → SDK v1.19.0`（依赖刷新/收编轮：concurrency v0.53.0
+  生态地板 + oekit pkg v0.86/logx v0.17 随行，panic 收编走
+  errors.Recovered——无新工具）、
   `mcp/v1.19.0 → SDK v1.16.0`（notes 工具轮：MR/Issue note 6 工具，
   require 抬 v1.16.0——notes 面 SDK 侧载体）、
   `mcp/v1.18.0 → SDK v1.15.2`（读族与评审缺口轮：repo tree/blob/raw

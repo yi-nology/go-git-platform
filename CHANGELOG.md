@@ -4,6 +4,47 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.19.0] - 2026-12-22
+
+### Changed
+
+- **依赖刷新（含生态地板链）**：`oekit/pkg` v0.85.0 → v0.86.0、
+  `oekit/logx` v0.16.0 → v0.17.0、`oekit/concurrency` v0.52.0 → v0.53.0、
+  `yi-nology/go-gongfeng` v0.7.3 → v0.7.4。concurrency v0.53.0 删除了
+  `retry/httpx.ParseRetryAfter` 兼容薄转发：`transport/retry.go` 迁至全矩阵
+  唯一规范实现 `pkg/httpjson.ParseRetryAfter`（同语义）。为解锁该地板，
+  先发 go-gongfeng v0.7.4（同一迁移 2 处调用），本仓与 mcp 地板随后抬齐。
+  logx v0.17.0 构造器选项化（`NewStdLogger` + `WithStdLevel`）——仅测试与
+  示例注释同步。`mcp` 子模块 SDK require 抬至 v1.19.0 并同步 oekit 三行。
+- **native push 兼容回退删除**：`--porcelain` 自 v1.11.0 起恒开，实测所有
+  成功/拒绝/认证失败路径都不再产生 human 格式 ref 报告；删除
+  `parsePushRefs` / `parsePushErrors` / `pushedRefsFromRefSpecs` 与回填
+  分支（净删 ~220 行）。无 porcelain 行时（认证/连接失败）`Push` 不再合成
+  任何 `PushResult`（返回 nil 结果 + `GitError`）。
+- **oekit 收编**：`transport.RateLimiter` 的可中断等待委托
+  `timex.SleepContext`；`mcp` 工具 handler panic 收编改走
+  `oekit/pkg/errors.Recovered`（栈随 `*PanicError` 载体携带，去掉
+  `runtime/debug.Stack` 直调；IsError 文本与 outcome 日志不变）。
+- **规则一 fmt.Errorf 残留清零**：`provider.Wrapf`、`EnsureBranchProtection`、
+  `sshpin`、`model/projection` 4 处漏网统一迁 `oekiterrors.Newf`（文本与
+  cause 链逐字不变）。
+- 删除 `internal/tools/gensurface.ExtractPackage`（deadcode 实证无调用）；
+  `contracttest.testContextCancel` 的 `time.After` 改 `NewTimer+Stop`。
+
+### Security
+
+- **ETag 缓存回放头净化**：`transport.ETagCache` 存储响应头时剥离
+  connection-scoped hop-by-hop 头（含 `Connection` 点名的字段）与
+  `Set-Cookie`（RFC 9111 §3.1），避免合成的 304 回放把旧 cookie 或连接级
+  头重新发给调用方；端到端头（Content-Type 等）保持。
+
+### Tests
+
+- 新增覆盖：native push porcelain-only 预报告失败契约、SSH pin `fetch --all`
+  多 remote 目标枚举、transport `DoRaw` 与 `ClientOption` 接线、credential
+  临时密钥生命周期/类型探测/公钥提取、`CommitStatusState.Terminal`、
+  `provider.NewLogxLogger` 冒烟、ETag 头剥离单测。
+
 ## [v1.18.1] - 2026-12-21
 
 ### Changed

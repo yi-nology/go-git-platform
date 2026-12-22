@@ -79,7 +79,7 @@ dependencies onto every downstream consumer):
 
 | Module | Use for | Entry points here |
 |---|---|---|
-| `github.com/oekit/pkg` | error wrapping | `oekiterrors.Wrap(err, msg, kv...)` |
+| `github.com/oekit/pkg` | errors / shared primitives | `oekiterrors.Wrap(err, msg, kv...)`, `Newf`, `Wrapf` |
 | `github.com/oekit/concurrency` | panic-safe goroutines | `async.GoSafe`, `async.GoSafeWithErrChannel` |
 | `github.com/oekit/logx` | logging facade | `provider.NewLogxLogger`, `transport.NewLogxLogger` |
 
@@ -87,10 +87,11 @@ Concrete rules:
 
 - **Error wrapping.** Any wrap that must keep the cause chain uses
   `oekiterrors.Wrap` (nil-safe; put dynamic context in kv pairs, not in the
-  message text). `fmt.Errorf` survives only for the two dual-`%w` sites in
-  `provider/errors.go` (sentinel + cause double chain — Wrap is single-cause)
-  and for fresh errors with no cause. Never wrap with `%v`, never discard
-  errors with `_`.
+  message text). Formatting error construction uses `oekiterrors.Newf`
+  (fmt.Errorf passthrough) / suffix wrapping uses `oekiterrors.Wrapf`
+  (formatted, err always trailing `%w`); multi-`%w` shapes go through
+  `Newf`. Do not write bare `fmt.Errorf` for formatted errors. Never wrap
+  with `%v`, never discard errors with `_`.
 - **Classification is sentinel-based.** Branch with `errors.Is` on
   `provider.ErrNotFound` & co. Never match error message text — since
   v0.87.0 dynamic values are kv suffixes and the text is unstable.

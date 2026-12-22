@@ -587,6 +587,33 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   v0.15.1/tracing v0.7.0 已在最新）。验证 make check/check-mcp/双
   govulncheck 全绿。**注意**：mcp 的 gitlab/x/crypto 间接地板随本次 SDK
   v1.14.2 require 抬升继承（v1.14.1 的 require 指向 v3.64.1 时代的 SDK）。
+- **pkg v0.86 / concurrency v0.53 / logx v0.17 全量升级与生态地板链
+  （2026-12-22，多轮迭代轮；本条即结论存档）**。三模块同升（pkg
+  v0.85→v0.86、concurrency v0.52→v0.53、logx v0.16→v0.17），双模块
+  三行同步。**BREAKING 触碰与处理**：concurrency v0.53.0 删除
+  `retry/httpx.ParseRetryAfter` 兼容薄转发（规范单源 `pkg/httpjson.ParseRetryAfter`）
+  ——本仓 transport 与 go-gongfeng 均在调用，直接升级会断 SDK 与
+  go-gongfeng 编译；按两阶段生态纪律先迁并发布 **go-gongfeng v0.7.4**
+  （errors.go 2 处迁 httpjson + 地板 v0.86/v0.53），再回抬本仓
+  `go-gongfeng v0.7.4` 与 `concurrency v0.53.0`。pkg v0.86 的删符号
+  （slicex.First / stringx 特化 / sse 旧 API / procfs 别名）与
+  concurrency v0.53 的 breaker/gopool/async.PanicError 别名变更本仓零
+  触达；logx v0.17 构造器选项化（`NewStdLogger(service, ...StdOption)` +
+  `WithStdLevel`）仅测试/示例注释适配。**收编两处**：`RateLimiter`
+  可中断等待 → `timex.SleepContext`（同语义单源）；mcp 工具 handler
+  panic 收编 → `oekiterrors.Recovered`（栈随 *PanicError 携带，去掉
+  debug.Stack 直调；IsError 文本/outcome 日志不变）。**本轮还清**：
+  规则一剩余 4 处 `fmt.Errorf`（provider.Wrapf / EnsureBranchProtection /
+  sshpin / projection）迁 `Newf`；native push human 格式兼容回退
+  （parsePushRefs/parsePushErrors/pushedRefsFromRefSpecs + 回填分支）
+  删除——`--porcelain` 恒开（v1.11.0 起）下实测认证/连接失败不产生任何
+  ref 报告，无报告时不再合成 PushResult；gensurface 死函数
+  ExtractPackage 删除；ETag 存储响应头剥离 hop-by-hop（含 Connection
+  点名）与 Set-Cookie 防 304 回放旧 cookie。**定性不引入（无新增）**：
+  pkg v0.86 仅 PanicError.Task 字段（本仓不建并发 task 载体）+ 删符号/
+  内部清理；concurrency v0.53 仅 breaker 结构化事件（不消费 breaker）+
+  batch/gopool 内部修复；logx v0.17 仅 std/hlog 构造器形态（本仓零消费）。
+  验证 make check/check-mcp/双 govulncheck/race 全绿；API 金样零漂移。
 
 ## 规则二：公共契约红线
 
