@@ -3,10 +3,10 @@ package mcpserver
 import (
 	"context"
 	"fmt"
-	"runtime/debug"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/adapter/tencentcode"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -165,8 +165,14 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 			// IsError result the model can react to. The panic value itself is
 			// not echoed to the model (it may carry internal structure
 			// details); the ops log records the printable value only.
+			panicStack := ""
 			if r := recover(); r != nil {
 				outcome, errText = outcomePanic, fmt.Sprint(r)
+				// Panic 收编单源（oekit/errors.Recovered）：栈随载体携带，
+				// 不再在 defer 里另行 debug.Stack。
+				if perr, ok := oekiterrors.Recovered(r).(*oekiterrors.PanicError); ok {
+					panicStack = string(perr.Stack)
+				}
 				var zero Out
 				res = &mcp.CallToolResult{
 					IsError: true,
@@ -184,7 +190,7 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 				st.logger.Info("mcp tool call", "tool", name, "duration_ms", duration, "outcome", outcomePanic, "err", errText)
 				// Stack goes on a separate Error line: multi-line dump in a
 				// kv pair would bloat the per-call line the dashboards read.
-				st.logger.Error("mcp tool panic", "tool", name, "stack", string(debug.Stack()))
+				st.logger.Error("mcp tool panic", "tool", name, "stack", panicStack)
 			}
 			if outcome != outcomeOK {
 				notifyProtocolLog(ctx, req, outcome, name, errText)

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/pkg/timex"
 	"golang.org/x/time/rate"
 )
 
@@ -142,23 +143,12 @@ func (rl *RateLimiter) WaitContext(ctx context.Context) error {
 		// Sleep outside the critical section: adaptive delays can reach the
 		// whole quota-reset window (tens of minutes), and holding the lock
 		// for them would stall every other request and state update.
-		if err := rl.sleep(ctx, delay); err != nil {
+		// 可被 ctx 打断的等待委托 timex.SleepContext（oekit 单源）。
+		if err := timex.SleepContext(ctx, delay); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// sleep waits for the given duration or until the context is cancelled.
-func (rl *RateLimiter) sleep(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 // UpdateFromResponse reads X-RateLimit-* headers from the response to update
