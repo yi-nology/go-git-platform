@@ -614,6 +614,19 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   内部清理；concurrency v0.53 仅 breaker 结构化事件（不消费 breaker）+
   batch/gopool 内部修复；logx v0.17 仅 std/hlog 构造器形态（本仓零消费）。
   验证 make check/check-mcp/双 govulncheck/race 全绿；API 金样零漂移。
+- **pkg v0.87.0 / gitlab v3.70.1 增量与 webhook 白名单适配（2026-12-22
+  跟进轮；本条即结论存档）**。上游 pkg v0.87.0 发布后核对：webhook HMAC
+  算法白名单收紧为 SHA-256/384/512（SHA-1/SHA-224 构造期 panic）——本仓
+  `runtime.HmacValidator` 原先把 `sha1` 映射到 `crypto.SHA1`，直接升级会在
+  自定义验证器路径触发上游 panic；已改为委托前 fail-closed 返回
+  `provider.ErrWebhookValidation`（sha1/sha224 拒绝、新增 sha384 映射，未知
+  算法仍回落 sha256，七平台内置验证器本就 SHA-256 零触达）。pkg v0.87 其余
+  变更：pagination Walk/WalkEach 统一内核（pageiter 维持自有公共面不迁移：
+  上游 yield bool/固定 pageSize 短页判定与 PageFetch/ErrStopIteration/budget
+  语义不同；伪翻页/快照/ctx 已有）、envx 严格白名单、kv Close 幂等、procx
+  RunDetailed Grace 均无消费点；procx.InheritAllExcept 未受终止树改动影响。
+  gitlab client-go v3.70.1 为 response 无 Request 保留已发送请求的 bugfix。
+  mcp 同步 pkg v0.87.0 + SDK require v1.20.0（mcp/v1.20.3）。
 
 ## 规则二：公共契约红线
 

@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.0] - 2026-12-22
+
+### Changed
+
+- **依赖刷新**：`github.com/oekit/pkg` v0.86.0 → v0.87.0、
+  `gitlab.com/gitlab-org/api/client-go/v3` v3.70.0 → v3.70.1（bugfix：
+  response 无 Request 时保留已发送请求，消除 nil-pointer 路径）；`mcp`
+  子模块同步 `oekit/pkg` v0.87.0 并将 SDK require 抬至 v1.20.0。
+- **pkg v0.87 其余面审计**：pagination `Walk`/`WalkEach` 统一内核——本仓
+  pageiter 保留自有公共面（PageFetch/budget 哨兵/回调可返回 err 与
+  ErrStopIteration；上游为 yield bool 且按固定 pageSize 短页判定，语义
+  不同，迁移即 breaking）；envx 严格白名单、kv LocalStore.Close 幂等、
+  procx RunDetailed Grace 均无消费点（本仓仅用 procx.InheritAllExcept）。
+
+### Security
+
+- **`runtime.HmacValidator` 对齐 oekit/webhook v0.87 算法白名单**：上游
+  HMAC 构造器仅接受 SHA-256/384/512（SHA-1/SHA-224 构造期 panic）。本仓
+  在委托前 fail-closed：`Algorithm: "sha1"` / `"sha224"` 返回
+  `provider.ErrWebhookValidation`（不 panic 打穿进程），新增 `sha384`
+  映射；七平台内置验证器本就用 SHA-256，零触达。**迁移**：自定义
+  `HmacValidator` 配置了 sha1/sha224 的调用方需改用
+  sha256/sha384/sha512；未知算法仍保持旧 sha256 回落。
+
 ## [v1.19.0] - 2026-12-22
 
 ### Changed
