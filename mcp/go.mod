@@ -4,10 +4,10 @@ go 1.27.5
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261218133218-508fb6849e4c
-	github.com/oekit/concurrency v0.52.0
+	github.com/oekit/concurrency v0.53.0
 	github.com/oekit/logx v0.17.0
 	github.com/oekit/pkg v0.86.0
-	github.com/yi-nology/go-git-platform v1.18.1
+	github.com/yi-nology/go-git-platform v1.19.0
 )
 
 require (
@@ -46,7 +46,7 @@ require (
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yi-nology/go-gitcode v0.18.0 // indirect
-	github.com/yi-nology/go-gongfeng v0.7.3 // indirect
+	github.com/yi-nology/go-gongfeng v0.7.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	gitlab.com/gitlab-org/api/client-go/v3 v3.70.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
