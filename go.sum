@@ -119,8 +119,8 @@ github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWE
 github.com/mattn/go-isatty v0.0.20/go.mod h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y=
 github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18 h1:hMf3u2RMBoIjRCxJiFXMA1N4pB9joRA6fSiQ5WXqfao=
 github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18/go.mod h1:GvqteloYLLcJ0N3W6n+qNQXV/voE1Vuo3x7o/5H8EqM=
-github.com/oekit/concurrency v0.52.0 h1:P2RzUODD4cxbKziF2Ktgj7KtdFPQ7ipf1OzqvdSiLgM=
-github.com/oekit/concurrency v0.52.0/go.mod h1:tT56+jLAa5+Rv+5fRWpCpaGYFSSchfH1m2TDxhjq3ok=
+github.com/oekit/concurrency v0.53.0 h1:G5Hk1s1MGu91mqD7+x+jEjiomVCC1HSrJI2MGSsGL28=
+github.com/oekit/concurrency v0.53.0/go.mod h1:Un03wIJ1pY0FLg7zI99ZLX/p2Bhk/adbe0lWYpP7dbE=
 github.com/oekit/logx v0.17.0 h1:omcaBgQ6u/Oa1fg/iMaE+6y0xzvwKt4+JXQHV4lGFa0=
 github.com/oekit/logx v0.17.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/pkg v0.86.0 h1:v+i+YIk2/sFEKl6sf9wPoqIsH8Bal1OY5eCrOYSyrwc=
@@ -151,8 +151,8 @@ github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
 github.com/yi-nology/go-gitcode v0.18.0 h1:86tWK79L+lGOoyf1AoKhYouqXeb26SPvcKI3T1gfPBs=
 github.com/yi-nology/go-gitcode v0.18.0/go.mod h1:7WUskajsH/fvcIA9wqoQVLeOL+E7pL/8SbBOhDgxFkc=
-github.com/yi-nology/go-gongfeng v0.7.3 h1:oTV8SLQaTmKTIV7FaJ9SqCOhe0LW+d0C6Dypb0dd9h4=
-github.com/yi-nology/go-gongfeng v0.7.3/go.mod h1:QvKKrbCC5s4tCmJ3iPCrvIxtLmELU3dlTkXDUcK1uJs=
+github.com/yi-nology/go-gongfeng v0.7.4 h1:of/LrwxJn/ABdRTy+Hl75urZMDYCvG/2rrM+bSWhu54=
+github.com/yi-nology/go-gongfeng v0.7.4/go.mod h1:GFjXZZ6F8Gsj5yIbfNfOuLDp0u2Nyrgli0ZITeWm4f8=
 gitlab.com/gitlab-org/api/client-go/v3 v3.70.0 h1:uRt+dLl1wayT1al01mMe2TUl+L2CwZw8Tp7WkYnVC8M=
 gitlab.com/gitlab-org/api/client-go/v3 v3.70.0/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
