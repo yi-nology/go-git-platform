@@ -14,6 +14,7 @@ import (
 	"github.com/oekit/concurrency/retry"
 	"github.com/oekit/concurrency/retry/httpx"
 	oekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/httpjson"
 )
 
 // RetryConfig controls exponential-backoff retry on transient HTTP failures.
@@ -179,10 +180,11 @@ func (rc *RetryConfig) baseDelay() time.Duration {
 // either a non-negative integer number of seconds or an HTTP-date. It returns
 // the delay measured from now and whether the value was parseable.
 func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
-	// 委托 oekit httpx.ParseRetryAfter（concurrency#198 落地）：RFC 7231
+	// 委托 oekit pkg/httpjson.ParseRetryAfter（全矩阵唯一规范实现；
+	// concurrency v0.53.0 删除了 retry/httpx 的兼容薄转发）：RFC 7231
 	// 双形态（delay-seconds + HTTP-date 三格式序），负秒数不可解析、过去
 	// 时刻钳 0、OWS 修剪（较手写版改进）。
-	return httpx.ParseRetryAfter(v, now)
+	return httpjson.ParseRetryAfter(v, now)
 }
 
 // Backoff returns the delay to wait before the given attempt (1-indexed, so
@@ -333,7 +335,7 @@ func (rc *RetryConfig) retryLoop(
 				return 0, false
 			}
 			if ra := m.resp.Header.Get("Retry-After"); ra != "" {
-				return httpx.ParseRetryAfter(ra, time.Now())
+				return httpjson.ParseRetryAfter(ra, time.Now())
 			}
 			return 0, false
 		},

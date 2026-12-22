@@ -36,11 +36,11 @@ func TestDebugEnabled(t *testing.T) {
 	// The process default is not assumed even though logx v0.5.1 fixed it to
 	// INFO (upstream issue #11): tests elsewhere may swap the global, so
 	// this test installs its own backends explicitly for both directions.
-	logx.SetDefault(logx.NewStdLogger("t", logx.LevelInfo))
+	logx.SetDefault(logx.NewStdLogger("t", logx.WithStdLevel(logx.LevelInfo)))
 	if DebugEnabled(NewLogxLogger("t")) {
 		t.Fatal("logx INFO default must not be debug-enabled")
 	}
-	logx.SetDefault(logx.NewStdLogger("t", logx.LevelDebug))
+	logx.SetDefault(logx.NewStdLogger("t", logx.WithStdLevel(logx.LevelDebug)))
 	if !DebugEnabled(NewLogxLogger("t")) {
 		t.Fatal("logx DEBUG default must be debug-enabled (lazy resolution)")
 	}

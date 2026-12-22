@@ -46,7 +46,7 @@ func main() {
 	// Consumer-side backend choice, made AFTER NewProvider — the provider
 	// still picks it up, because Delegating resolves the global default on
 	// every call. Swap for logx.SetDefault(logx.NewStdLogger("my-service",
-	// logx.LevelDebug)) or an hlog-backed logger to route this same provider
+	// logx.WithStdLevel(logx.LevelDebug))) or an hlog-backed logger to route this same provider
 	// somewhere else without rebuilding it.
 	logx.UseSlog("my-service")
 
