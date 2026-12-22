@@ -80,8 +80,7 @@ type pushPorcelainLine struct {
 
 // parsePushPorcelain parses the machine-readable push report. It returns nil
 // when the output carries no porcelain rows (for example a failure before
-// git emitted the report), so callers can fall back to the historical
-// human-format parsers.
+// git emitted the report).
 func parsePushPorcelain(output string) []pushPorcelainLine {
 	var out []pushPorcelainLine
 	for _, line := range strings.Split(output, "\n") {

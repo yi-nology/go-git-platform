@@ -140,23 +140,6 @@ func TestPushAtomicUnsupportedClassification(t *testing.T) {
 	}
 }
 
-// TestParsePushErrors pins the per-ref error collection used for partial
-// push results.
-func TestParsePushErrors(t *testing.T) {
-	out := "To origin\n" +
-		" ! [rejected]        main -> main (non-fast-forward)\n" +
-		"   abc1234..def5678  good -> good\n" +
-		" ! [remote rejected] topic -> topic (hook declined)\n"
-	got := parsePushErrors(out)
-	want := []string{
-		"! [rejected]        main -> main (non-fast-forward)",
-		"! [remote rejected] topic -> topic (hook declined)",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("parsePushErrors = %v, want %v", got, want)
-	}
-}
-
 // TestSupportsAtomicPushCapability 能力探测接口:调用方据此决定是否请求
 // 原子推送(native=true / gogit=false,见 SupportsAtomicPush 的 fail-closed
 // 语义),不需要类型断言具体后端。

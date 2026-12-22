@@ -160,33 +160,23 @@ func (b *NativeGitBackend) Push(ctx context.Context, opts PushOptions) (*PushRes
 	// The push report is meaningful even on a non-zero exit: a non-atomic
 	// multi-ref push can accept some refs and reject others. Parse it in both
 	// outcomes so callers can see the partial result and per-ref errors.
+	// --porcelain is always on, so ref outcomes exist only as machine rows;
+	// output without rows (auth/connect failures before git emitted the
+	// report) yields a nil report with pushed/errors empty.
 	var report *PushReport
 	var pushed, perRefErrors []string
 	if lines := parsePushPorcelain(out); len(lines) > 0 {
 		report, pushed, perRefErrors = buildNativePushReport(opts, remote, lines, refs, err != nil)
-	} else {
-		// Failure before git emitted a machine-readable report (auth/connect
-		// errors): keep the historical human-format fallback.
-		pushed = parsePushRefs(out)
-		perRefErrors = parsePushErrors(out)
 	}
 	if err != nil {
 		return pushFailure(opts, opts.RepoPath, stderr, err, out, pushed, perRefErrors, report)
-	}
-	// 解析不出任何 ref 且远端确实更新了（非 up-to-date）时，回填请求的
-	// refspecs（归一成 dst 短名，与解析口径一致）。porcelain 报告存在时
-	// 绝不走回填：`=` 行表示 up-to-date，回填会把未变化的 ref 误报成已推送。
-	if report == nil && len(pushed) == 0 && !strings.Contains(out, "Everything up-to-date") &&
-		len(opts.RefSpecs) > 0 && !opts.Mirror {
-		pushed = pushedRefsFromRefSpecs(opts.RefSpecs)
 	}
 	return &PushResult{PushedRefs: pushed, Errors: perRefErrors, Report: report}, nil
 }
 
 // nativePushArgs builds the `git push` argv (flags, force-with-lease pairs,
 // then either --mirror or remote+refspecs). --porcelain is always on: it is
-// the machine-readable report the structured PushReport is built from; the
-// human-format parsers remain only as a pre-report failure fallback.
+// the only report shape parsed.
 func nativePushArgs(opts PushOptions, remote string) []string {
 	args := []string{"push", "--porcelain"}
 	if opts.Force {
@@ -248,19 +238,6 @@ func pushResultOrNil(pushed, perRefErrors []string, report *PushReport) *PushRes
 // remote that does not implement --atomic push.
 func pushAtomicUnsupported(output string) bool {
 	return strings.Contains(output, "does not support --atomic push")
-}
-
-// parsePushErrors collects the rejected/failed ref lines from git push's
-// report (everything git prefixes with "! ").
-func parsePushErrors(output string) []string {
-	var out []string
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "! ") {
-			out = append(out, line)
-		}
-	}
-	return out
 }
 
 func (b *NativeGitBackend) Clone(ctx context.Context, opts CloneOptions) error {

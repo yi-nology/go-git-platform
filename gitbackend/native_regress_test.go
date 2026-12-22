@@ -160,83 +160,6 @@ func TestParseStatusPorcelainZ(t *testing.T) {
 	}
 }
 
-// --- issue #107：parsePushRefs ---
-
-// TestParsePushRefs 钉 push 报告的逐形态解析（实测输出形态见函数注释）：
-// dst 是 ref 名；URL 行、old..new 区间、rejected 行不进结果；
-// new branch/new tag/deleted 各有归属。
-func TestParsePushRefs(t *testing.T) {
-	cases := []struct {
-		name   string
-		output string
-		want   []string
-	}{
-		{
-			"new branch",
-			"To /repo.git\n * [new branch]      main -> main\n",
-			[]string{"main"},
-		},
-		{
-			"fast-forward update",
-			"To /repo.git\n   abc123..def456  main -> main\n",
-			[]string{"main"},
-		},
-		{
-			"forced update",
-			"To /repo.git\n + def456...abc123  main -> main\n",
-			[]string{"main"},
-		},
-		{
-			"new tag",
-			"To /repo.git\n * [new tag]         v1 -> v1\n",
-			[]string{"v1"},
-		},
-		{
-			"deletion has no arrow",
-			"To /repo.git\n - [deleted]         other\n",
-			[]string{"other"},
-		},
-		{
-			"rejected excluded",
-			"To /repo.git\n ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs to '/repo.git'\n",
-			nil,
-		},
-		{
-			"up-to-date mixed with new",
-			"To /repo.git\n * [new branch]      feat -> feat\n   abc..def  main -> main\n",
-			[]string{"feat", "main"},
-		},
-		{
-			"multi-ref report",
-			"To /repo.git\n * [new branch]      main -> main\n * [new branch]      dev -> dev\n * [new tag]         v1 -> v1\n",
-			[]string{"main", "dev", "v1"},
-		},
-		{
-			"nothing to do",
-			"Everything up-to-date\n",
-			nil,
-		},
-		{
-			"URL with embedded credentials must not leak in",
-			"To https://user:pass@host.example.com/repo.git\n * [new branch]      main -> main\n",
-			[]string{"main"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := parsePushRefs(tc.output)
-			if len(got) != len(tc.want) {
-				t.Fatalf("parsePushRefs = %v, want %v", got, tc.want)
-			}
-			for i := range tc.want {
-				if got[i] != tc.want[i] {
-					t.Fatalf("parsePushRefs = %v, want %v", got, tc.want)
-				}
-			}
-		})
-	}
-}
-
 // TestNative_Push_PushedRefsAreRefNames 集成回归：真实 push（新分支 →
 // 更新 → 删除）后 PushedRefs 都是 ref 名——旧实现返回 URL + 区间，且
 // `* [new branch]` 行完全丢失。
@@ -281,34 +204,6 @@ func TestNative_Push_PushedRefsAreRefNames(t *testing.T) {
 	}
 	if !contains(res.PushedRefs, "feature") {
 		t.Fatalf("deletion must report the removed ref, got %+v", res.PushedRefs)
-	}
-}
-
-// TestPushedRefsFromRefSpecs：refspec → dst 短名归一（gogit 后端与
-// native 回填共用）。
-func TestPushedRefsFromRefSpecs(t *testing.T) {
-	cases := []struct {
-		specs []string
-		want  []string
-	}{
-		{[]string{"refs/heads/main:refs/heads/main"}, []string{"main"}},
-		{[]string{"main"}, []string{"main"}},
-		{[]string{"+refs/heads/feat:refs/heads/feat"}, []string{"feat"}},
-		{[]string{"refs/tags/v1"}, []string{"v1"}},
-		{[]string{"HEAD:refs/heads/main"}, []string{"main"}},
-		{[]string{"refs/heads/*:refs/heads/*"}, []string{"refs/heads/*"}},
-		{[]string{"main", "refs/tags/v1"}, []string{"main", "v1"}},
-	}
-	for _, tc := range cases {
-		got := pushedRefsFromRefSpecs(tc.specs)
-		if len(got) != len(tc.want) {
-			t.Fatalf("pushedRefsFromRefSpecs(%v) = %v, want %v", tc.specs, got, tc.want)
-		}
-		for i := range tc.want {
-			if got[i] != tc.want[i] {
-				t.Fatalf("pushedRefsFromRefSpecs(%v) = %v, want %v", tc.specs, got, tc.want)
-			}
-		}
 	}
 }
 
