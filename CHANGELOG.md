@@ -9,14 +9,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **依赖刷新**：`github.com/oekit/pkg` v0.86.0 → v0.87.0、
+  `github.com/oekit/concurrency` v0.53.0 → v0.54.0、
+  `github.com/oekit/logx` v0.17.0 → v0.18.0、
   `gitlab.com/gitlab-org/api/client-go/v3` v3.70.0 → v3.70.1（bugfix：
   response 无 Request 时保留已发送请求，消除 nil-pointer 路径）；`mcp`
-  子模块同步 `oekit/pkg` v0.87.0 并将 SDK require 抬至 v1.20.0。
+  子模块同步 oekit 三行并将 SDK require 抬至 v1.20.0。
 - **pkg v0.87 其余面审计**：pagination `Walk`/`WalkEach` 统一内核——本仓
   pageiter 保留自有公共面（PageFetch/budget 哨兵/回调可返回 err 与
   ErrStopIteration；上游为 yield bool 且按固定 pageSize 短页判定，语义
   不同，迁移即 breaking）；envx 严格白名单、kv LocalStore.Close 幂等、
   procx RunDetailed Grace 均无消费点（本仓仅用 procx.InheritAllExcept）。
+- **concurrency v0.54.0 / logx v0.18.0 审计**：concurrency v0.54.0
+  修 `ratelimit.KeyedLimiterOf.Get` factory 移出 registry 锁外调用（消除
+  死锁面）+ nil factory 构造期 panic——本仓零 client 限流消费点，被动
+  受益；logx v0.18.0 收紧 `WithFilter(FilterKey...)`（基座不实现
+  `AttrKeyMasker` 时构造期 panic）+ hlog `WithGroup` 组前缀修复——本仓
+  仅用 `Delegating`/`WithService`/`ParseLogLevel`/`NewStdLogger`/
+  `NewSlogLogger`，未用 `WithFilter`/hlog，零触达。
 
 ### Security
 

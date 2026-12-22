@@ -53,7 +53,7 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   `mcp/v1.14.0 → SDK v1.13.3`（深收编轮，require 不抬）、
   `mcp/v1.14.2 → SDK v1.14.2`（依赖刷新轮随行，require 随 SDK 抬齐）、
   `mcp/v1.20.2 → SDK v1.19.0`（依赖刷新/收编轮，require 随 SDK 抬齐）、
-  `mcp/v1.20.3 → SDK v1.20.0`（pkg v0.87.0/gitlab v3.70.1 随行）。
+  `mcp/v1.20.3 → SDK v1.20.0`（oekit 三行 + gitlab v3.70.1 随行）。
   MCP-only 修复可
   保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。

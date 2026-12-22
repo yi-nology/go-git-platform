@@ -626,7 +626,12 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   语义不同；伪翻页/快照/ctx 已有）、envx 严格白名单、kv Close 幂等、procx
   RunDetailed Grace 均无消费点；procx.InheritAllExcept 未受终止树改动影响。
   gitlab client-go v3.70.1 为 response 无 Request 保留已发送请求的 bugfix。
-  mcp 同步 pkg v0.87.0 + SDK require v1.20.0（mcp/v1.20.3）。
+  concurrency v0.54.0 仅 ratelimit.KeyedLimiterOf factory 锁外调用修复 +
+  nil factory panic（本仓零 client 限流消费点，被动受益）；logx v0.18.0
+  仅 WithFilter FilterKey 基座 AttrKeyMasker fail-closed + hlog WithGroup
+  前缀修复（本仓仅 Delegating/WithService/ParseLogLevel/NewStdLogger/
+  NewSlogLogger，零触达）。mcp 同步 oekit 三行（pkg v0.87.0/concurrency
+  v0.54.0/logx v0.18.0）+ SDK require v1.20.0（mcp/v1.20.3）。
 
 ## 规则二：公共契约红线
 
