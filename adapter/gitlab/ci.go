@@ -29,11 +29,20 @@ func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha strin
 	if len(pl) == 0 {
 		return nil, nil
 	}
-	jobs, _, err := p.client.Jobs.ListPipelineJobs(pid, pl[0].ID, &gitlab.ListJobsOptions{
-		ListOptions: gitlab.ListOptions{
-			PerPage: 100,
-		},
-	}, gitlab.WithContext(ctx))
+	// 大矩阵 pipeline 的 job 数可超过单页 100 条，逐页拉全，第二页之后的
+	// 失败 job 不再丢失（issue #288）。
+	jobs, err := backendutil.AllPages(func(page int) ([]*gitlab.Job, error) {
+		resp, _, err := p.client.Jobs.ListPipelineJobs(pid, pl[0].ID, &gitlab.ListJobsOptions{
+			ListOptions: gitlab.ListOptions{
+				Page:    int64(page),
+				PerPage: 100,
+			},
+		}, gitlab.WithContext(ctx))
+		if err != nil {
+			return nil, err
+		}
+		return resp, nil
+	})
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitLab, "ListPipelineJobs", err)
 	}

@@ -46,10 +46,13 @@ func testCommitStatusSuite(t *testing.T, h Harness) {
 	switch {
 	case h.CommitStatus == nil && !capsDeclared:
 		t.Skipf("%s declares no CommitStatuses capability", h.Name)
+		return
 	case h.CommitStatus == nil:
 		t.Errorf("%s declares Capabilities().CommitStatuses but its Harness provides no CommitStatus config", h.Name)
+		return
 	case !capsDeclared:
 		t.Errorf("%s Harness provides a CommitStatus config but the platform does not declare Capabilities().CommitStatuses", h.Name)
+		return
 	}
 
 	testCommitStatusCreate(t, h)
