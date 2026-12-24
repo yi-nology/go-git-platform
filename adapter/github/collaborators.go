@@ -33,11 +33,31 @@ func (p *Provider) ListCollaborators(ctx context.Context, owner, repo string) ([
 // AddCollaborator implements provider.CollaboratorManager.
 func (p *Provider) AddCollaborator(ctx context.Context, owner, repo, username string, opts provider.AddCollaboratorOptions) error {
 	// go-github v93 moved collaborator invitations onto AddCollaboratorRequest.
-	body := github.AddCollaboratorRequest{Permission: new(opts.Permission)}
+	// The unified vocabulary is read/write/admin; GitHub expects
+	// pull/triage/push/maintain/admin. An empty permission is omitted so the
+	// platform default applies instead of sending "permission":"" (issue #276).
+	body := github.AddCollaboratorRequest{}
+	if opts.Permission != "" {
+		body.Permission = new(mapCollaboratorPermission(opts.Permission))
+	}
 	if _, _, err := p.client.Repositories.AddCollaborator(ctx, owner, repo, username, body); err != nil {
 		return provider.Wrap(model.PlatformGitHub, "AddCollaborator", err)
 	}
 	return nil
+}
+
+// mapCollaboratorPermission translates the unified permission vocabulary
+// onto GitHub's collaborator permission values (read→pull, write→push);
+// native GitHub values (admin/maintain/triage/pull/push) pass through.
+func mapCollaboratorPermission(permission string) string {
+	switch permission {
+	case "read":
+		return "pull"
+	case "write":
+		return "push"
+	default:
+		return permission
+	}
 }
 
 // RemoveCollaborator implements provider.CollaboratorManager.

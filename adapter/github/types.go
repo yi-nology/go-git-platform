@@ -132,14 +132,22 @@ func convertBranch(b *ghBranch) *model.PlatformBranch {
 	return &model.PlatformBranch{Name: b.GetName()}
 }
 
-// convertHook maps a go-github Hook.
+// convertHook maps a go-github Hook. Hook.URL is the API resource URL
+// (https://api.github.com/repos/o/r/hooks/42); the callback URL lives in
+// config.url. Fall back to Hook.URL only when config.url is absent so the
+// unified PlatformWebhook.URL carries the callback address EnsureWebhook
+// matches against (issue #271).
 func convertHook(h *ghHook) *model.PlatformWebhook {
 	if h == nil {
 		return nil
 	}
+	url := h.GetConfig().GetURL()
+	if url == "" {
+		url = h.GetURL()
+	}
 	return &model.PlatformWebhook{
 		ID:     h.GetID(),
-		URL:    h.GetURL(),
+		URL:    url,
 		Events: h.Events,
 	}
 }

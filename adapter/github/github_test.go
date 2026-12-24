@@ -239,20 +239,24 @@ func TestListCRs_MergedDetected(t *testing.T) {
 func TestGetCRDiff_Pagination(t *testing.T) {
 	var calls int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := atomic.AddInt32(&calls, 1)
-		if n == 1 {
+		atomic.AddInt32(&calls, 1)
+		switch r.URL.Query().Get("page") {
+		case "1":
 			// First page: return 100 files to force pagination
 			files := make([]*sdkgithub.CommitFile, 100)
 			for i := range files {
 				files[i] = &sdkgithub.CommitFile{Filename: new("f" + string(rune('a'+i%26))), Status: new("modified"), Additions: new(1), Deletions: new(0)}
 			}
 			_ = json.NewEncoder(w).Encode(files)
-			return
+		case "2":
+			// Second page: 1 file
+			_ = json.NewEncoder(w).Encode([]*sdkgithub.CommitFile{
+				{Filename: new("last"), Status: new("added"), Additions: new(5)},
+			})
+		default:
+			// Terminal empty page (AllPages stops on an empty page).
+			_ = json.NewEncoder(w).Encode([]*sdkgithub.CommitFile{})
 		}
-		// Second page: 1 file
-		_ = json.NewEncoder(w).Encode([]*sdkgithub.CommitFile{
-			{Filename: new("last"), Status: new("added"), Additions: new(5)},
-		})
 	}))
 	defer srv.Close()
 
@@ -261,8 +265,8 @@ func TestGetCRDiff_Pagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := atomic.LoadInt32(&calls); got != 2 {
-		t.Errorf("expected 2 calls (pagination), got %d", got)
+	if got := atomic.LoadInt32(&calls); got != 3 {
+		t.Errorf("expected 3 calls (2 pages + empty terminator), got %d", got)
 	}
 	if diff.TotalAdd == 0 {
 		t.Error("expected non-zero additions")

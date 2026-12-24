@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	oekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/secretx"
 
 	"github.com/yi-nology/go-git-platform/transport"
@@ -98,56 +99,84 @@ func (s *InstallationTokenSource) Token(ctx context.Context) (string, error) {
 			s.mu.Unlock()
 			return cur, nil
 		}
-		if wait := s.refresh; wait != nil {
+		wait := s.refresh
+		launched := false
+		if wait == nil {
+			// Do not let an already-canceled caller become the initiator of a
+			// detached 30s refresh.
+			if err := ctx.Err(); err != nil {
+				s.mu.Unlock()
+				return "", err
+			}
+			wait = make(chan struct{})
+			s.refresh = wait
+			s.lastErr = nil
+			launched = true
+			s.mu.Unlock()
+			// The shared mint is detached from this caller's cancellation
+			// (bounded by refreshTimeout) so it keeps serving waiters; the
+			// initiator itself falls through to the same ctx-aware wait as
+			// every other caller (issue #278).
+			async.GoSafeLabeled("githubapp.token-refresh", func() { s.mint(ctx, wait) })
+		} else {
 			// Someone else is minting: wait on the shared attempt, honoring
 			// this caller's ctx. The mutex is not held while waiting.
 			s.mu.Unlock()
-			select {
-			case <-wait:
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-			s.mu.Lock()
-			sharedErr := s.lastErr
-			stillRefreshing := s.refresh != nil
-			cached := s.cachedToken()
-			expiresAt := s.expiresAt
-			s.mu.Unlock()
-			if stillRefreshing {
-				continue // a newer attempt began; wait for it too
-			}
-			// A flight that failed inside the refresh margin deliberately
-			// serves the still-valid stale token (issue #46). Waiters must
-			// share that outcome — otherwise every waiter re-enters the
-			// margin branch and runs its own serialized 30s fetch while a
-			// perfectly usable token sits in the cache.
-			if cached != "" && time.Now().Before(expiresAt) {
-				return cached, nil
-			}
-			if sharedErr != nil {
-				// Share the failure this flight produced instead of each
-				// waiter re-running the fetch (N × timeout on an outage).
-				return "", sharedErr
-			}
-			continue
 		}
-		// Do not let an already-canceled caller become the initiator of a
-		// detached 30s refresh.
-		if err := ctx.Err(); err != nil {
-			return "", err
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return "", ctx.Err()
 		}
-		ch := make(chan struct{})
-		s.refresh = ch
-		s.lastErr = nil
+		s.mu.Lock()
+		sharedErr := s.lastErr
+		stillRefreshing := s.refresh != nil
+		cached := s.cachedToken()
+		expiresAt := s.expiresAt
 		s.mu.Unlock()
-		return s.mint(ctx, ch)
+		if stillRefreshing {
+			continue // a newer attempt began; wait for it too
+		}
+		if sharedErr != nil {
+			// No usable token remains: stale-if-error clears lastErr, so a
+			// non-nil sharedErr is the flight's failure shared by everyone.
+			return "", sharedErr
+		}
+		// A flight that failed inside the refresh margin deliberately
+		// serves the still-valid stale token (issue #46). Waiters must
+		// share that outcome — otherwise every waiter re-enters the
+		// margin branch and runs its own serialized 30s fetch while a
+		// perfectly usable token sits in the cache. The initiator accepts
+		// whatever its own flight produced even when the minted token is
+		// already within/past its expiry (same as the pre-refactor direct
+		// return), so an expired-token test does not re-mint forever.
+		if cached != "" && (launched || time.Now().Before(expiresAt)) {
+			return cached, nil
+		}
+		continue
 	}
 }
 
 // mint runs one shared token fetch. It is detached from the initiating
 // caller's cancellation (bounded by refreshTimeout) so that caller's deadline
-// cannot abort the attempt everyone is waiting on.
-func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (string, error) {
+// cannot abort the attempt everyone is waiting on. Callers observe the outcome
+// through the cache/lastErr after ch closes; ch is always closed on return.
+func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) {
+	// Registered before the panic cleanup so it runs last (LIFO): waiters
+	// woken by the close observe the final cache/lastErr state.
+	defer close(ch)
+	defer func() {
+		if r := recover(); r != nil {
+			// Never leave waiters on a closed channel with refresh still set
+			// (they would spin on stillRefreshing); surface the panic as an
+			// error and re-panic for async.GoSafeLabeled to record.
+			s.mu.Lock()
+			s.lastErr = oekiterrors.Newf("githubapp: token refresh panicked: %v", r)
+			s.refresh = nil
+			s.mu.Unlock()
+			panic(r)
+		}
+	}()
 	// DetachedWithTimeout（concurrency#459）= WithoutCancel + WithTimeout 两步
 	// 拼装的单源原语：脱离发起方取消、保留 values/trace、30s 截止上界不变。
 	fctx, cancel := async.DetachedWithTimeout(ctx, refreshTimeout)
@@ -155,6 +184,7 @@ func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (s
 	token, expiresAt, err := fetchInstallationToken(fctx, s.APIBase, s.AppID, s.InstallationID, s.PrivateKeyPEM)
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err != nil {
 		// stale-if-error（issue #46）：margin 窗口内的刷新失败（5xx/超时/
 		// DNS 抖动）不得丢弃仍然有效的缓存 token——那会让 margin 内的每次
@@ -163,16 +193,12 @@ func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (s
 		if cur := s.cachedToken(); cur != "" && time.Now().Before(s.expiresAt) {
 			s.lastErr = nil
 			s.refresh = nil
-			s.mu.Unlock()
-			close(ch)
-			return cur, nil
+			return
 		}
 		// 缓存保持原样：本次失败不清旧值，下一次调用照常重试。
 		s.lastErr = err
 		s.refresh = nil
-		s.mu.Unlock()
-		close(ch)
-		return "", err
+		return
 	}
 	if expiresAt.IsZero() {
 		expiresAt = time.Now().Add(s.fallbackTTL())
@@ -181,9 +207,6 @@ func (s *InstallationTokenSource) mint(ctx context.Context, ch chan struct{}) (s
 	s.expiresAt = expiresAt
 	s.lastErr = nil
 	s.refresh = nil
-	s.mu.Unlock()
-	close(ch)
-	return token, nil
 }
 
 // cachedToken is the nil-safe reader for the obfuscated-at-rest token holder.

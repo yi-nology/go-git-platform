@@ -59,9 +59,16 @@ func (p *Provider) CreateReview(ctx context.Context, owner, repo, number string,
 		return nil, err
 	}
 	reviewRequest := &github.PullRequestReviewRequest{
-		CommitID: new(opts.CommitID),
-		Body:     new(opts.Body),
-		Event:    new(opts.Event),
+		Body: new(opts.Body),
+	}
+	// omitempty only omits nil pointers: new("") marshals commit_id:"" and
+	// event:"", and GitHub rejects the empty SHA with 422 (issue #277). Only
+	// attach the pointers when the caller supplied a value.
+	if opts.CommitID != "" {
+		reviewRequest.CommitID = new(opts.CommitID)
+	}
+	if opts.Event != "" {
+		reviewRequest.Event = new(opts.Event)
 	}
 	for _, c := range opts.Comments {
 		rc := &github.DraftReviewComment{

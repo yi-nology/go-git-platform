@@ -181,7 +181,7 @@ func TestGitHub_Contract(t *testing.T) {
 			ListResponse: `[{"id":1,"login":"dev","permission":"write"}]`,
 		},
 		WebhookConfig: &contracttest.WebhookConfigHarnessConfig{
-			GetResponse: `{"id":42,"url":"https://hooks.example/ci","events":["push","pull_request"]}`,
+			GetResponse: `{"id":42,"url":"https://api.github.com/repos/owner/repo/hooks/42","config":{"url":"https://hooks.example/ci"},"events":["push","pull_request"]}`,
 		},
 		DeployKeys: &contracttest.DeployKeysHarnessConfig{
 			ListResponse:   `[{"id":1,"title":"CI","key":"ssh-rsa AAAA","read_only":true}]`,

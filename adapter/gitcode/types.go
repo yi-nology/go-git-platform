@@ -112,10 +112,17 @@ func convertPullRequest(pr *gitcode.PullRequest) *model.ChangeRequest {
 		// and serves as both BaseSHA and StartSHA (model/cr.go contract).
 		cr.StartSHA = pr.Base.SHA
 	}
-	if pr.Author != nil {
-		authorID, _ := strconv.ParseInt(string(pr.Author.ID), 10, 64)
+	// GitCode wire payloads carry the author under "user" (the "author" key
+	// is optional); fall back like convertIssue/convertIssueComment so CR
+	// reads and webhooks never lose the author (issue #255).
+	user := pr.Author
+	if user == nil {
+		user = pr.User
+	}
+	if user != nil {
+		authorID, _ := parseGitCodeID(user.ID)
 		cr.Author = &model.CRUser{
-			ID: authorID, Username: pr.Author.Login, AvatarURL: pr.Author.AvatarURL,
+			ID: authorID, Username: user.Login, AvatarURL: user.AvatarURL,
 		}
 	}
 	cr.Draft = pr.Draft
