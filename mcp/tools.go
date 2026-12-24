@@ -193,7 +193,15 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 				st.logger.Error("mcp tool panic", "tool", name, "stack", panicStack)
 			}
 			if outcome != outcomeOK {
-				notifyProtocolLog(ctx, req, outcome, name, errText)
+				// Protocol notifications are client-facing telemetry:
+				// provider failures carry their message, a panic is
+				// sanitized to tool+outcome only — the printable panic
+				// value stays in the server ops log (issue #287).
+				protoText := errText
+				if outcome == outcomePanic {
+					protoText = ""
+				}
+				notifyProtocolLog(ctx, req, outcome, name, protoText)
 			}
 		}()
 		out, err = h(ctx, in)
@@ -226,6 +234,10 @@ func add[In, Out any](s *mcp.Server, st *state, name, title, desc string, write 
 // authoritative, this is client-facing telemetry. Levels: a provider
 // failure is a warning (routine, model-visible), a panic is an error
 // (internal bug, needs operator attention).
+//
+// An empty text renders the bare "tool <name> outcome=<outcome>" form: the
+// panic path passes "" so the notification never carries the panic value
+// (the printable value is recorded only in the server ops log; issue #287).
 func notifyProtocolLog(ctx context.Context, req *mcp.CallToolRequest, outcome, name, text string) {
 	if req == nil || req.Session == nil {
 		return
@@ -234,9 +246,13 @@ func notifyProtocolLog(ctx context.Context, req *mcp.CallToolRequest, outcome, n
 	if outcome == outcomePanic {
 		level = mcp.LoggingLevel("error") //nolint:staticcheck // see above
 	}
+	data := fmt.Sprintf("tool %s outcome=%s", name, outcome)
+	if text != "" {
+		data += ": " + text
+	}
 	_ = req.Session.Log(ctx, &mcp.LoggingMessageParams{ //nolint:staticcheck // see above
 		Level: level,
-		Data:  fmt.Sprintf("tool %s outcome=%s: %s", name, outcome, text),
+		Data:  data,
 	})
 }
 

@@ -1,11 +1,13 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -914,6 +916,67 @@ func TestTencentCodeBlobTruncationGuard(t *testing.T) {
 	}
 	if ftc.rawRef != "dev" || ftc.rawPath != "small.txt" {
 		t.Errorf("GetRawFile got ref=%q path=%q, want dev/small.txt", ftc.rawRef, ftc.rawPath)
+	}
+}
+
+// TestTencentCodeBlobTruncationRuneBoundary pins issue #281: the 64KiB cut
+// used to slice raw bytes, splitting a multi-byte CJK/emoji rune that
+// straddles the cutoff and leaking invalid UTF-8 (U+FFFD after JSON) into the
+// model-facing content. The prefix must stay within the byte budget AND be
+// valid UTF-8, both at the helper and through the tool surface.
+func TestTencentCodeBlobTruncationRuneBoundary(t *testing.T) {
+	markerOf := func(total int) string {
+		return fmt.Sprintf("\n\n...[truncated at %d bytes, total %d]", maxToolBlobBytes, total)
+	}
+
+	// 40000 * "你" (3 bytes) = 120000 bytes; 65536 % 3 = 1, so the raw cutoff
+	// lands inside a rune.
+	ftc := &fakeTC{rawBytes: bytes.Repeat([]byte("你"), 40000)}
+	p := struct {
+		*fakeTC
+		fakeProvider
+	}{fakeTC: ftc}
+	sess := connect(t, p, Options{})
+	res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "get_raw_file",
+		Arguments: map[string]any{"owner": "o", "repo": "r", "ref": "dev", "path": "cjk.txt"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("get_raw_file CJK: %v %v", err, res.Content)
+	}
+	out := blobResultText(t, res)
+	marker := markerOf(len(ftc.rawBytes))
+	if !strings.HasSuffix(out.Content, marker) {
+		t.Fatalf("CJK content does not end with truncation marker %q", marker)
+	}
+	prefix := strings.TrimSuffix(out.Content, marker)
+	if len(prefix) > maxToolBlobBytes {
+		t.Errorf("CJK prefix length = %d, want <= %d", len(prefix), maxToolBlobBytes)
+	}
+	if !utf8.ValidString(prefix) {
+		t.Error("CJK prefix is not valid UTF-8 (rune split at the 64KiB cutoff)")
+	}
+	if strings.ContainsRune(prefix, utf8.RuneError) {
+		t.Error("CJK prefix contains U+FFFD (corrupted boundary character)")
+	}
+
+	// 4-byte emoji with a 1-byte prefix: runes start at 1+4k, so 65536 is a
+	// continuation byte and the cut must walk back to the rune start.
+	emoji := append([]byte("a"), bytes.Repeat([]byte("😀"), 20000)...)
+	got := truncateBlob(emoji)
+	emojiMarker := markerOf(len(emoji))
+	if !strings.HasSuffix(got, emojiMarker) {
+		t.Fatalf("emoji content does not end with truncation marker %q", emojiMarker)
+	}
+	emojiPrefix := strings.TrimSuffix(got, emojiMarker)
+	if len(emojiPrefix) > maxToolBlobBytes || !utf8.ValidString(emojiPrefix) {
+		t.Errorf("emoji prefix len=%d valid_utf8=%v, want <= %d and valid UTF-8",
+			len(emojiPrefix), utf8.ValidString(emojiPrefix), maxToolBlobBytes)
+	}
+
+	// Within-budget multi-byte payloads still pass through byte-identical.
+	if got, want := truncateBlob([]byte("你好, 世界")), "你好, 世界"; got != want {
+		t.Errorf("within-budget multi-byte payload = %q, want %q", got, want)
 	}
 }
 

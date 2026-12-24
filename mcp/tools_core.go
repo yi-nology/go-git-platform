@@ -50,7 +50,7 @@ type listBranchesOut struct {
 type listCRsIn struct {
 	Owner   string `json:"owner"`
 	Repo    string `json:"repo"`
-	State   string `json:"state,omitempty" jsonschema:"open|closed|merged|all; empty = platform default"`
+	State   string `json:"state,omitempty" jsonschema:"open|opened|closed|merged|all; open = opened; empty = platform default"`
 	Page    int    `json:"page,omitempty"`
 	PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	// Fields trims every CR to the selected projection paths (e.g.
@@ -91,8 +91,24 @@ type listCommitsIn struct {
 
 // validCRStates gates the list filter at the tool boundary so a typo
 // surfaces as a readable tool error instead of a platform-side 4xx.
+// "open" is accepted as an alias of the unified model.CRStateOpened
+// ("opened"); normalizeCRState maps it before ListCROptions is built.
 var validCRStates = map[string]bool{
 	"open": true, "opened": true, "closed": true, "merged": true, "all": true,
+}
+
+// normalizeCRState maps the tool's accepted state vocabulary onto the unified
+// model.CRState tokens the backends filter on. "open" normalizes to
+// model.CRStateOpened: storing the raw "open" made GitLab/工蜂 send an
+// unknown token and GitHub/Gitea/Gitee/GitCode drop the filter entirely, so
+// an open-only listing returned closed/merged CRs (issue #280). "all" passes
+// through unchanged — backends without an explicit all token treat it as no
+// filter, which is the same result set.
+func normalizeCRState(s string) model.CRState {
+	if s == "open" {
+		return model.CRStateOpened
+	}
+	return model.CRState(s)
 }
 
 func registerCore(s *mcp.Server, st *state) {
@@ -121,7 +137,7 @@ func registerCore(s *mcp.Server, st *state) {
 		}
 		opts := provider.ListCROptions{Owner: in.Owner, Repo: in.Repo, Page: pageNum(in.Page), PerPage: perPage(in.PerPage)}
 		if in.State != "" {
-			opts.State = model.CRState(in.State)
+			opts.State = normalizeCRState(in.State)
 		}
 		crs, total, err := st.p.ListCRs(ctx, opts)
 		if err != nil {
