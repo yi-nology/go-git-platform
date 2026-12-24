@@ -47,6 +47,12 @@ func convertProject(p *gitee.Project) *model.PlatformRepo {
 		DefaultBranch: deref(p.DefaultBranch),
 		Private:       deref(p.Private),
 		Platform:      model.PlatformGitee,
+		// 仓库元数据（导入过滤面）：go-gitee Project 提供这三个字段；
+		// Archived 在 SDK 模型缺失，由 divergence（ListRepos/GetRepo）
+		// 登记为恒 false（issue #247）。
+		Fork:     deref(p.Fork),
+		Stars:    deref(p.StargazersCount),
+		Language: deref(p.Language),
 	}
 	if p.Owner != nil {
 		out.Owner = deref(p.Owner.Login)
@@ -438,6 +444,11 @@ func convertIssue(i *gitee.Issue) *model.Issue {
 		WebURL:    deref(i.HTMLURL),
 		CreatedAt: parseGiteeTime(i.CreatedAt),
 		UpdatedAt: parseGiteeTime(i.UpdatedAt),
+	}
+	// Gitee 的关闭时间在 finished_at（SDK Issue.FinishedAt）；缺失或零值
+	// 保持 ClosedAt == nil，不伪造时间（issue #246）。
+	if closedAt := parseGiteeTime(i.FinishedAt); !closedAt.IsZero() {
+		issue.ClosedAt = &closedAt
 	}
 	if i.User != nil {
 		issue.Author = &model.CRUser{

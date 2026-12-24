@@ -32,6 +32,10 @@ func (p *Provider) ListDeployKeys(ctx context.Context, owner, repo string) ([]*m
 }
 
 // AddDeployKey implements provider.DeploymentKeyManager.
+//
+// Gitee's CreateKeyOptions/SSHKey models carry no read-only flag, so
+// opts.ReadOnly is dropped and DeployKey.ReadOnly is always false; both
+// directions are registered in divergence.go (issue #245).
 func (p *Provider) AddDeployKey(ctx context.Context, owner, repo string, opts provider.AddDeployKeyOptions) (*model.DeployKey, error) {
 	key, _, err := p.client.Repositories.CreateKey(ctx, backendutil.Esc(owner), backendutil.Esc(repo), &gitee.CreateKeyOptions{
 		Title: gitee.String(opts.Title),

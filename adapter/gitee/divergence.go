@@ -49,6 +49,19 @@ var divergences = []provider.Divergence{
 		Reason: "go-gitee's mark-read surface carries only ids — the wire has no last_read_at parameter (API v5 doc and SDK model agree), so valid timestamps are dropped and every call degenerates to mark-ALL (irreversible); malformed values still fail the call with ErrInvalidInput (issue #129, the #52/#75/#97 family contract)."},
 	{Capability: "NotificationManager", Method: "MarkRepoNotificationsRead", Field: "opts.LastReadAt (valid values)", Kind: provider.DivergenceIgnore,
 		Reason: "Same SDK/wire absence as MarkNotificationsRead; validation semantics identical (issue #129)."},
+	// 2026-12-25: go-gitee's DeploymentKeyManager models carry no read-only
+	// flag (CreateKeyOptions has Title/Key only; SSHKey has no read_only
+	// field), so the platform default (read-write) always applies (issue #245).
+	{Capability: "DeploymentKeyManager", Method: "AddDeployKey", Field: "opts.ReadOnly", Kind: provider.DivergenceIgnore,
+		Reason: "go-gitee's CreateKeyOptions models Title/Key only and its SSHKey model carries no read_only flag; opts.ReadOnly is dropped and Gitee creates the key with the platform default (read-write) (issue #245)."},
+	{Capability: "DeploymentKeyManager", Method: "ListDeployKeys", Field: "DeployKey.ReadOnly", Kind: provider.DivergenceIgnore,
+		Reason: "go-gitee's SSHKey model has no read_only field; DeployKey.ReadOnly is always false even for keys created read-only through the Gitee web UI (issue #245)."},
+	// 2026-12-25: go-gitee's Project model has no archived flag, so
+	// PlatformRepo.Archived stays false on every repo-returning read (issue #247).
+	{Capability: "RepoManager", Method: "ListRepos", Field: "PlatformRepo.Archived", Kind: provider.DivergenceMapping,
+		Reason: "go-gitee's Project model exposes no archived flag; PlatformRepo.Archived is always false (issue #247)."},
+	{Capability: "RepoManager", Method: "GetRepo", Field: "PlatformRepo.Archived", Kind: provider.DivergenceMapping,
+		Reason: "See ListRepos: go-gitee's Project model exposes no archived flag, so PlatformRepo.Archived is always false (issue #247)."},
 }
 
 // Divergences returns the registered divergence ledger for the Gitee backend.

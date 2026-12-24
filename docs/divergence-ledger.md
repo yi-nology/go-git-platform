@@ -101,6 +101,10 @@ This document is generated from the backends' registered divergence ledgers
 | BranchProtectionManager | UpdateBranchProtection | opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns | ignore | See CreateBranchProtection. |
 | NotificationManager | MarkNotificationsRead | opts.LastReadAt (valid values) | ignore | go-gitee's mark-read surface carries only ids — the wire has no last_read_at parameter (API v5 doc and SDK model agree), so valid timestamps are dropped and every call degenerates to mark-ALL (irreversible); malformed values still fail the call with ErrInvalidInput (issue #129, the #52/#75/#97 family contract). |
 | NotificationManager | MarkRepoNotificationsRead | opts.LastReadAt (valid values) | ignore | Same SDK/wire absence as MarkNotificationsRead; validation semantics identical (issue #129). |
+| DeploymentKeyManager | AddDeployKey | opts.ReadOnly | ignore | go-gitee's CreateKeyOptions models Title/Key only and its SSHKey model carries no read_only flag; opts.ReadOnly is dropped and Gitee creates the key with the platform default (read-write) (issue #245). |
+| DeploymentKeyManager | ListDeployKeys | DeployKey.ReadOnly | ignore | go-gitee's SSHKey model has no read_only field; DeployKey.ReadOnly is always false even for keys created read-only through the Gitee web UI (issue #245). |
+| RepoManager | ListRepos | PlatformRepo.Archived | mapping | go-gitee's Project model exposes no archived flag; PlatformRepo.Archived is always false (issue #247). |
+| RepoManager | GetRepo | PlatformRepo.Archived | mapping | See ListRepos: go-gitee's Project model exposes no archived flag, so PlatformRepo.Archived is always false (issue #247). |
 
 ## gitea
 
