@@ -22,8 +22,9 @@ func (f *fakePRPort) CreatePullRequest(context.Context, string, string, FamilyCr
 func (f *fakePRPort) GetPullRequest(context.Context, string, string, int64) (*FamilyPullRequest, error) {
 	return f.pr, nil
 }
-func (f *fakePRPort) ListPullRequests(context.Context, string, string, FamilyListPullRequestsOptions) ([]*FamilyPullRequest, int, error) {
-	return f.list, len(f.list), nil
+func (f *fakePRPort) ListPullRequests(context.Context, string, string, FamilyListPullRequestsOptions) ([]*FamilyPullRequest, *int, error) {
+	total := len(f.list)
+	return f.list, &total, nil
 }
 func (f *fakePRPort) MergePullRequest(context.Context, string, string, int64, FamilyMergePullRequestOption) (int, error) {
 	return f.mergeStatus, f.mergeErr

@@ -71,11 +71,13 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 		return nil, nil, provider.Wrap(model.PlatformGitLab, "ListCRs", err)
 	}
 	// X-Total is authoritative when present; otherwise the count is unknown
-	// (nil), never the page length.
+	// (nil), never the page length. Presence is read from the header so an
+	// authoritative 0 is reported as *0 rather than folded into nil (issue #248).
 	var total *int
-	if resp != nil && resp.TotalItems > 0 {
-		t := int(resp.TotalItems)
-		total = &t
+	if resp != nil && resp.Response != nil {
+		if t := provider.ParseTotalCountHeader(resp.Header, -1); t >= 0 {
+			total = &t
+		}
 	}
 	crs := make([]*model.ChangeRequest, 0, len(mrs))
 	for _, mr := range mrs {

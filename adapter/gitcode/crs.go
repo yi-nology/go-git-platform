@@ -59,9 +59,10 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 		// (silent data loss).
 		prs, err = p.listMergedCRPage(ctx, opts.Owner, opts.Repo, opts.Page, opts.PerPage)
 	} else {
-		// **未指定状态(零值)⇒ 不过滤**(平台上不加 state = 全部)。
+		// **未指定状态(零值)⇒ 平台的显式 all**(issue #295)：不依赖省略
+		// 参数的缺省行为，零值一律发 state=all（平台不保证缺省=全部）。
 		// 以前默认 "open" ⇒ closed/merged 的 PR **静默丢失**。
-		var state gitcode.PullRequestState
+		state := gitcode.PullRequestState("all")
 		switch opts.State {
 		case model.CRStateClosed:
 			state = gitcode.PullRequestStateClosed

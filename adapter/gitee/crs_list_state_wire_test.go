@@ -10,10 +10,10 @@ import (
 	"github.com/yi-nology/go-git-platform/provider"
 )
 
-// TestGitee_ListCRs_EmptyStateOmitsQuery 未指定 State 时 wire 上不得出现
-// state 参数（issue #240）：go-querystring 只省略 nil 指针，
-// gitee.String("") 非 nil ⇒ 旧实现恒发 state=，平台按非法枚举处理。
-func TestGitee_ListCRs_EmptyStateOmitsQuery(t *testing.T) {
+// TestGitee_ListCRs_EmptyStateSendsAll: 空 State = 不过滤(全部). Gitee 对省略
+// 的 state 缺省按 open 处理，所以必须显式发平台的 state=all（issue #295）。
+// #240 的“省略 state 参数”只避免了 state=，结果仍只拿到 open。
+func TestGitee_ListCRs_EmptyStateSendsAll(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
@@ -27,12 +27,12 @@ func TestGitee_ListCRs_EmptyStateOmitsQuery(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ListCRs: %v", err)
 	}
-	if gotQuery != "" && containsStateParam(gotQuery) {
-		t.Fatalf("empty State must omit state query param, got %q", gotQuery)
+	if got := queryValue(gotQuery, "state"); got != "all" {
+		t.Fatalf("empty State must send state=all, got state=%q (query=%q)", got, gotQuery)
 	}
 }
 
-// TestGitee_ListCRs_StateMapsToQuery 指定 State 时仍映射到平台词表。
+// TestGitee_ListCRs_StateMapsToQuery 指定 State 时仍映射到平台词表.
 func TestGitee_ListCRs_StateMapsToQuery(t *testing.T) {
 	var gotState string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,15 +52,40 @@ func TestGitee_ListCRs_StateMapsToQuery(t *testing.T) {
 	}
 }
 
-// containsStateParam reports whether the raw query carries a state key
-// (including the empty value form "state=").
-func containsStateParam(rawQuery string) bool {
+// TestGitee_ListIssues_EmptyStateSendsAll: 空 State 的 issue 列表同样必须显式
+// 发 state=all —— Gitee 的 /issues 省略 state 缺省 open，closed issue 会静默
+// 丢失（issue #295，含 ListIssues）。
+func TestGitee_ListIssues_EmptyStateSendsAll(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("state"))
+		writeJSON(w, []any{})
+	}))
+	defer srv.Close()
+
+	p := newTestProvider(t, srv)
+	if _, _, err := p.ListIssues(context.Background(), provider.ListIssuesOptions{
+		Owner: "owner", Repo: "repo",
+	}); err != nil {
+		t.Fatalf("ListIssues(empty): %v", err)
+	}
+	if _, _, err := p.ListIssues(context.Background(), provider.ListIssuesOptions{
+		Owner: "owner", Repo: "repo", State: model.IssueStateClosed,
+	}); err != nil {
+		t.Fatalf("ListIssues(closed): %v", err)
+	}
+	if len(got) != 2 || got[0] != "all" || got[1] != "closed" {
+		t.Fatalf("state queries = %v, want [all closed]", got)
+	}
+}
+
+func queryValue(rawQuery, key string) string {
 	for _, pair := range splitQuery(rawQuery) {
-		if len(pair) >= 6 && pair[:6] == "state=" {
-			return true
+		if len(pair) > len(key) && pair[:len(key)+1] == key+"=" {
+			return pair[len(key)+1:]
 		}
 	}
-	return false
+	return ""
 }
 
 func splitQuery(q string) []string {

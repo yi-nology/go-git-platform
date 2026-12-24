@@ -53,12 +53,10 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 		Page:    gitee.Int(page),
 		PerPage: gitee.Int(perPage),
 	}
-	// 未指定状态 ⇒ State 保持 nil（#240）：go-querystring 只省略 nil 指针，
-	// gitee.String("") 非 nil 会让 wire 上出现 state=（平台按非法枚举拒绝
-	// 或过滤成全空），空 State 必须让 state 参数完全缺席。
-	if s := mapCRStateForGitee(opts.State); s != "" {
-		listOpts.State = gitee.String(s)
-	}
+	// 空 State = 不过滤(全部)：Gitee 对省略的 state 缺省按 open 处理，
+	// 省略参数会静默丢掉 closed/merged（issue #295）。零值映射到平台的
+	// 显式 all 词表并落线（#240 曾改成省略参数，仍只拿到 open）。
+	listOpts.State = gitee.String(mapCRStateForGitee(opts.State))
 	if opts.SourceBranch != "" {
 		listOpts.Head = gitee.String(opts.SourceBranch)
 	}
@@ -74,10 +72,13 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 		result = append(result, convertPullRequest(pr))
 	}
 	// X-Total-Count is authoritative when present; without it the count is
-	// unknown (nil) rather than the page length.
+	// unknown (nil) rather than the page length. fallback -1 keeps an
+	// authoritative 0 distinct from a missing header (issue #248).
 	var total *int
-	if t := provider.ParseTotalCountHeader(resp.Header, 0); t > 0 {
-		total = &t
+	if resp != nil && resp.Response != nil {
+		if t := provider.ParseTotalCountHeader(resp.Header, -1); t >= 0 {
+			total = &t
+		}
 	}
 	return result, total, nil
 }
@@ -290,8 +291,9 @@ var _ provider.ChangeRequestManager = (*Provider)(nil)
 
 // mapCRStateForGitee maps the SDK CRState to gitee's pull-list vocabulary.
 //
-// **未指定状态(零值)⇒ 不过滤**(平台上不加 state = 全部)。
-// 以前落到 "open" ⇒ closed/merged 的 CR **静默丢失**。
+// **未指定状态(零值)⇒ 平台的显式 "all"**(issue #295)：Gitee 把省略的
+// state 缺省当 open，省略参数照样只拿到 open ⇒ closed/merged 的 CR
+// **静默丢失**；以前落到 "open" 亦同。必须发 state=all 才是不过滤。
 func mapCRStateForGitee(s model.CRState) string {
 	switch s {
 	case model.CRStateClosed:
@@ -301,6 +303,6 @@ func mapCRStateForGitee(s model.CRState) string {
 	case model.CRStateOpened:
 		return "open"
 	default:
-		return ""
+		return "all"
 	}
 }

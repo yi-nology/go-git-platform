@@ -84,6 +84,9 @@ type IssueLabelCache = backendutil.IDCache
 // the issue endpoint, so the engine filters to real issues (Type: "issues").
 func ListIssues(ctx context.Context, f Family, c IssuePort, opts provider.ListIssuesOptions) ([]*model.Issue, int, error) {
 	listOpts := FamilyIssueListOption{Type: "issues"}
+	// State 契约(issue #61/#295)：空 = 不过滤(全部)。家族端点把省略的
+	// state 缺省当 open，必须显式下发 "all"，否则 closed issue 静默丢失。
+	listOpts.State = "all"
 	if opts.State != "" {
 		listOpts.State = string(opts.State)
 	}

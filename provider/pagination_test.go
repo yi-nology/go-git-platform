@@ -81,3 +81,22 @@ func TestParseTotalCountHeader_InvalidValue(t *testing.T) {
 		t.Fatalf("expected 5, got %d", result)
 	}
 }
+
+// TestParseTotalCountHeader_PresenceWithNegativeFallback pins the presence-
+// aware idiom (issue #248): fallback -1 keeps an authoritative "0" header
+// distinct from an absent header.
+func TestParseTotalCountHeader_PresenceWithNegativeFallback(t *testing.T) {
+	zero := http.Header{}
+	zero.Set("X-Total-Count", "0")
+	if got := ParseTotalCountHeader(zero, -1); got != 0 {
+		t.Fatalf("present zero header: expected 0, got %d", got)
+	}
+	zeroTotal := http.Header{}
+	zeroTotal.Set("X-Total", "0")
+	if got := ParseTotalCountHeader(zeroTotal, -1); got != 0 {
+		t.Fatalf("present X-Total zero header: expected 0, got %d", got)
+	}
+	if got := ParseTotalCountHeader(http.Header{}, -1); got != -1 {
+		t.Fatalf("absent header: expected -1, got %d", got)
+	}
+}

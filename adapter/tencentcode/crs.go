@@ -120,13 +120,20 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 		total := len(crs)
 		return crs, &total, nil
 	}
-	// The platform's X-Total is authoritative when present; otherwise the
-	// count is unknown (nil) rather than the page length.
-	var total *int
-	if resp != nil && resp.TotalItems > 0 {
-		total = &resp.TotalItems
+	return crs, totalFromResponse(resp), nil
+}
+
+// totalFromResponse reports the platform's authoritative X-Total when the
+// header is present (including an authoritative 0); nil when the header is
+// absent — the count is unknown rather than the page length (issue #248).
+func totalFromResponse(resp *gongfeng.Response) *int {
+	if resp == nil || resp.Response == nil {
+		return nil
 	}
-	return crs, total, nil
+	if t := provider.ParseTotalCountHeader(resp.Header, -1); t >= 0 {
+		return &t
+	}
+	return nil
 }
 
 // MergeCR implements provider.ChangeRequestManager.
