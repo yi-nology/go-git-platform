@@ -74,6 +74,12 @@ func convertMR(mr *gongfeng.MergeRequest) *model.ChangeRequest {
 	if mr.Author != nil {
 		cr.Author = convertUser(mr.Author)
 	}
+	// 工蜂 MR payload carries a single assignee (the write side takes a
+	// single assignee_id); surface it in the unified Assignees slice so
+	// writes through UpdateCR read back on GetCR/ListCRs (issue #244).
+	if mr.Assignee != nil {
+		cr.Assignees = []*model.CRUser{convertUser(mr.Assignee)}
+	}
 	return cr
 }
 
