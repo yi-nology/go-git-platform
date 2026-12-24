@@ -99,7 +99,20 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 	}
 	crs := make([]*model.ChangeRequest, 0, len(mrs))
 	for _, mr := range mrs {
-		crs = append(crs, convertMR(mr))
+		cr := convertMR(mr)
+		// The gongfeng MR list endpoint has no source/target branch
+		// filter: apply the unified contract client-side after conversion
+		// (same shape as GitHub/Gitea-family post-filters, issue #78).
+		// Page==0 walks every page so the result is complete; a
+		// caller-driven page can come back short while later pages still
+		// match (registered divergence, issue #242).
+		if opts.SourceBranch != "" && cr.SourceBranch != opts.SourceBranch {
+			continue
+		}
+		if opts.TargetBranch != "" && cr.TargetBranch != opts.TargetBranch {
+			continue
+		}
+		crs = append(crs, cr)
 	}
 	if allPages {
 		// Merged pages carry no single platform total; the walk merged every

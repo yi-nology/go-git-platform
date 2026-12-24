@@ -512,13 +512,16 @@ func (t *Provider) ReopenCodeReview(ctx context.Context, owner, repo string, rev
 }
 
 func (t *Provider) GetCodeReviewChangedFiles(ctx context.Context, owner, repo string, reviewID int) ([]*model.ChangedFile, error) {
-	// The SDK provides DownloadCommitReviewChangedFiles which writes to an io.Writer.
-	// For JSON parsing, use a raw API call via the SDK client.
-	var files []*model.ChangedFile
-	err := t.doRequest(ctx, "GetCodeReviewChangedFiles", "GET",
-		fmt.Sprintf("projects/%s/review/%d/changed_files", backendutil.Esc(pid(owner, repo)), reviewID), nil, &files)
+	// The changed_files route returns a zip stream (application/zip), not
+	// JSON — decode it through the SDK's writer-based download and parse the
+	// archive entries (issue #241).
+	var buf bytes.Buffer
+	if _, err := t.client.Reviews.DownloadCommitReviewChangedFiles(ctx, pid(owner, repo), reviewID, &buf); err != nil {
+		return nil, provider.Wrap(model.PlatformTencentCode, "GetCodeReviewChangedFiles", err)
+	}
+	files, err := parseChangedFilesArchive(buf.Bytes())
 	if err != nil {
-		return nil, err
+		return nil, provider.Wrap(model.PlatformTencentCode, "GetCodeReviewChangedFiles", err)
 	}
 	return files, nil
 }
@@ -697,28 +700,67 @@ func (t *Provider) GetCommitRefs(ctx context.Context, owner, repo, sha string, r
 // Repository tree & blob
 // ===========================================================================
 
+// GetRepoTree lists one directory level at path (or the repository root
+// when path is empty), exhausting every page of the tree endpoint. With
+// recursive=true it walks subdirectories breadth-first and returns every
+// entry with a repo-relative Path (issue #243). gongfeng.ListTreeOptions
+// has no recursive switch, so traversal happens client-side.
 func (t *Provider) GetRepoTree(ctx context.Context, owner, repo, path, ref string, recursive bool) ([]*TreeEntryNode, error) {
-	sdkOpts := &gongfeng.ListTreeOptions{}
-	if path != "" {
-		sdkOpts.Path = gongfeng.Ptr(path)
-	}
-	if ref != "" {
-		sdkOpts.RefName = gongfeng.Ptr(ref)
-	}
-	nodes, _, err := t.client.Repositories.ListTree(ctx, pid(owner, repo), sdkOpts)
-	if err != nil {
-		return nil, provider.Wrap(model.PlatformTencentCode, "GetRepoTree", err)
-	}
-	result := make([]*TreeEntryNode, 0, len(nodes))
-	for _, n := range nodes {
-		result = append(result, &TreeEntryNode{
-			ID:   n.ID,
-			Name: n.Name,
-			Type: n.Type,
-			Mode: n.Mode,
+	project := pid(owner, repo)
+	listDir := func(dir string) ([]*gongfeng.TreeNode, error) {
+		nodes, err := backendutil.AllPages(func(page int) ([]*gongfeng.TreeNode, error) {
+			sdkOpts := &gongfeng.ListTreeOptions{
+				ListOptions: gongfeng.ListOptions{Page: page, PerPage: provider.MaxPerPage},
+			}
+			if dir != "" {
+				sdkOpts.Path = gongfeng.Ptr(dir)
+			}
+			if ref != "" {
+				sdkOpts.RefName = gongfeng.Ptr(ref)
+			}
+			pageNodes, _, err := t.client.Repositories.ListTree(ctx, project, sdkOpts)
+			return pageNodes, err
 		})
+		if err != nil {
+			return nil, provider.Wrap(model.PlatformTencentCode, "GetRepoTree", err)
+		}
+		return nodes, nil
+	}
+
+	result := make([]*TreeEntryNode, 0)
+	queue := []string{path}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		nodes, err := listDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range nodes {
+			entryPath := joinTreePath(dir, n.Name)
+			result = append(result, &TreeEntryNode{
+				ID:   n.ID,
+				Name: n.Name,
+				Type: n.Type,
+				Mode: n.Mode,
+				Path: entryPath,
+			})
+			if recursive && n.Type == "tree" {
+				queue = append(queue, entryPath)
+			}
+		}
 	}
 	return result, nil
+}
+
+// joinTreePath joins a directory path and entry name with a single slash,
+// treating an empty/root directory as the repository root.
+func joinTreePath(dir, name string) string {
+	dir = strings.Trim(dir, "/")
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
 }
 
 func (t *Provider) GetBlob(ctx context.Context, owner, repo, sha string) ([]byte, error) {

@@ -73,6 +73,8 @@ var divergences = []provider.Divergence{
 		Reason: "The gongfeng accept endpoint carries only merge_commit_message (the SDK's AcceptMergeRequestOptions has no squash / should_remove_source_branch fields): both options are accepted but ignored — the merge lands as an ordinary merge with the source branch kept (issue #94)."},
 	{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "opts.Page (zero value)", Kind: provider.DivergenceMapping,
 		Reason: "Page==0 walks every page of the MR list and reports total as the merged size (exact by construction), while the caller-paged family contract for CR lists (issue #60, see provider.NormalizePageOpts) keeps Page==0 a single first-page request — this backend exhausts instead, matching its other list managers."},
+	{Capability: "ChangeRequestManager", Method: "ListCRs", Field: "opts.SourceBranch, opts.TargetBranch", Kind: provider.DivergenceMapping,
+		Reason: "The gongfeng MR list endpoint has no source/target branch filter: both filters are applied client-side after conversion. Page==0 walks every page so the filtered result is complete and total is the filtered size; a caller-driven page (Page>0) is filtered in place (a filtered page can be short while later pages still match, and total stays the platform X-Total upper bound; issue #242)."},
 	{Capability: "MilestoneManager", Method: "ListMilestones", Field: "State", Kind: provider.DivergenceIgnore,
 		Reason: "Gongfeng's milestone-list endpoint exposes pagination only, so explicit open/closed filters are dropped and the unfiltered output is served (which itself matches the empty-State all contract, issue #61)."},
 	{Capability: "TencentCodeExtras", Method: "SubscribeMR", Kind: provider.DivergenceMapping,

@@ -31,8 +31,9 @@ func TestTencentCode_RawPaths_EscapeSegments(t *testing.T) {
 		switch r.Method {
 		case http.MethodPost: // CreateDiscussion decodes an id.
 			_, _ = w.Write([]byte(`{"id":11}`))
-		case http.MethodGet: // GetCodeReviewChangedFiles decodes a slice.
-			_, _ = w.Write([]byte(`[]`))
+		case http.MethodGet: // GetCodeReviewChangedFiles serves a zip stream (issue #241).
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(buildZipBytes(t, zipTestEntry{name: "a.txt", body: "@@ -1 +1 @@\n-old\n+new\n"}))
 		default: // DELETE note and PUT protect read no body.
 		}
 	}))
