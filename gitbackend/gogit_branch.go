@@ -222,11 +222,11 @@ func (b *GoGitBackend) ListBranches(ctx context.Context, repoPath string) ([]Bra
 		return nil, err
 	}
 
-	headRef, err := repo.Head()
-	var headHash plumbing.Hash
-	if err == nil {
-		headHash = headRef.Hash()
-	}
+	// IsCurrent 只看 HEAD 指向的符号引用名（refs/heads/<name>），不能拿
+	// tip hash 比对：同 tip 的多个分支会被全部标成 current，游离 HEAD 时
+	// repo.Head() 仍返回 hash，同样误标（#257）。游离 HEAD 下 headRef.Name()
+	// 是 "HEAD"（IsBranch()==false）⇒ 没有分支被标 current。
+	headRef, headErr := repo.Head()
 
 	cfg, err := repo.Config()
 	if err != nil {
@@ -253,7 +253,8 @@ func (b *GoGitBackend) ListBranches(ctx context.Context, repoPath string) ([]Bra
 			IsRemote: isRemote,
 		}
 
-		if isBranch && hash == headHash {
+		if isBranch && headErr == nil && headRef != nil &&
+			headRef.Name().IsBranch() && headRef.Name().Short() == ref.Name().Short() {
 			bd.IsCurrent = true
 		}
 

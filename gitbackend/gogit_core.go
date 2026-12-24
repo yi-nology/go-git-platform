@@ -3,6 +3,7 @@ package gitbackend
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	oekiterrors "github.com/oekit/pkg/errors"
@@ -372,6 +373,9 @@ func mirrorPushedRefs(local, before map[string]plumbing.Hash) []string {
 			add(name) // deleted by the mirror
 		}
 	}
+	// Deterministic order (#260): local/before are maps, so the loop above
+	// visits refs in a random order on every call.
+	slices.Sort(out)
 	return out
 }
 

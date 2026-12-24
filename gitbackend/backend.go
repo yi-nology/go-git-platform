@@ -368,6 +368,9 @@ type FileStatus struct {
 //   - NewBranches/UpdatedBranch/DeletedBranch: short branch names (after the
 //     refs/remotes/<remote>/ prefix);
 //   - NewTags: short tag names (after the refs/tags/ prefix).
+//
+// Every slice is sorted in lexicographic order, so the same fetch produces the
+// same FetchResult on every call and on both backends (#260).
 type FetchResult struct {
 	FetchedRefs   []string
 	NewBranches   []string
@@ -427,6 +430,12 @@ type StashEntry struct {
 }
 
 // BranchDetail represents a branch with extended information.
+//
+// Both backends agree on the field shapes (#257): Hash is the full 40-character
+// commit SHA of the tip, Email is the bare commit-author address (no angle
+// brackets), and IsCurrent is true for exactly the checked-out local branch —
+// on a detached HEAD no real branch carries it (the native backend also lists
+// a "(HEAD detached at ...)" pseudo entry with IsCurrent set; gogit does not).
 type BranchDetail struct {
 	Name string
 	Hash string
