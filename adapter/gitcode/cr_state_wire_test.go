@@ -11,13 +11,14 @@ import (
 	"github.com/yi-nology/go-git-platform/provider"
 )
 
-// TestGitCode_ListCRs_ZeroStateSendsNoFilter 零值 State ⇒ **不发** state 过滤。
+// TestGitCode_ListCRs_ZeroStateSendsAll 零值 State ⇒ **显式发 state=all**。
 //
 // 回归背景(P1):GitCode 曾把零值状态映射成 "open" ⇒ 调用方只想"列出 CR"时,
-// closed/merged 的 PR **静默丢失**(GitHub / GitLab / 工蜂 都是"空=不过滤")。
+// closed/merged 的 PR **静默丢失**；只省略参数依赖平台缺省也不保证"全部"
+// (issue #295)。契约要求空 = 不过滤(全部)，由适配器显式下发平台的 all 词表。
 //
-// 这条用例是**反向验证**:把零值又映射回 "open",本用例会变红。
-func TestGitCode_ListCRs_ZeroStateSendsNoFilter(t *testing.T) {
+// 这条用例是**反向验证**:把零值又映射回 "open" 或省掉参数,本用例会变红。
+func TestGitCode_ListCRs_ZeroStateSendsAll(t *testing.T) {
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = append(got, r.URL.Query().Get("state"))
@@ -32,7 +33,7 @@ func TestGitCode_ListCRs_ZeroStateSendsNoFilter(t *testing.T) {
 	}
 	cm := p.(provider.ChangeRequestManager)
 
-	// 零值 State ⇒ 不加过滤
+	// 零值 State ⇒ 显式 state=all
 	if _, _, err := cm.ListCRs(context.Background(), provider.ListCROptions{Owner: "o", Repo: "r"}); err != nil {
 		t.Fatalf("ListCRs: %v", err)
 	}
@@ -44,8 +45,8 @@ func TestGitCode_ListCRs_ZeroStateSendsNoFilter(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("expected 2 requests, got %v", got)
 	}
-	if got[0] != "" {
-		t.Errorf("零值 State 必须不过滤(=全部),实际 state=%q", got[0])
+	if got[0] != "all" {
+		t.Errorf("零值 State 必须显式发 state=all(=全部),实际 state=%q", got[0])
 	}
 	if got[1] != "open" {
 		t.Errorf("opened 必须映射成 open,实际 state=%q", got[1])

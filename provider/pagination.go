@@ -56,6 +56,11 @@ func NormalizePageOpts(page, perPage int) (int, int) {
 
 // ParseTotalCountHeader reads X-Total-Count or X-Total from response headers.
 // Falls back to the provided default if neither header is present or valid.
+//
+// Presence-aware callers (issue #248) pass fallback -1: a present header
+// reports its value — including an authoritative 0 — and only an absent or
+// unparsable header yields -1, so "the platform reported 0" stays
+// distinguishable from "the platform gave no count".
 func ParseTotalCountHeader(headers http.Header, fallback int) int {
 	for _, key := range []string{"X-Total-Count", "X-Total"} {
 		if v := headers.Get(key); v != "" {

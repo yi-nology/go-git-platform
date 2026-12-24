@@ -484,8 +484,9 @@ type ListCommitsOptions struct {
 	Until	string	`json:"until,omitempty"`
 }
 type ListIssuesOptions struct {
-	Owner		string			`json:"owner"`
-	Repo		string			`json:"repo"`
+	Owner	string	`json:"owner"`
+	Repo	string	`json:"repo"`
+
 	State		model.IssueState	`json:"state,omitempty"`
 	Assignee	string			`json:"assignee,omitempty"`
 
@@ -3456,7 +3457,7 @@ type NotificationThread struct {
 type PRPort interface {
 	CreatePullRequest(ctx context.Context, owner, repo string, opt FamilyCreatePullRequestOption) (*FamilyPullRequest, error)
 	GetPullRequest(ctx context.Context, owner, repo string, index int64) (*FamilyPullRequest, error)
-	ListPullRequests(ctx context.Context, owner, repo string, opt FamilyListPullRequestsOptions) (prs []*FamilyPullRequest, total int, err error)
+	ListPullRequests(ctx context.Context, owner, repo string, opt FamilyListPullRequestsOptions) (prs []*FamilyPullRequest, total *int, err error)
 	MergePullRequest(ctx context.Context, owner, repo string, index int64, opt FamilyMergePullRequestOption) (status int, err error)
 	EditPullRequest(ctx context.Context, owner, repo string, index int64, opt FamilyEditPullRequestOption) (*FamilyPullRequest, error)
 	ListPullRequestCommits(ctx context.Context, owner, repo string, index int64, opt ListOptions) ([]*Commit, error)

@@ -20,9 +20,13 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 		Page:    gitee.Int(page),
 		PerPage: gitee.Int(perPage),
 	}
+	// 空 State = 不过滤(全部)：Gitee 把省略的 state 缺省当 open，必须显式
+	// 下发 state=all，否则 closed issue 静默丢失（issue #295）。
+	state := "all"
 	if opts.State != "" {
-		listOpts.State = gitee.String(string(opts.State))
+		state = string(opts.State)
 	}
+	listOpts.State = gitee.String(state)
 	if opts.Assignee != "" {
 		listOpts.Assignee = gitee.String(opts.Assignee)
 	}

@@ -18,8 +18,12 @@ import (
 func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptions) ([]*model.Issue, int, error) {
 	page, perPage := provider.NormalizePageOpts(opts.Page, opts.PerPage)
 	listOpts := &github.IssueListByRepoOptions{ListOptions: github.ListOptions{Page: page, PerPage: perPage}}
-	if opts.State != "" {
-		listOpts.State = string(opts.State)
+	// GitHub defaults an omitted state to "open"; the unified contract says
+	// empty state = no filter (all), so the zero value must be sent as
+	// state=all instead of silently dropping closed issues (issue #295).
+	listOpts.State = string(opts.State)
+	if listOpts.State == "" {
+		listOpts.State = "all"
 	}
 	if opts.Assignee != "" {
 		listOpts.Assignee = opts.Assignee

@@ -24,6 +24,9 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	listOpts := gitcode.ListIssuesOptions{
 		ListOptions: gitcode.ListOptions{Page: page, PerPage: perPage},
 	}
+	// 空 State = 不过滤(全部)：显式下发平台的 all 词表，不依赖省略参数的
+	// 缺省行为（issue #295）。
+	listOpts.State = gitcode.IssueState("all")
 	if opts.State != "" {
 		listOpts.State = gitcode.IssueState(opts.State)
 	}

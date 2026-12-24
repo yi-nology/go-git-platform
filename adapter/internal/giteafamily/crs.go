@@ -91,7 +91,7 @@ type FamilyMergePullRequestOption struct {
 type PRPort interface {
 	CreatePullRequest(ctx context.Context, owner, repo string, opt FamilyCreatePullRequestOption) (*FamilyPullRequest, error)
 	GetPullRequest(ctx context.Context, owner, repo string, index int64) (*FamilyPullRequest, error)
-	ListPullRequests(ctx context.Context, owner, repo string, opt FamilyListPullRequestsOptions) (prs []*FamilyPullRequest, total int, err error)
+	ListPullRequests(ctx context.Context, owner, repo string, opt FamilyListPullRequestsOptions) (prs []*FamilyPullRequest, total *int, err error)
 	MergePullRequest(ctx context.Context, owner, repo string, index int64, opt FamilyMergePullRequestOption) (status int, err error)
 	EditPullRequest(ctx context.Context, owner, repo string, index int64, opt FamilyEditPullRequestOption) (*FamilyPullRequest, error)
 	ListPullRequestCommits(ctx context.Context, owner, repo string, index int64, opt ListOptions) ([]*Commit, error)
@@ -177,21 +177,19 @@ func ListCRs(ctx context.Context, f Family, c PRPort, opts provider.ListCROption
 	}
 	// The family's list endpoints carry the total only in X-Total-Count;
 	// without the header the count is unknown and reported as nil rather
-	// than guessed from the page length.
-	var out *int
-	if total > 0 {
-		out = &total
-	}
-	return crs, out, nil
+	// than guessed from the page length. An authoritative 0 is reported as
+	// *0, never folded into nil (issue #248).
+	return crs, total, nil
 }
 
 // mapListState normalizes the provider-uniform CR state ("opened"/"closed"/
 // "merged") to the family's open/closed list filter. "merged" has no list
 // filter and is the closest superset ("closed").
 //
-// **未指定状态(零值)⇒ 不加过滤**:平台上"不加 state"= 全部。
-// 以前落到 "open" ⇒ 调用方只想"列出 CR"时,closed/merged 的 **静默丢失**
-// (GitHub / GitLab / 工蜂 都是"零值=不过滤",这里与它们不一致)。
+// **未指定状态(零值)⇒ 平台的显式 "all"**(issue #295):家族的 pull list
+// 端点把省略的 state 缺省当 open,省略参数照样只拿到 open ⇒ closed/merged
+// 的 **静默丢失**(GitHub / Gitee / GitCode 同病;GitLab / 工蜂 才是省略=全部)。
+// 以前落到 "open" 或不加过滤都不是"全部"。
 func mapListState(s model.CRState) string {
 	switch s {
 	case model.CRStateClosed, model.CRStateMerged:
@@ -199,7 +197,7 @@ func mapListState(s model.CRState) string {
 	case model.CRStateOpened:
 		return "open"
 	default:
-		return ""
+		return "all"
 	}
 }
 

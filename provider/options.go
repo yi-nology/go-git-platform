@@ -80,8 +80,12 @@ type ListCROptions struct {
 	// 各后端的原生词表不同(open/closed/merged 与 opened/closed)⇒ 平台层的
 	// "空" 语义必须统一,否则同一个调用在有的平台只拿到 open、在别的平台拿到全部
 	// —— 调用方无从察觉 closed/merged 的那部分**静默丢失**。
-	// (GitHub / GitLab / 工蜂 本来就是"空=不过滤";Gitee / Gitea / Forgejo /
-	//  GitCode 曾把空值映射成 open ⇒ 已对齐。)
+	//
+	// 兑现机制（issue #295 实测口径）：GitHub / Gitee / Gitea / Forgejo /
+	// GitCode 的平台缺省把**省略的 state 当 open**，所以空值由适配器显式
+	// 下发平台的 all 词表（state=all），不能省略参数；GitLab / 工蜂 的接口
+	// 文档明示省略 = 全部，适配器保持省略。仅去掉 open 映射而不下发 all 的
+	// 「已对齐」曾让空值在这些平台仍只拿到 open。
 	State model.CRState `json:"state,omitempty"`
 	// SourceBranch filters by the source branch. The cross-backend contract
 	// (issue #78): a pure branch name ("feature-x") matches every change
@@ -300,8 +304,13 @@ type UpdateReleaseOptions struct {
 
 // ListIssuesOptions contains options for listing issues.
 type ListIssuesOptions struct {
-	Owner    string           `json:"owner"`
-	Repo     string           `json:"repo"`
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+	// State 过滤状态。**空 = 不过滤(全部)**（issue #61 契约，口径同
+	// ListCROptions.State，兑现机制见该字段注释，issue #295）：平台缺省
+	// 把省略的 state 当 open 的（GitHub / Gitee / Gitea / Forgejo /
+	// GitCode），空值由适配器显式下发 state=all；GitLab / 工蜂 省略即
+	// 全部，保持省略。显式 "open"/"closed" 按各平台词表映射。
 	State    model.IssueState `json:"state,omitempty"`
 	Assignee string           `json:"assignee,omitempty"`
 	// Labels filters issues by label names. The value is CSV: items are

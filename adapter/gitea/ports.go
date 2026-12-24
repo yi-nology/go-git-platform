@@ -555,9 +555,9 @@ func familyCommit(c *gitea.Commit) *giteafamily.Commit {
 // --- giteafamily.SearchPort ---
 
 // searchTotal extracts the authoritative result total the platform sends in
-// the X-Total-Count / X-Total response header (issue #237). Returns nil when
-// the header is absent (or unparsable) and a pointer to the count — including
-// 0 — when present.
+// the X-Total-Count / X-Total response header (issue #237 for search, #248
+// for ListCRs). Returns nil when the header is absent (or unparsable) and a
+// pointer to the count — including 0 — when present.
 func searchTotal(resp *gitea.Response) *int {
 	if resp == nil || resp.Response == nil {
 		return nil
@@ -1018,7 +1018,7 @@ func (s sdkPorts) GetPullRequest(ctx context.Context, owner, repo string, index 
 	return familyPR(pr), withStatus(err, resp)
 }
 
-func (s sdkPorts) ListPullRequests(ctx context.Context, owner, repo string, opt giteafamily.FamilyListPullRequestsOptions) ([]*giteafamily.FamilyPullRequest, int, error) {
+func (s sdkPorts) ListPullRequests(ctx context.Context, owner, repo string, opt giteafamily.FamilyListPullRequestsOptions) ([]*giteafamily.FamilyPullRequest, *int, error) {
 	prs, resp, err := s.c.PullRequests.ListRepoPullRequests(ctx, owner, repo, gitea.ListPullRequestsOptions{
 		State:       gitea.StateType(opt.State),
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
@@ -1027,11 +1027,8 @@ func (s sdkPorts) ListPullRequests(ctx context.Context, owner, repo string, opt 
 	for _, pr := range prs {
 		out = append(out, familyPR(pr))
 	}
-	total := 0
-	if resp != nil {
-		total = provider.ParseTotalCountHeader(resp.Header, 0)
-	}
-	return out, total, withStatus(err, resp)
+	// Authoritative total when the header is present (0 included, issue #248).
+	return out, searchTotal(resp), withStatus(err, resp)
 }
 
 func (s sdkPorts) MergePullRequest(ctx context.Context, owner, repo string, index int64, opt giteafamily.FamilyMergePullRequestOption) (int, error) {
