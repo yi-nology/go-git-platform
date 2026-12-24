@@ -10,7 +10,7 @@ require (
 	github.com/next-bin/go-gitee v0.0.0-20260521141902-36ce436eee18
 	github.com/oekit/concurrency v0.55.0
 	github.com/oekit/logx v0.19.0
-	github.com/oekit/pkg v0.89.0
+	github.com/oekit/pkg v0.89.1
 	github.com/stretchr/testify v1.12.1
 	github.com/yi-nology/go-gitcode v0.18.0
 	github.com/yi-nology/go-gongfeng v0.7.4
