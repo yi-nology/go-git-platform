@@ -254,6 +254,15 @@ func TestDeriveOperationSupport(t *testing.T) {
 			t.Errorf("DeriveOperationSupport = %v, want Supported (override beats stub)", got)
 		}
 	})
+
+	t.Run("unknown op is unsupported even for OperationCapable", func(t *testing.T) {
+		// opCapableFake 缺省对任意 op 返回 Supported——封闭枚举校验必须先于
+		// 覆盖（issue #266），未知 op 不得借覆盖被判 Supported。
+		p := &opCapableFake{}
+		if got := DeriveOperationSupport(p, Operation("bogus_op")); got != Unsupported {
+			t.Errorf("DeriveOperationSupport(unknown on OperationCapable) = %v, want Unsupported", got)
+		}
+	})
 }
 
 // TestCheckOperation：三态 → 三类错误的映射（nil / ErrNotImplemented /
@@ -312,6 +321,13 @@ func TestCheckOperation(t *testing.T) {
 		err := CheckOperation(&opFullFake{}, Operation("bogus_op"))
 		if !errors.Is(err, ErrNotImplemented) {
 			t.Errorf("CheckOperation(unknown) = %v, want ErrNotImplemented", err)
+		}
+	})
+
+	t.Run("unknown op on OperationCapable maps to ErrNotImplemented", func(t *testing.T) {
+		err := CheckOperation(&opCapableFake{}, Operation("bogus_op"))
+		if !errors.Is(err, ErrNotImplemented) {
+			t.Errorf("CheckOperation(unknown on OperationCapable) = %v, want ErrNotImplemented", err)
 		}
 	})
 }

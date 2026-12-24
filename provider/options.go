@@ -304,9 +304,22 @@ type ListIssuesOptions struct {
 	Repo     string           `json:"repo"`
 	State    model.IssueState `json:"state,omitempty"`
 	Assignee string           `json:"assignee,omitempty"`
-	Labels   string           `json:"labels,omitempty"`
-	Page     int              `json:"page,omitempty"`
-	PerPage  int              `json:"per_page,omitempty"`
+	// Labels filters issues by label names. The value is CSV: items are
+	// comma-separated, surrounding whitespace is trimmed per item, empty
+	// items are dropped, and RFC 4180 quoting is supported (a label holding
+	// a comma is written `"a,b"`; `""` decodes to a literal quote, issue
+	// #289). A quoted item must start with the double quote right after the
+	// comma (leading whitespace before the quote makes it a literal
+	// character); whitespace after the closing quote is trimmed. An empty or
+	// all-empty-items value means no label filter. Adapters parse through
+	// provider.ParseIssueLabels so the same value selects the same labels on
+	// every backend (e.g. `"bug, help wanted"` always means the two labels
+	// `bug` and `help wanted`). Platforms whose wire transmits labels as one
+	// comma-joined string cannot distinguish an embedded comma from a
+	// separator after normalization; avoid commas in label names there.
+	Labels  string `json:"labels,omitempty"`
+	Page    int    `json:"page,omitempty"`
+	PerPage int    `json:"per_page,omitempty"`
 	// Sort 排序字段("created"|"updated"|"comments"),空 = 平台默认。
 	//
 	// **增量备份必须用它**:平台默认按 created 倒序 ⇒ "上次备份后被改动的

@@ -58,8 +58,8 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 		}
 		listOpts.State = gongfeng.Ptr(s)
 	}
-	if opts.Labels != "" {
-		listOpts.Labels = gongfeng.Ptr(opts.Labels) // csv filter, passed through
+	if labels := provider.NormalizeIssueLabels(opts.Labels); labels != "" {
+		listOpts.Labels = gongfeng.Ptr(labels) // normalized csv filter
 	}
 	issues, _, err := p.client.Issues.ListIssues(ctx, pid(opts.Owner, opts.Repo), listOpts)
 	if err != nil {

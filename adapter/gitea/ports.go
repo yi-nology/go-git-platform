@@ -13,7 +13,6 @@ import (
 	gitea "gitea.dev/sdk"
 
 	oekiterrors "github.com/oekit/pkg/errors"
-	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/go-git-platform/adapter/internal/backendutil"
 	"github.com/yi-nology/go-git-platform/adapter/internal/giteafamily"
@@ -575,7 +574,7 @@ func (s sdkPorts) ListIssuesWithTotal(ctx context.Context, opt giteafamily.Famil
 		KeyWord:     opt.KeyWord,
 		State:       gitea.StateType(opt.State),
 		AssignedBy:  opt.Assignee,
-		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
+		Labels:      provider.ParseIssueLabels(opt.Labels),
 		Type:        gitea.IssueType(opt.Type),
 	})
 	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
@@ -926,7 +925,7 @@ func (s sdkPorts) ListRepoIssuesWithTotal(ctx context.Context, owner, repo strin
 		KeyWord:     opt.KeyWord,
 		State:       gitea.StateType(opt.State),
 		AssignedBy:  opt.Assignee,
-		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
+		Labels:      provider.ParseIssueLabels(opt.Labels),
 		Type:        gitea.IssueType(opt.Type),
 	})
 	return familyIssues(list), searchTotal(resp), withStatus(err, resp)

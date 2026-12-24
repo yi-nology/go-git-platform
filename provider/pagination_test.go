@@ -26,9 +26,14 @@ func TestNormalizePageOpts_Values(t *testing.T) {
 }
 
 func TestNormalizePageOpts_MaxPerPage(t *testing.T) {
+	// issue #268: over-limit PerPage is clamped to MaxPerPage (not reset to
+	// DefaultPerPage) — the doc now matches this pinned behavior.
 	_, perPage := NormalizePageOpts(1, 200)
 	if perPage != MaxPerPage {
-		t.Fatalf("expected %d, got %d", MaxPerPage, perPage)
+		t.Fatalf("expected clamped to %d, got %d", MaxPerPage, perPage)
+	}
+	if perPage == DefaultPerPage {
+		t.Fatalf("over-limit PerPage must be clamped to %d, not fall back to %d", MaxPerPage, DefaultPerPage)
 	}
 }
 

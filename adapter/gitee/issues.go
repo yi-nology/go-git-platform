@@ -26,8 +26,8 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	if opts.Assignee != "" {
 		listOpts.Assignee = gitee.String(opts.Assignee)
 	}
-	if opts.Labels != "" {
-		listOpts.Labels = gitee.String(opts.Labels)
+	if labels := provider.NormalizeIssueLabels(opts.Labels); labels != "" {
+		listOpts.Labels = gitee.String(labels)
 	}
 	issues, _, err := p.client.Issues.ListByRepo(ctx, backendutil.Esc(opts.Owner), backendutil.Esc(opts.Repo), listOpts)
 	if err != nil {

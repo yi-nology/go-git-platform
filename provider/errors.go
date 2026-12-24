@@ -149,40 +149,70 @@ func Wrap(platform model.Platform, op string, err error) error {
 	// 下潜，与 errors.Is 的判定口径一致——旧实现 errors.Unwrap 只走单分支，
 	// 多 %w 链上状态码与限流提示静默丢失（IsRateLimited=true 而
 	// StatusCode=0 的矛盾观测面）。
+	if statusCode, ok := findStatusInChain(platform, err); ok {
+		pe.StatusCode = statusCode
+		classifyProviderChain(pe, platform, statusCode, err)
+	}
+	return pe
+}
+
+// findStatusInChain 按 walkErrorChain 的深度优先前序找链上第一个携带 HTTP
+// 状态码的节点：statusCoder 优先（*StatusError、transport.Error），其次是
+// 平台注册的 StatusExtractor。
+func findStatusInChain(platform model.Platform, err error) (int, bool) {
+	var (
+		statusCode int
+		hasStatus  bool
+	)
 	walkErrorChain(err, func(cur error) bool {
-		// Fast path: anything implementing StatusCode() int. Covers
-		// *StatusError in this package and transport.Error.
 		if sc, ok := cur.(statusCoder); ok {
-			pe.StatusCode = sc.StatusCode()
-			pe.Cause = oekiterrors.Newf("%w: %w", classifyProviderStatus(pe.StatusCode, cur), err)
-			copyRateLimitHints(pe, cur)
+			statusCode, hasStatus = sc.StatusCode(), true
 			return true
 		}
-		// Platform extractor: an explicit, type-safe lookup each backend
-		// registers for its SDK's error types (the pre-0.83 reflection over
-		// StatusCode/*http.Response fields and error-message parsing are gone
-		// — see RegisterStatusExtractor).
 		if code, ok := statusExtractorFor(platform, cur); ok {
-			// SDK 限流判定（issue #50）：SDK 错误类型（go-github 的
-			// *RateLimitError/*AbuseRateLimitError 等）不实现 rateLimitedMarker，
-			// 裸状态分类会把恒 403 的主限流信号丢回 ErrForbidden。平台注册的
-			// ThrottleClassifier 在状态分类之前给出权威节流判定，恢复窗口
-			// （RetryAfter/ResetAt）一并复制——IsRateLimited/RateLimitRecovery
-			// 在 SDK 错误路上与 transport 错误路同样可用。
-			if ra, at, throttled := throttleClassifierFor(platform, cur); throttled {
-				pe.StatusCode = code
-				pe.Cause = oekiterrors.Newf("%w: %w", ErrRateLimited, err)
-				pe.RetryAfter, pe.ResetAt = ra, at
-				return true
-			}
-			pe.StatusCode = code
-			pe.Cause = oekiterrors.Newf("%w: %w", classifyProviderStatus(code, cur), err)
-			copyRateLimitHints(pe, cur)
+			statusCode, hasStatus = code, true
 			return true
 		}
 		return false
 	})
-	return pe
+	return statusCode, hasStatus
+}
+
+// classifyProviderChain 在整条链上收集限流判定与恢复窗口并写入 pe.Cause
+// （issue #267 / #50）。
+//
+// 限流判定与恢复窗口跨整条链收集，而不是只看携带状态码的那个节点：
+// WrapStatusError 会套一层裸 StatusCoder，停在这一层会把内层
+// rateLimitedMarker / ThrottleClassifier 及其 Retry-After /
+// X-RateLimit-Reset 提示截断——被限流的 403 塌缩成 ErrForbidden 且
+// ProviderError 丢失恢复窗口字段。
+//
+// SDK 限流判定（issue #50）：SDK 错误类型（go-github 的
+// *RateLimitError/*AbuseRateLimitError 等）不实现 rateLimitedMarker，裸状态
+// 分类会把恒 403 的主限流信号丢回 ErrForbidden。平台注册的
+// ThrottleClassifier 给出权威节流判定，恢复窗口（RetryAfter/ResetAt）一并
+// 复制——IsRateLimited/RateLimitRecovery 在 SDK 错误路上与 transport 错误路
+// 同样可用。
+func classifyProviderChain(pe *ProviderError, platform model.Platform, statusCode int, err error) {
+	var markerThrottled, classifierThrottled bool
+	walkErrorChain(err, func(cur error) bool {
+		if m, ok := cur.(rateLimitedMarker); ok && m.IsRateLimited() {
+			markerThrottled = true
+		}
+		if ra, at, ok := throttleClassifierFor(platform, cur); ok {
+			classifierThrottled = true
+			if pe.RetryAfter == 0 && pe.ResetAt.IsZero() && (ra != 0 || !at.IsZero()) {
+				pe.RetryAfter, pe.ResetAt = ra, at
+			}
+		}
+		copyRateLimitHints(pe, cur)
+		return false
+	})
+	classification := classifyProviderStatus(statusCode, markerThrottled)
+	if classifierThrottled {
+		classification = ErrRateLimited
+	}
+	pe.Cause = oekiterrors.Newf("%w: %w", classification, err)
 }
 
 // rateLimitedMarker is the interface through which lower-layer errors carry
@@ -218,12 +248,15 @@ func walkErrorChain(err error, visit func(error) bool) {
 		if cur == nil {
 			return false
 		}
-		// An error's dynamic type is not guaranteed comparable (e.g. a
-		// slice-based error with a value receiver); using it as a map key
-		// would panic. stdlib errors.Is guards comparability for the same
-		// reason. Non-comparable nodes cannot be cycle-tracked, so they
-		// fall back to the depth cap below.
-		if t := reflect.TypeOf(cur); t != nil && t.Comparable() {
+		// An error's dynamic value is not guaranteed comparable (e.g. a
+		// slice-based error with a value receiver, or a struct-with-interface
+		// error whose any field currently holds a slice/map/func); using it as
+		// a map key would panic. Type.Comparable() is type-level only and says
+		// true for a struct{ data any }, so ask the runtime VALUE via
+		// reflect.Value.Comparable (recurses into interface values, issue
+		// #262). Non-comparable nodes cannot be cycle-tracked, so they fall
+		// back to the depth cap below.
+		if rv := reflect.ValueOf(cur); rv.IsValid() && rv.Comparable() {
 			if seen[cur] {
 				return false
 			}
@@ -254,12 +287,11 @@ func walkErrorChain(err error, visit func(error) bool) {
 }
 
 // classifyProviderStatus 在裸状态码分类之上叠加下层的限流判定（见
-// rateLimitedMarker）。其余状态码与 classifyStatusCode 完全同型。
-func classifyProviderStatus(status int, cause error) error {
-	if status == http.StatusForbidden {
-		if m, ok := cause.(rateLimitedMarker); ok && m.IsRateLimited() {
-			return ErrRateLimited
-		}
+// rateLimitedMarker）。status == 403 且错误链上存在权威限流标记 ⇒
+// ErrRateLimited；其余状态码与 classifyStatusCode 完全同型。
+func classifyProviderStatus(status int, rateLimited bool) error {
+	if status == http.StatusForbidden && rateLimited {
+		return ErrRateLimited
 	}
 	return classifyStatusCode(status)
 }
@@ -272,8 +304,15 @@ type rateLimitInfo interface {
 }
 
 func copyRateLimitHints(pe *ProviderError, cur error) {
+	// 首个非零提示胜出：外层裸 StatusCoder 无提示时继续沿链收集内层
+	// （issue #267），已复制的恢复窗口不被后续零值覆盖。
+	if pe.RetryAfter != 0 || !pe.ResetAt.IsZero() {
+		return
+	}
 	if ri, ok := cur.(rateLimitInfo); ok {
-		pe.RetryAfter, pe.ResetAt = ri.RateLimitInfo()
+		if ra, at := ri.RateLimitInfo(); ra != 0 || !at.IsZero() {
+			pe.RetryAfter, pe.ResetAt = ra, at
+		}
 	}
 }
 

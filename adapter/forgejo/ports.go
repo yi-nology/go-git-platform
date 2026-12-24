@@ -13,7 +13,6 @@ import (
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 
 	oekiterrors "github.com/oekit/pkg/errors"
-	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/go-git-platform/adapter/internal/giteafamily"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -661,7 +660,7 @@ func (s sdkPorts) ListIssuesWithTotal(ctx context.Context, opt giteafamily.Famil
 		KeyWord:     opt.KeyWord,
 		State:       forgejo.StateType(opt.State),
 		AssignedBy:  opt.Assignee,
-		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
+		Labels:      provider.ParseIssueLabels(opt.Labels),
 		Type:        forgejo.IssueType(opt.Type),
 	})
 	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
@@ -1038,7 +1037,7 @@ func (s sdkPorts) ListRepoIssuesWithTotal(ctx context.Context, owner, repo strin
 		KeyWord:     opt.KeyWord,
 		State:       forgejo.StateType(opt.State),
 		AssignedBy:  opt.Assignee,
-		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
+		Labels:      provider.ParseIssueLabels(opt.Labels),
 		Type:        forgejo.IssueType(opt.Type),
 	})
 	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
