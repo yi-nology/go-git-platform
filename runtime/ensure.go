@@ -176,6 +176,33 @@ func boolPtrEqual(a, b *bool) bool {
 	return *a == *b
 }
 
+// effectiveRequiredStatusChecks 计算期望的 required status checks 开关：
+// 契约规定 Contexts 非空蕴含启用 checks（provider/options.go
+// CreateBranchProtectionOptions 注释）——与 RequiredStatusChecks 显式
+// false 冲突时以 Contexts 为准。漂移判定与 Update 下发都用这个有效值，
+// 否则 RequiredStatusChecks 留零值 + Contexts 非空的组合永远判漂移
+// （issue #264）。
+func effectiveRequiredStatusChecks(opts provider.CreateBranchProtectionOptions) bool {
+	return opts.RequiredStatusChecks || len(opts.Contexts) > 0
+}
+
+// normalizedStringSet 返回排序且去重后的副本：Contexts 在平台侧是集合
+// 语义（平台可能重排/去重读回），顺序敏感比较会导致永远漂移（issue #264）。
+func normalizedStringSet(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// branchProtectionContextsMatch 判定存量 Contexts 是否已达期望：opts 未
+// 给出（空）无意见；非空按集合比较（顺序/重复不敏感，issue #264）。
+func branchProtectionContextsMatch(cur, want []string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	return slices.Equal(normalizedStringSet(cur), normalizedStringSet(want))
+}
+
 // ensureUnconvergedFields lists v1.5.0 value-typed extension fields whose
 // desired non-zero value differs from the current rule. EnsureBranchProtection
 // cannot converge them: CreateBranchProtectionOptions uses value semantics for
@@ -232,12 +259,14 @@ func unconvergedValueFields(cur *model.BranchProtection, opts provider.CreateBra
 // branchProtectionMatches 判定存量规则是否已达 opts 期望态。旧四字段
 // (值语义)逐字相等;三扩展字段(issue #171)no-opinion 不判定——
 // opts 未显式给出(nil/空)即视为对该字段无意见,不因存量值漂移。
+// 归一化(issue #264):RequiredStatusChecks 按「Contexts 非空蕴含启用」
+// 的有效值比较;Contexts 按集合(排序去重)比较。
 func branchProtectionMatches(cur *model.BranchProtection, opts provider.CreateBranchProtectionOptions) bool {
 	return cur.RequiredApprovingReviews == opts.RequiredApprovingReviews &&
-		cur.RequiredStatusChecks == opts.RequiredStatusChecks &&
+		cur.RequiredStatusChecks == effectiveRequiredStatusChecks(opts) &&
 		cur.AllowForcePushes == opts.AllowForcePushes &&
 		cur.AllowDeletions == opts.AllowDeletions &&
-		(len(opts.Contexts) == 0 || slices.Equal(cur.Contexts, opts.Contexts)) &&
+		branchProtectionContextsMatch(cur.Contexts, opts.Contexts) &&
 		(opts.RequireCodeOwnerReviews == nil || boolPtrEqual(cur.RequireCodeOwnerReviews, opts.RequireCodeOwnerReviews)) &&
 		(opts.EnforceAdmins == nil || boolPtrEqual(cur.EnforceAdmins, opts.EnforceAdmins))
 }
@@ -245,20 +274,104 @@ func branchProtectionMatches(cur *model.BranchProtection, opts provider.CreateBr
 // branchProtectionUpdateOpts 从 Create opts 推导 Update 请求:旧四字段
 // 值语义恒下发(既有行为);三扩展字段(issue #171)只在显式给出时
 // 下发——未指定的保持 nil,把「不动」的保值语义传递给后端。
+// RequiredStatusChecks 下发有效值(Contexts 非空蕴含启用,issue #264);
+// Contexts 下发排序去重后的规范形(集合语义)。
 func branchProtectionUpdateOpts(opts provider.CreateBranchProtectionOptions) provider.UpdateBranchProtectionOptions {
+	requiredChecks := effectiveRequiredStatusChecks(opts)
 	upd := provider.UpdateBranchProtectionOptions{
 		RequiredApprovingReviews: &opts.RequiredApprovingReviews,
-		RequiredStatusChecks:     &opts.RequiredStatusChecks,
+		RequiredStatusChecks:     &requiredChecks,
 		AllowForcePushes:         &opts.AllowForcePushes,
 		AllowDeletions:           &opts.AllowDeletions,
 		RequireCodeOwnerReviews:  opts.RequireCodeOwnerReviews,
 		EnforceAdmins:            opts.EnforceAdmins,
 	}
 	if len(opts.Contexts) > 0 {
-		contexts := slices.Clone(opts.Contexts)
+		contexts := normalizedStringSet(opts.Contexts)
 		upd.Contexts = &contexts
 	}
 	return upd
+}
+
+// divergenceLedgerReporter 是分支保护管理器可选暴露的 divergence 台账面：
+// provider.Provider 实现 Divergences()，而 EnsureBranchProtection 的入参是
+// 更窄的 provider.BranchProtectionManager，最小测试替身可能没有台账。
+type divergenceLedgerReporter interface {
+	Divergences() []provider.Divergence
+}
+
+// branchProtectionDivergences 读取后端的 divergence 台账（未暴露返回 nil）。
+// 部分测试替身为了满足 provider.Provider 嵌入了 nil 接口，提升的
+// Divergences 方法一调就 panic——按「无台账」处理而不是炸 Ensure。
+func branchProtectionDivergences(bpm provider.BranchProtectionManager) (divs []provider.Divergence) {
+	reporter, ok := bpm.(divergenceLedgerReporter)
+	if !ok {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			divs = nil
+		}
+	}()
+	return reporter.Divergences()
+}
+
+// ledgerIgnoresField reports whether the backend's divergence ledger
+// registers a DivergenceIgnore for method that names field. Ledger Field
+// values carry comma-separated lists (e.g. "opts.Contexts, opts.EnforceAdmins"),
+// so exact provider.Ignores matching would miss every combined entry.
+func ledgerIgnoresField(divs []provider.Divergence, method, field string) bool {
+	for _, d := range divs {
+		if d.Method != method || d.Kind != provider.DivergenceIgnore {
+			continue
+		}
+		for _, entry := range strings.Split(d.Field, ",") {
+			if strings.TrimSpace(entry) == field {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// branchProtectionFieldIgnored 报告后端在写或读路径登记了该字段的
+// DivergenceIgnore：写侧忽略时期望值永远落不下去，读侧忽略时期望值永远
+// 读不回——两种情况 Ensure 都无法收敛。
+func branchProtectionFieldIgnored(divs []provider.Divergence, name string) bool {
+	return ledgerIgnoresField(divs, "CreateBranchProtection", "opts."+name) ||
+		ledgerIgnoresField(divs, "UpdateBranchProtection", "opts."+name) ||
+		ledgerIgnoresField(divs, "GetBranchProtection", name)
+}
+
+// ensureIgnoredBranchProtectionFields lists explicitly desired fields whose
+// value the backend registers as DivergenceIgnore and which differ from cur.
+// Such a field can never converge: every Ensure would see a mismatch, issue
+// Update, and report EnsureUpdated while the backend keeps dropping it
+// (issue #263). Matches on an ignored field still converge as unchanged
+// (e.g. a zero-valued desire the backend already reports as zero).
+func ensureIgnoredBranchProtectionFields(cur *model.BranchProtection, opts provider.CreateBranchProtectionOptions, divs []provider.Divergence) []string {
+	if len(divs) == 0 {
+		return nil
+	}
+	fields := []struct {
+		name    string
+		differs bool
+	}{
+		{"RequiredApprovingReviews", cur.RequiredApprovingReviews != opts.RequiredApprovingReviews},
+		{"RequiredStatusChecks", cur.RequiredStatusChecks != effectiveRequiredStatusChecks(opts)},
+		{"AllowForcePushes", cur.AllowForcePushes != opts.AllowForcePushes},
+		{"AllowDeletions", cur.AllowDeletions != opts.AllowDeletions},
+		{"Contexts", len(opts.Contexts) > 0 && !branchProtectionContextsMatch(cur.Contexts, opts.Contexts)},
+		{"RequireCodeOwnerReviews", opts.RequireCodeOwnerReviews != nil && !boolPtrEqual(cur.RequireCodeOwnerReviews, opts.RequireCodeOwnerReviews)},
+		{"EnforceAdmins", opts.EnforceAdmins != nil && !boolPtrEqual(cur.EnforceAdmins, opts.EnforceAdmins)},
+	}
+	var out []string
+	for _, f := range fields {
+		if f.differs && branchProtectionFieldIgnored(divs, f.name) {
+			out = append(out, f.name)
+		}
+	}
+	return out
 }
 
 // ensureWebhookSecret is the provider.EnsureSecretAlwaysUpdate convergence path for
@@ -296,13 +409,21 @@ func ensureWebhookSecret(ctx context.Context, p provider.WebhookManager, opts pr
 // 三扩展字段(issue #171)的语义升级:Contexts / RequireCodeOwnerReviews /
 // EnforceAdmins 为「显式才生效」——未指定(nil/空)不参与漂移判定,也不
 // 进 Update 请求(保值,防 GitHub 全量替换语义复位);显式给出的字段按
-// 显式值收敛。
+// 显式值收敛。Contexts 非空蕴含启用 required status checks、Contexts
+// 按集合比较(issue #264)。后端 divergence 台账登记为 DivergenceIgnore
+// 的核心字段若期望值异于存量则 fail loud(绝不每次 Update 报
+// EnsureUpdated,issue #263);期望值与存量一致时仍按 unchanged 收敛。
 func EnsureBranchProtection(ctx context.Context, bpm provider.BranchProtectionManager, owner, repo string, opts provider.CreateBranchProtectionOptions) (EnsureAction, *model.BranchProtection, error) {
 	cur, err := bpm.GetBranchProtection(ctx, owner, repo, opts.BranchName)
 	if err == nil && cur != nil {
 		if bad := ensureUnconvergedFields(cur, opts); len(bad) > 0 {
 			return "", nil, oekiterrors.Newf(
 				"EnsureBranchProtection cannot converge %s: value-typed create options cannot express \"omitted\"; use UpdateBranchProtection directly",
+				strings.Join(bad, ", "))
+		}
+		if bad := ensureIgnoredBranchProtectionFields(cur, opts, branchProtectionDivergences(bpm)); len(bad) > 0 {
+			return "", nil, oekiterrors.Newf(
+				"EnsureBranchProtection cannot converge %s: the backend's divergence ledger registers the field as ignored (DivergenceIgnore); use UpdateBranchProtection directly or drop the unsupported field",
 				strings.Join(bad, ", "))
 		}
 		if branchProtectionMatches(cur, opts) {

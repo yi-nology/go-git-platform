@@ -151,9 +151,15 @@ func stableIdentity(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Slice, reflect.Chan:
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Chan:
 		return true
-	case reflect.Func:
+	case reflect.Slice, reflect.Func:
+		// Func has no value identity: closures from one literal share a code
+		// pointer. Slice has no stable identity either: reflect's
+		// UnsafePointer returns the first-element pointer, so subslices of
+		// one backing array (and distinct empty slices) collide — distinct
+		// slice-backed TokenSources would share one cached provider
+		// (issue #269). Both bypass the cache (safe non-sharing direction).
 		return false
 	default:
 		return rv.Comparable()
@@ -241,7 +247,8 @@ func (m *Manager) Stop() {
 //     注入、缓存键作用域按身份生效)——指针形态取指针身份;可比较的值形态(如
 //     StaticTokenSource)取内容的 hasher 摘要(不落原文);不可比较的
 //     值形态无法判等,按调用次序发独立键(方向安全:宁可不命中,
-//     不可错命中)。
+//     不可错命中);切片/func 形态没有稳定身份(issue #269),在
+//     cacheableConfig 直接旁路缓存(每次新建,绝不跨配置共享)。
 func (m *Manager) buildKey(cfg provider.Config) string {
 	// SkipTLS 参与 key:TLS 策略变化必须产生新 provider,
 	// 否则更新平台配置后仍命中旧缓存的严格 TLS client,直到重启才生效。
@@ -351,9 +358,13 @@ func identityPart(v any, hasher func(string) string) string {
 	// the CODE pointer, which distinct closures from the same literal (and
 	// bound method values on different receivers) share — two tenants whose
 	// TokenSource captures different credentials would then share one cached
-	// provider. Funcs fall through to the non-comparable branch below and get
-	// a per-value key (safe non-sharing direction).
-	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Slice, reflect.Chan:
+	// provider. Slice is deliberately NOT in this arm either: UnsafePointer
+	// on a slice returns its first-element pointer, so subslices sharing a
+	// backing array collide (issue #269). Both fall through to the
+	// non-comparable branch below and get a per-value key (safe non-sharing
+	// direction); slice configs additionally bypass the cache via
+	// stableIdentity.
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Map, reflect.Chan:
 		return fmt.Sprintf("%T@%p", v, rv.UnsafePointer())
 	default:
 		if rv.Comparable() {

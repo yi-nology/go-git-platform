@@ -504,6 +504,90 @@ func TestEnsureBranchProtectionExtendedNoOpinionStaysUnchanged(t *testing.T) {
 	}
 }
 
+// TestEnsureBranchProtectionContextsImplyStatusChecks 回归 issue #264:
+// 契约规定 Contexts 非空蕴含启用 required status checks——期望侧必须
+// 用有效值 (RequiredStatusChecks || len(Contexts)>0) 参与漂移判定，
+// 否则 RequiredStatusChecks 留零 + Contexts 非空时每次 Ensure 都判
+// 漂移、永不收敛。
+func TestEnsureBranchProtectionContextsImplyStatusChecks(t *testing.T) {
+	f := &fakeBranchProtection{rules: map[string]*model.BranchProtection{
+		"main": {BranchName: "main", RequiredStatusChecks: true, Contexts: []string{"ci"}},
+	}}
+	opts := provider.CreateBranchProtectionOptions{BranchName: "main", Contexts: []string{"ci"}}
+	for i := 0; i < 2; i++ {
+		action, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", opts)
+		if err != nil || action != EnsureUnchanged {
+			t.Fatalf("run %d: action=%q err=%v, want unchanged", i+1, action, err)
+		}
+	}
+	if f.lastUpdate != nil {
+		t.Fatalf("implied checks must converge without Update, got %+v", f.lastUpdate)
+	}
+
+	// 反方向：存量 checks 关（与有效期望冲突）→ 第一次 Update，之后收敛。
+	f2 := &fakeBranchProtection{rules: map[string]*model.BranchProtection{
+		"main": {BranchName: "main", RequiredStatusChecks: false, Contexts: []string{"ci"}},
+	}}
+	action, _, err := EnsureBranchProtection(t.Context(), f2, "o", "r", opts)
+	if err != nil || action != EnsureUpdated {
+		t.Fatalf("implied checks drift: action=%q err=%v, want updated", action, err)
+	}
+	if f2.lastUpdate == nil || f2.lastUpdate.RequiredStatusChecks == nil || !*f2.lastUpdate.RequiredStatusChecks {
+		t.Fatalf("update must carry effective RequiredStatusChecks=true, got %+v", f2.lastUpdate)
+	}
+	action, _, err = EnsureBranchProtection(t.Context(), f2, "o", "r", opts)
+	if err != nil || action != EnsureUnchanged {
+		t.Fatalf("second run after update: action=%q err=%v, want unchanged", action, err)
+	}
+}
+
+// TestEnsureBranchProtectionContextsOrderInsensitive 回归 issue #264:
+// Contexts 按集合比较（平台重排/重复读回不得触发永远漂移）。
+func TestEnsureBranchProtectionContextsOrderInsensitive(t *testing.T) {
+	cases := []struct {
+		name      string
+		cur       []string
+		want      []string
+		unchanged bool
+	}{
+		{name: "reordered", cur: []string{"b", "a"}, want: []string{"a", "b"}, unchanged: true},
+		{name: "duplicates_ignored", cur: []string{"b", "a", "b"}, want: []string{"a", "b"}, unchanged: true},
+		{name: "real_drift", cur: []string{"a", "c"}, want: []string{"a", "b"}, unchanged: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeBranchProtection{rules: map[string]*model.BranchProtection{
+				"main": {BranchName: "main", RequiredStatusChecks: true, Contexts: tc.cur},
+			}}
+			opts := provider.CreateBranchProtectionOptions{BranchName: "main", RequiredStatusChecks: true, Contexts: tc.want}
+			action, _, err := EnsureBranchProtection(t.Context(), f, "o", "r", opts)
+			if err != nil {
+				t.Fatalf("EnsureBranchProtection: %v", err)
+			}
+			if tc.unchanged {
+				if action != EnsureUnchanged {
+					t.Fatalf("action = %q, want unchanged (order/duplicate-insensitive)", action)
+				}
+				if f.lastUpdate != nil {
+					t.Fatalf("unchanged must not Update, got %+v", f.lastUpdate)
+				}
+				return
+			}
+			if action != EnsureUpdated {
+				t.Fatalf("action = %q, want updated", action)
+			}
+			if f.lastUpdate == nil || f.lastUpdate.Contexts == nil || !slices.Equal(*f.lastUpdate.Contexts, []string{"a", "b"}) {
+				t.Fatalf("update must carry normalized contexts [a b], got %+v", f.lastUpdate)
+			}
+			// 更新后必须立即收敛：重新读回的是规范化后的期望集。
+			action, _, err = EnsureBranchProtection(t.Context(), f, "o", "r", opts)
+			if err != nil || action != EnsureUnchanged {
+				t.Fatalf("second run: action=%q err=%v, want unchanged", action, err)
+			}
+		})
+	}
+}
+
 func TestEnsureBranchProtectionPropagatesRealErrors(t *testing.T) {
 	boom := errors.New("boom")
 	f := &fakeBranchProtection{getFails: boom}
