@@ -30,7 +30,7 @@ func TestWebhooks_UpdatePatchWire(t *testing.T) {
 		bodies = append(bodies, body)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":42,"url":"https://example.com/hook","events":["push"]}`))
+		_, _ = w.Write([]byte(`{"id":42,"url":"https://api.github.com/repos/owner/repo/hooks/42","config":{"url":"https://example.com/hook"},"events":["push"]}`))
 	}))
 	defer srv.Close()
 	p := newTestProvider(t, srv.URL+"/api/v3")

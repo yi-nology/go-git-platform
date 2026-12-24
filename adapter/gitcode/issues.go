@@ -33,6 +33,14 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	if opts.Labels != "" {
 		listOpts.Labels = opts.Labels
 	}
+	// go-gitcode v0.18.0 models Sort/Direction and sends them on the wire
+	// (issue #253): forward them instead of silently dropping the ordering.
+	if opts.Sort != "" {
+		listOpts.Sort = opts.Sort
+	}
+	if opts.Direction != "" {
+		listOpts.Direction = opts.Direction
+	}
 	issues, err := p.client.ListIssues(ctx, opts.Owner, opts.Repo, listOpts)
 	if err != nil {
 		return nil, 0, provider.Wrap(model.PlatformGitCode, "ListIssues", err)

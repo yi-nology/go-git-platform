@@ -18,36 +18,32 @@ func (p *Provider) GetCRDiff(ctx context.Context, owner, repo, number string) (*
 	if err != nil {
 		return nil, err
 	}
-	diff := &model.MergeDiff{}
-	page := 1
-	for {
-		files, _, err := p.client.PullRequests.ListFiles(ctx, owner, repo, n, &github.ListOptions{
+	files, err := backendutil.AllPages(func(page int) ([]*github.CommitFile, error) {
+		list, _, err := p.client.PullRequests.ListFiles(ctx, owner, repo, n, &github.ListOptions{
 			Page:    page,
 			PerPage: 100,
 		})
-		if err != nil {
-			return nil, provider.Wrap(model.PlatformGitHub, "GetCRDiff", err)
+		return list, err
+	})
+	if err != nil {
+		return nil, provider.Wrap(model.PlatformGitHub, "GetCRDiff", err)
+	}
+	diff := &model.MergeDiff{}
+	for _, f := range files {
+		cf := &model.ChangedFile{
+			OldPath:   f.GetPreviousFilename(),
+			NewPath:   f.GetFilename(),
+			Diff:      f.GetPatch(),
+			Additions: f.GetAdditions(),
+			Deletions: f.GetDeletions(),
+			IsNew:     f.GetStatus() == "added",
+			IsDeleted: f.GetStatus() == "removed",
+			IsRenamed: f.GetStatus() == "renamed",
 		}
-		for _, f := range files {
-			cf := &model.ChangedFile{
-				OldPath:   f.GetPreviousFilename(),
-				NewPath:   f.GetFilename(),
-				Diff:      f.GetPatch(),
-				Additions: f.GetAdditions(),
-				Deletions: f.GetDeletions(),
-				IsNew:     f.GetStatus() == "added",
-				IsDeleted: f.GetStatus() == "removed",
-				IsRenamed: f.GetStatus() == "renamed",
-			}
-			if cf.OldPath == "" {
-				cf.OldPath = cf.NewPath
-			}
-			diff.Files = append(diff.Files, cf)
+		if cf.OldPath == "" {
+			cf.OldPath = cf.NewPath
 		}
-		if len(files) < 100 {
-			break
-		}
-		page++
+		diff.Files = append(diff.Files, cf)
 	}
 	diff.TotalAdd, diff.TotalDel = provider.SumDiffStats(diff.Files)
 	diff.RawDiff = provider.BuildRawDiff(diff.Files)

@@ -68,7 +68,10 @@ func (p *Provider) CreateNote(ctx context.Context, owner, repo, number, body str
 
 // DeleteNote implements provider.DiffManager. The note itself is addressed
 // by its numeric platform ID; the change-request number is only validated,
-// as GitCode's delete-comment endpoint does not take it.
+// as GitCode's delete-comment endpoint does not take it. CreateNote creates
+// through the pull-request comment route (POST .../pulls/{n}/comments), so
+// deletion addresses the same resource family (DELETE .../pulls/comments/{id})
+// rather than the issues comment route (issue #256).
 func (p *Provider) DeleteNote(ctx context.Context, owner, repo, number, noteID string) error {
 	if _, err := backendutil.ParsePRNumber(model.PlatformGitCode, "DeleteNote", number); err != nil {
 		return err
@@ -77,7 +80,7 @@ func (p *Provider) DeleteNote(ctx context.Context, owner, repo, number, noteID s
 	if err != nil {
 		return provider.Wrap(model.PlatformGitCode, "DeleteNote", err)
 	}
-	err = p.client.DeleteIssueComment(ctx, owner, repo, id)
+	err = p.client.DeletePullRequestComment(ctx, owner, repo, strconv.FormatInt(id, 10))
 	if err != nil {
 		return provider.Wrap(model.PlatformGitCode, "DeleteNote", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	oekiterrors "github.com/oekit/pkg/errors"
 	gitcode "github.com/yi-nology/go-gitcode"
 
 	"github.com/yi-nology/go-git-platform/adapter/internal/backendutil"
@@ -52,7 +53,8 @@ func (p *Provider) GetReview(ctx context.Context, owner, repo, number string, re
 // so inline comments are posted individually after the review itself; a
 // failed inline comment is logged but does not fail the review. If the
 // review endpoint itself fails, the pre-P3 fallback path posts the inline
-// comments and a plain note instead of giving up.
+// comments and a plain note instead of giving up — and reports the original
+// review failure when no fallback write succeeds (issue #252).
 func (p *Provider) CreateReview(ctx context.Context, owner, repo, number string, opts provider.CreateReviewOptions) (*model.ReviewResult, error) {
 	n, err := backendutil.ParsePRNumber(model.PlatformGitCode, "CreateReview", number)
 	if err != nil {
@@ -60,7 +62,7 @@ func (p *Provider) CreateReview(ctx context.Context, owner, repo, number string,
 	}
 	review, err := p.client.CreatePullRequestReview(ctx, owner, repo, n, opts.Body, opts.Event)
 	if err != nil {
-		return p.createReviewFallback(ctx, owner, repo, number, opts)
+		return p.createReviewFallback(ctx, owner, repo, number, opts, err)
 	}
 	result := &model.ReviewResult{ID: strconv.FormatInt(review.ID, 10)}
 	user := review.User
@@ -83,26 +85,45 @@ func (p *Provider) CreateReview(ctx context.Context, owner, repo, number string,
 
 // createReviewFallback posts the review as individual inline comments plus a
 // top-level note when the dedicated review endpoint rejects the request.
-func (p *Provider) createReviewFallback(ctx context.Context, owner, repo, number string, opts provider.CreateReviewOptions) (*model.ReviewResult, error) {
+// Success is reported only when at least one fallback write landed; when none
+// did the original review endpoint error stays the cause (issue #252).
+func (p *Provider) createReviewFallback(ctx context.Context, owner, repo, number string, opts provider.CreateReviewOptions, reviewErr error) (*model.ReviewResult, error) {
 	n, err := backendutil.ParsePRNumber(model.PlatformGitCode, "CreateReview", number)
 	if err != nil {
 		return nil, err
 	}
+	// Context cancellation must not fan out fallback writes: surface the
+	// original review failure without touching the wire again.
+	if ctx.Err() != nil {
+		return nil, provider.Wrap(model.PlatformGitCode, "CreateReview", reviewErr)
+	}
 	var lastErr error
+	created := false
 	for _, c := range opts.Comments {
+		if ctx.Err() != nil {
+			break
+		}
 		if err := p.createInlineComment(ctx, owner, repo, n, c, opts.CommitID); err != nil {
 			lastErr = err
+		} else {
+			created = true
 		}
 	}
-	if opts.Body != "" {
+	if opts.Body != "" && ctx.Err() == nil {
 		if _, err := p.CreateNote(ctx, owner, repo, number, opts.Body); err != nil {
 			lastErr = err
+		} else {
+			created = true
 		}
 	}
-	if lastErr != nil && len(opts.Comments) == 0 {
-		return nil, provider.Wrap(model.PlatformGitCode, "CreateReview", lastErr)
+	if created {
+		return &model.ReviewResult{}, nil
 	}
-	return &model.ReviewResult{}, nil
+	if lastErr != nil {
+		return nil, provider.Wrap(model.PlatformGitCode, "CreateReview",
+			oekiterrors.Newf("%w (fallback writes failed: %w)", reviewErr, lastErr))
+	}
+	return nil, provider.Wrap(model.PlatformGitCode, "CreateReview", reviewErr)
 }
 
 // createInlineComment posts one inline (file/line-anchored) review comment.

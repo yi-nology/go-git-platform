@@ -316,7 +316,8 @@ type ListIssuesOptions struct {
 	// 支持情况(逐后端登记在各自的 divergence 账本里):
 	//   - GitHub:支持(sort + direction);
 	//   - GitLab:支持(order_by=created_at|updated_at + sort=asc|desc);
-	//   - Gitee / Gitea / Forgejo / GitCode / 工蜂:当前 SDK 不暴露(或词表无法确证)
+	//   - GitCode:支持(sort + direction,go-gitcode v0.18.0 起);
+	//   - Gitee / Gitea / Forgejo / 工蜂:当前 SDK 不暴露(或词表无法确证)
 	//     ⇒ 传入被忽略(调用方需自己兜底,见 core 的增量采集)。
 	Sort string `json:"sort,omitempty"`
 	// Direction 排序方向("asc"|"desc"),空 = 平台默认。

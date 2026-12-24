@@ -93,7 +93,14 @@ func (p *Provider) CreateBranchProtection(ctx context.Context, owner, repo strin
 //     nil 不出线,全量替换下等价于复位为 false;
 //   - Restrictions 从 current 回填(Users/Teams/Apps)——不回填则 wire 出
 //     "restrictions": null,push/merge 限制被清空;
-//   - PR review 三布尔与 status checks 的 strict/contexts 原样保留;
+//   - PR review 三布尔、dismissal/bypass 限制与 status checks 的
+//     strict/contexts 原样保留;
+//   - RequireLinearHistory / RequiredConversationResolution / LockBranch /
+//     BlockCreations / AllowForkSyncing 从 current 回填(issue #273)——全量
+//     替换下漏填即静默关闭;
+//   - 显式 Contexts 全量替换 check 列表并清掉回填的 Checks(issue #274):
+//     GitHub 在 contexts 与 checks 同存时只用 checks,不清会被旧 app-bound
+//     checks 遮蔽;
 //   - 三扩展字段(issue #171)nil 走保值:Contexts nil 保留 current 的
 //     contexts(显式启用 checks 时也不再重建丢 contexts),RequireCodeOwner
 //     Reviews / EnforceAdmins 从 current 回填;非 nil 按显式值覆盖,显式
@@ -107,33 +114,7 @@ func (p *Provider) UpdateBranchProtection(ctx context.Context, owner, repo, bran
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "UpdateBranchProtection", err)
 	}
-	req := &github.ProtectionRequest{
-		RequiredStatusChecks: current.RequiredStatusChecks,
-		EnforceAdmins:        current.EnforceAdmins.GetEnabled(),
-	}
-	// Carry over existing PR review settings.
-	if current.RequiredPullRequestReviews != nil {
-		req.RequiredPullRequestReviews = &github.PullRequestReviewsEnforcementRequest{
-			DismissStaleReviews:          current.RequiredPullRequestReviews.DismissStaleReviews,
-			RequireCodeOwnerReviews:      current.RequiredPullRequestReviews.RequireCodeOwnerReviews,
-			RequiredApprovingReviewCount: current.RequiredPullRequestReviews.RequiredApprovingReviewCount,
-			RequireLastPushApproval:      new(current.RequiredPullRequestReviews.RequireLastPushApproval),
-		}
-	}
-	// Carry over push/merge allowances and restrictions (issue #74).
-	if current.AllowForcePushes != nil {
-		req.AllowForcePushes = new(current.AllowForcePushes.Enabled)
-	}
-	if current.AllowDeletions != nil {
-		req.AllowDeletions = new(current.AllowDeletions.Enabled)
-	}
-	if current.Restrictions != nil {
-		req.Restrictions = &github.BranchRestrictionsRequest{
-			Users: loginsOf(current.Restrictions.Users),
-			Teams: slugsOf(current.Restrictions.Teams),
-			Apps:  appSlugsOf(current.Restrictions.Apps),
-		}
-	}
+	req := backfillProtectionRequest(current)
 	applyProtectionOverrides(req, current, opts)
 	protection, _, err := p.client.Repositories.UpdateBranchProtection(ctx, owner, repo, branch, req)
 	if err != nil {
@@ -180,6 +161,16 @@ func loginsOf(users []*github.User) []string {
 	return out
 }
 
+// strSlicePtr returns a non-nil pointer to an empty-instead-of-nil slice,
+// matching DismissalRestrictionsRequest's documented "use &[]string{} to
+// keep the restriction with no entries" shape.
+func strSlicePtr(s []string) *[]string {
+	if s == nil {
+		s = []string{}
+	}
+	return &s
+}
+
 func slugsOf(teams []*github.Team) []string {
 	out := make([]string, 0, len(teams))
 	for _, t := range teams {
@@ -194,6 +185,78 @@ func appSlugsOf(apps []*github.App) []string {
 		out = append(out, a.GetSlug())
 	}
 	return out
+}
+
+// backfillProtectionRequest builds the full-replacement ProtectionRequest
+// from the current protection, carrying every setting go-github models so an
+// update only overrides what the caller supplied (issues #74/#171/#273).
+func backfillProtectionRequest(current *github.Protection) *github.ProtectionRequest {
+	req := &github.ProtectionRequest{
+		EnforceAdmins: current.EnforceAdmins.GetEnabled(),
+	}
+	// Clone the status-checks object so later overrides do not mutate current.
+	if current.RequiredStatusChecks != nil {
+		sc := *current.RequiredStatusChecks
+		req.RequiredStatusChecks = &sc
+	}
+	// Carry over existing PR review settings, including the dismissal and
+	// bypass restrictions that are otherwise reset by the full-replacement
+	// PUT (issue #273).
+	if cur := current.RequiredPullRequestReviews; cur != nil {
+		rpr := &github.PullRequestReviewsEnforcementRequest{
+			DismissStaleReviews:          cur.DismissStaleReviews,
+			RequireCodeOwnerReviews:      cur.RequireCodeOwnerReviews,
+			RequiredApprovingReviewCount: cur.RequiredApprovingReviewCount,
+			RequireLastPushApproval:      new(cur.RequireLastPushApproval),
+		}
+		if d := cur.DismissalRestrictions; d != nil {
+			rpr.DismissalRestrictionsRequest = &github.DismissalRestrictionsRequest{
+				Users: strSlicePtr(loginsOf(d.Users)),
+				Teams: strSlicePtr(slugsOf(d.Teams)),
+				Apps:  strSlicePtr(appSlugsOf(d.Apps)),
+			}
+		}
+		if b := cur.BypassPullRequestAllowances; b != nil {
+			rpr.BypassPullRequestAllowancesRequest = &github.BypassPullRequestAllowancesRequest{
+				Users: loginsOf(b.Users),
+				Teams: slugsOf(b.Teams),
+				Apps:  appSlugsOf(b.Apps),
+			}
+		}
+		req.RequiredPullRequestReviews = rpr
+	}
+	// Carry over the remaining protection toggles modelled by go-github;
+	// omitting them in the full-replacement PUT silently disables them (issue #273).
+	if current.RequireLinearHistory != nil {
+		req.RequireLinearHistory = new(current.RequireLinearHistory.GetEnabled())
+	}
+	if current.RequiredConversationResolution != nil {
+		req.RequiredConversationResolution = new(current.RequiredConversationResolution.GetEnabled())
+	}
+	if current.LockBranch != nil {
+		req.LockBranch = new(current.LockBranch.GetEnabled())
+	}
+	if current.BlockCreations != nil {
+		req.BlockCreations = new(current.BlockCreations.GetEnabled())
+	}
+	if current.AllowForkSyncing != nil {
+		req.AllowForkSyncing = new(current.AllowForkSyncing.GetEnabled())
+	}
+	// Carry over push/merge allowances and restrictions (issue #74).
+	if current.AllowForcePushes != nil {
+		req.AllowForcePushes = new(current.AllowForcePushes.Enabled)
+	}
+	if current.AllowDeletions != nil {
+		req.AllowDeletions = new(current.AllowDeletions.Enabled)
+	}
+	if current.Restrictions != nil {
+		req.Restrictions = &github.BranchRestrictionsRequest{
+			Users: loginsOf(current.Restrictions.Users),
+			Teams: slugsOf(current.Restrictions.Teams),
+			Apps:  appSlugsOf(current.Restrictions.Apps),
+		}
+	}
+	return req
 }
 
 // applyProtectionOverrides 把 opts 的显式非 nil 值覆盖到已按 current
@@ -244,6 +307,12 @@ func applyProtectionOverrides(req *github.ProtectionRequest, current *github.Pro
 		}
 		if req.RequiredStatusChecks != nil {
 			req.RequiredStatusChecks.Contexts = &contexts
+			// GitHub only uses Checks when both arrays are populated, so a
+			// carried-over app-bound checks array would shadow the explicit
+			// contexts (and an explicit empty Contexts could never clear the
+			// old checks). Explicit Contexts replaces the check list wholesale
+			// (issue #274).
+			req.RequiredStatusChecks.Checks = nil
 		}
 	}
 	if opts.AllowForcePushes != nil {

@@ -169,16 +169,32 @@ func (p *Provider) ParseWebhookEvent(r *http.Request, secret string) (*model.Nor
 		// 伪分支名、Tag 不填——按 tag.created 驱动的下游漏掉 GitHub 标签事件，
 		// 按分支过滤的下游被伪分支名污染。同文件 CreateEvent/DeleteEvent 的
 		// ref_type=tag 早已归 tag.created/tag.deleted，此处补齐一致。
-		if ref := e.GetRef(); strings.HasPrefix(ref, "refs/tags/") {
-			ne.Type = runtime.EventTypeTag + "created"
-			ne.Action = "created"
+		// 删除归一（issue #275，同族 #47/#67/#98）：全零 after + 非零 before
+		// 是删除标记（runtime.IsWebhookDeletionSHA）。此前任何 refs/tags/ 都
+		// 归 tag.created，删标签被下游当成建标签触发、tag.deleted 处理器永不
+		// 命中；分支删除也同理归 branch.deleted 且不带全零 commit_sha。
+		ref := e.GetRef()
+		deleted := runtime.IsWebhookDeletionSHA(e.GetAfter()) && !runtime.IsWebhookDeletionSHA(e.GetBefore())
+		if strings.HasPrefix(ref, "refs/tags/") {
+			if deleted {
+				ne.Type = runtime.EventTypeTag + "deleted"
+				ne.Action = "deleted"
+			} else {
+				ne.Type = runtime.EventTypeTag + "created"
+				ne.Action = "created"
+			}
 			ne.Tag = strings.TrimPrefix(ref, "refs/tags/")
 			// commit_sha 不带（与 create_tag、gitee tag_push 的 tag.created
 			// 形态一致——tag 事件的定位键是 Tag，不是 SHA）。
 		} else {
-			ne.Type = "push"
-			ne.Branch = strings.TrimPrefix(e.GetRef(), "refs/heads/")
-			ne.CommitSHA = e.GetAfter()
+			ne.Branch = strings.TrimPrefix(ref, "refs/heads/")
+			if deleted {
+				ne.Type = runtime.EventTypeBranch + "deleted"
+				ne.Action = "deleted"
+			} else {
+				ne.Type = "push"
+				ne.CommitSHA = e.GetAfter()
+			}
 		}
 		ne.Actor = convertUser(e.GetSender())
 		if e.GetRepo() != nil {

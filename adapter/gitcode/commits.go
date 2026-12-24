@@ -2,6 +2,7 @@ package gitcode
 
 import (
 	"context"
+	"time"
 
 	gitcode "github.com/yi-nology/go-gitcode"
 
@@ -26,23 +27,35 @@ func (p *Provider) GetCommit(ctx context.Context, owner, repo, sha string) (*mod
 // opts.Page == 0 walks every page (budget-capped, fails loud);
 // opts.Page > 0 returns exactly that single caller-driven page.
 func (p *Provider) ListCommits(ctx context.Context, owner, repo string, opts provider.ListCommitsOptions) ([]*model.CommitInfo, error) {
-	// Since/Until 先经共享解析器校验（issue #52）——malformed 报
-	// ErrInvalidInput，与其他后端同判；校验通过的值本平台无法下传
-	// （SDK 的 commit-list 选项不带时间过滤），按 divergence 台账登记。
-	if _, err := runtime.ParseTimestamp("Since", opts.Since); err != nil {
+	// Since/Until 经共享解析器校验（issue #52）——malformed 报
+	// ErrInvalidInput，与其他后端同判。go-gitcode v0.18.0 的 commit-list
+	// 选项带 Since/Until 并原样拼进 query（issue #254）；SDK 不做编码，
+	// 这里统一归一成 UTC RFC3339（+08:00 等偏移落成 Z），空值不下传。
+	since, err := runtime.ParseTimestamp("Since", opts.Since)
+	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitCode, "ListCommits", err)
 	}
-	if _, err := runtime.ParseTimestamp("Until", opts.Until); err != nil {
+	until, err := runtime.ParseTimestamp("Until", opts.Until)
+	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitCode, "ListCommits", err)
+	}
+	sinceStr, untilStr := "", ""
+	if !since.IsZero() {
+		sinceStr = since.UTC().Format(time.RFC3339)
+	}
+	if !until.IsZero() {
+		untilStr = until.UTC().Format(time.RFC3339)
 	}
 	fetch := func(page, perPage int) ([]*gitcode.Commit, error) {
 		return p.client.ListCommits(ctx, owner, repo, gitcode.ListCommitsOptions{
 			ListOptions: gitcode.ListOptions{Page: page, PerPage: perPage},
 			Branch:      opts.Branch,
+			Since:       sinceStr,
+			Until:       untilStr,
 		})
 	}
 	var commits []*gitcode.Commit
-	commits, err := backendutil.PageList(opts.Page, opts.PerPage, provider.MaxPerPage,
+	commits, err = backendutil.PageList(opts.Page, opts.PerPage, provider.MaxPerPage,
 		func(page, perPage int) ([]*gitcode.Commit, error) {
 			return fetch(page, perPage)
 		})

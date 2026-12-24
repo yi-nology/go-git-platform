@@ -60,9 +60,11 @@ func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]
 	listOpts := &github.PullRequestListOptions{
 		ListOptions: github.ListOptions{Page: page, PerPage: perPage},
 	}
-	if opts.State != "" {
-		listOpts.State = mapCRState(opts.State)
-	}
+	// GitHub defaults an omitted state to "open"; the unified contract says
+	// empty state = no filter (all CRs). Always send the mapped state so the
+	// zero value becomes state=all instead of silently dropping closed/merged
+	// PRs (issue #272).
+	listOpts.State = mapCRState(opts.State)
 	// 纯分支名形态走客户端后过滤,head 过滤不下发。
 	clientSideBranchFilter := ""
 	if opts.SourceBranch != "" {

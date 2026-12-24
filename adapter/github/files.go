@@ -3,9 +3,9 @@ package github
 import (
 	"context"
 	"io"
+	"net/http"
 
 	"github.com/google/go-github/v93/github"
-	oekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -13,27 +13,48 @@ import (
 
 // GetFileContent implements provider.FileManager.
 //
-// DownloadContents 是两跳(contents 元数据 + download_url 取字节),go-github
-// 的契约明示第二跳可能"失败却不报错":非 2xx 时返回 (错误页 body, nil err)
-// (issue #71)——所以除了 err 之外**必须**检查 resp.StatusCode,429/5xx/404
-// 的错误页文本不得当归档内容返回。非 2xx 经 provider.New 归类
-// (404→ErrNotFound、429→ErrRateLimited……)。
+// GetContents 是两跳(contents 元数据 + download_url 取字节):小文件内联
+// base64,大文件/二进制只给 download_url。第二跳必须走无鉴权的
+// followClient——download_url 是 API 选定的宿主(raw.githubusercontent.com
+// 或任意 CDN),go-github 的 DownloadContents 会用带鉴权的 SDK client 发
+// 一次全新 GET,而 transport 的 CrossHostRedirect 只拦重定向链,独立请求
+// 会被重新施加 Authorization ⇒ 仓库令牌泄漏到下载宿主(issue #270)。
+//
+// 第二跳的非 2xx 错误页不得当归档内容返回(issue #71):错误体只截前 4KB
+// 进错误信息,经 provider.New 归类(404→ErrNotFound、429→ErrRateLimited……)。
 func (p *Provider) GetFileContent(ctx context.Context, owner, repo, path, ref string) (string, error) {
-	opts := &github.RepositoryContentGetOptions{Ref: ref}
-	rc, resp, err := p.client.Repositories.DownloadContents(ctx, owner, repo, path, opts)
+	file, _, _, err := p.client.Repositories.GetContents(ctx, owner, repo, path, &github.RepositoryContentGetOptions{Ref: ref})
 	if err != nil {
 		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
 	}
-	if rc == nil {
-		return "", oekiterrors.Newf("github: file not found: %s", path)
+	if file == nil {
+		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", github.ErrContentsDirectory)
 	}
-	defer func() { _ = rc.Close() }()
-	if resp != nil && resp.StatusCode >= 400 {
+	if file.GetType() == "submodule" {
+		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", github.ErrContentsSubmodule)
+	}
+	if content, contentErr := file.GetContent(); contentErr == nil && content != "" {
+		return content, nil
+	}
+	downloadURL := file.GetDownloadURL()
+	if downloadURL == "" {
+		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", github.ErrContentsNoDownloadURL)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, http.NoBody)
+	if err != nil {
+		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
+	}
+	resp, err := p.followClient.Do(req)
+	if err != nil {
+		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
 		// 错误体只截前 4KB 进错误信息,避免把超大错误页整个吞进内存。
-		body, _ := io.ReadAll(io.LimitReader(rc, 4096))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", provider.New(model.PlatformGitHub, "GetFileContent", resp.StatusCode, string(body))
 	}
-	data, err := io.ReadAll(rc)
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
 	}
