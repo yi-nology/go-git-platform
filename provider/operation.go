@@ -144,16 +144,18 @@ func OperationForMethod(capability, method string) (Operation, bool) {
 }
 
 // DeriveOperationSupport 从既有单一真源推导操作级支持态（2B spec 2.2）：
-// OperationCapable 覆盖 > 台账 stub > 门接口缺失 > Supported。
+// 封闭枚举校验 > OperationCapable 覆盖 > 台账 stub > 门接口缺失 > Supported。
+// 未知 op 先于 OperationCapable 拒绝（issue #266）：覆盖实现按自然缺省返回
+// Supported 时，拼写错误/域外 op 不得借覆盖绕过封闭枚举契约。
 // 凭据轴静态派生不了——只经 OperationCapable 声明。
 // 全集遍历用 AllOperations。
 func DeriveOperationSupport(p Provider, op Operation) OperationSupport {
-	if oc, ok := p.(OperationCapable); ok {
-		return oc.OperationSupport(op)
-	}
 	req, known := opRequirements[op]
 	if !known {
-		return Unsupported // 封闭枚举：未知 op 不在契约内，保守拒绝
+		return Unsupported // 封闭枚举：未知 op 不在契约内，保守拒绝（覆盖实现也不例外）
+	}
+	if oc, ok := p.(OperationCapable); ok {
+		return oc.OperationSupport(op)
 	}
 	if IsStub(p.Divergences(), req.capability, req.method) {
 		return Unsupported

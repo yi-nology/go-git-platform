@@ -31,8 +31,8 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	if opts.Direction != "" {
 		listOpts.Direction = opts.Direction
 	}
-	if opts.Labels != "" {
-		listOpts.Labels = []string{opts.Labels}
+	if labels := provider.ParseIssueLabels(opts.Labels); len(labels) > 0 {
+		listOpts.Labels = labels
 	}
 	issues, _, err := p.client.Issues.ListByRepo(ctx, opts.Owner, opts.Repo, listOpts)
 	if err != nil {

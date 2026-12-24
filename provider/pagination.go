@@ -22,8 +22,9 @@ var pagePolicy = pagination.Policy{
 }
 
 // NormalizePageOpts applies default values for page/perPage: Page falls
-// back to DefaultPage when below 1, and PerPage to DefaultPerPage when out
-// of the (0, MaxPerPage] range.
+// back to DefaultPage when below 1, and PerPage to DefaultPerPage when
+// below 1. PerPage values above MaxPerPage are clamped to MaxPerPage (not
+// reset to DefaultPerPage).
 //
 // NormalizePageOpts is also the documentation anchor for the SDK-wide Page
 // semantics (issue #60) — the contract every list option type's Page field

@@ -30,8 +30,8 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	if opts.Assignee != "" {
 		listOpts.Assignee = opts.Assignee
 	}
-	if opts.Labels != "" {
-		listOpts.Labels = opts.Labels
+	if labels := provider.NormalizeIssueLabels(opts.Labels); labels != "" {
+		listOpts.Labels = labels
 	}
 	// go-gitcode v0.18.0 models Sort/Direction and sends them on the wire
 	// (issue #253): forward them instead of silently dropping the ordering.

@@ -27,8 +27,8 @@ func (p *Provider) ListIssues(ctx context.Context, opts provider.ListIssuesOptio
 	if opts.Assignee != "" {
 		listOpts.AssigneeUsername = new(opts.Assignee)
 	}
-	if opts.Labels != "" {
-		lo := gitlab.LabelOptions(strings.Split(opts.Labels, ","))
+	if labels := provider.ParseIssueLabels(opts.Labels); len(labels) > 0 {
+		lo := gitlab.LabelOptions(labels)
 		listOpts.Labels = &lo
 	}
 	// **排序要真的传出去**:增量备份靠它捞"上次备份后被改过的老 issue"

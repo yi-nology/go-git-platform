@@ -103,8 +103,10 @@ func New(platform model.Platform, op string, status int, body string) error
 func NewLogxLogger(component string) Logger
 func NewNoopLogger() Logger
 func NewProvider(cfg Config) (Provider, error)
+func NormalizeIssueLabels(raw string) string
 func NormalizePageOpts(page, perPage int) (int, int)
 func OperationForMethod(capability, method string) (Operation, bool)
+func ParseIssueLabels(raw string) []string
 func ParseTotalCountHeader(headers http.Header, fallback int) int
 func RateLimitRecovery(err error) (retryAfter time.Duration, resetAt time.Time, ok bool)
 func Register(p model.Platform, ctor ProviderConstructor)
@@ -486,9 +488,10 @@ type ListIssuesOptions struct {
 	Repo		string			`json:"repo"`
 	State		model.IssueState	`json:"state,omitempty"`
 	Assignee	string			`json:"assignee,omitempty"`
-	Labels		string			`json:"labels,omitempty"`
-	Page		int			`json:"page,omitempty"`
-	PerPage		int			`json:"per_page,omitempty"`
+
+	Labels	string	`json:"labels,omitempty"`
+	Page	int	`json:"page,omitempty"`
+	PerPage	int	`json:"per_page,omitempty"`
 
 	Sort	string	`json:"sort,omitempty"`
 
