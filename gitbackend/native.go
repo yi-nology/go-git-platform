@@ -393,8 +393,9 @@ func (b *NativeGitBackend) configureAuth(cmd *exec.Cmd, auth AuthConfig, hosts [
 	case AuthSSH:
 		// GIT_SSH_COMMAND carries the host-key policy whenever one is
 		// configured: a key path, an explicit insecure switch, a resolved
-		// fingerprint (resolveSSHPin materializes KnownHostsPath and clears
-		// the fingerprint), or a caller-supplied known_hosts. Agent auth with
+		// fingerprint (resolveSSHPin materializes KnownHostsPath and keeps the
+		// fingerprint so sshHostKeyArgs emits StrictHostKeyChecking=yes), or a
+		// caller-supplied known_hosts. Agent auth with
 		// no such policy keeps the user's ambient ssh configuration untouched
 		// (forcing accept-new here would weaken a stricter ~/.ssh/config).
 		hasHostKeyPolicy := auth.SSHKey != "" || auth.InsecureSkipTLS ||
@@ -644,9 +645,10 @@ func isText(data []byte) bool {
 
 // sshHostKeyArgs 按 AuthConfig 生成 ssh 主机密钥校验参数。
 // 优先级:InsecureSkipTLS > HostKeyFingerprint(经 resolveSSHPin 物化为
-// 临时 known_hosts 后转写到这里) > KnownHostsPath/默认。
-// 注:带 HostKeyFingerprint 到达这里的只剩"未经过 pin 预校验"的路径
-// (如 resolveSSHPin 判定不适用),维持旧的 strict+known_hosts 行为。
+// 临时 known_hosts 后与 KnownHostsPath 并存到这里 → StrictHostKeyChecking
+// =yes，fail-closed) > KnownHostsPath(调用方自备文件：accept-new) > 默认。
+// 注:带 HostKeyFingerprint 到达这里但无 KnownHostsPath 的只剩"未经过 pin
+// 预校验"的路径(如 resolveSSHPin 判定不适用),维持 strict+默认 known_hosts。
 func sshHostKeyArgs(auth AuthConfig) string {
 	if auth.InsecureSkipTLS {
 		return "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"

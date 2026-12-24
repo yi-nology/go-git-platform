@@ -31,9 +31,14 @@ func (b *NativeGitBackend) ListRemoteBranches(ctx context.Context, repoPath, rem
 			continue
 		}
 		line = strings.TrimPrefix(line, prefix)
-		if line != "" && !strings.Contains(line, "HEAD") {
-			branches = append(branches, line)
+		// 只跳过符号引用 `<remote>/HEAD -> <remote>/<default>`（去掉前缀后
+		// 是 "HEAD" 或 "HEAD -> ..."）。旧实现用 strings.Contains(line,
+		// "HEAD") 过滤，把 HEADER / feature-HEAD-x 这类正常分支也误删
+		// （gogit 只排除 /HEAD 后缀）——#227。
+		if line == "" || line == "HEAD" || strings.HasPrefix(line, "HEAD ->") {
+			continue
 		}
+		branches = append(branches, line)
 	}
 	return branches, nil
 }
@@ -43,8 +48,15 @@ func (b *NativeGitBackend) CreateBranch(ctx context.Context, repoPath, branch, r
 		return err
 	}
 	// `--` 让 branch/ref 按位置解析：CreateBranch("-D", victim) 旧实现会
-	// 把 -D 当删除 flag 真删掉 victim 分支并报成功（issue #109）
-	_, stderr, err := b.runGit(ctx, repoPath, []string{"branch", "--", branch, ref}, AuthConfig{})
+	// 把 -D 当删除 flag 真删掉 victim 分支并报成功（issue #109）。
+	// 空 ref 契约 = HEAD（iface.go）：不能把空串作为 argv 元素传给 git
+	// （`git branch -- feature ''` 报 not a valid object name），省掉它即
+	// 「以 HEAD 为起点」，与 gogit 后端一致（#223）。
+	args := []string{"branch", "--", branch}
+	if ref != "" {
+		args = append(args, ref)
+	}
+	_, stderr, err := b.runGit(ctx, repoPath, args, AuthConfig{})
 	if err != nil {
 		if strings.Contains(stderr, "already exists") {
 			return newGitError("CreateBranch", repoPath, stderr, ErrBranchExists)

@@ -3,7 +3,6 @@ package gitbackend
 import (
 	"context"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"time"
@@ -318,6 +317,11 @@ func (b *GoGitBackend) GetBranchSyncInfo(ctx context.Context, repoPath, branch, 
 // b 侧独有），等价 git 的 `rev-list --left-right --count A...B`。
 // GetBranchSyncInfo 与 GetStatus（issue #102）共用这一个计数实现，
 // 保证两处的口径永不漂移。
+//
+// 计数口径是集合差——ahead =「a 可达且 b 不可达」的提交数，behind 反之。
+// 旧实现在首个 merge-base 上返回 io.EOF 中止遍历：merge 历史里排在它之后的
+// 并侧提交被漏计（少算 ahead/behind，漂移检测可能误判已同步，#224）；无共同
+// 祖先时也由同一集合差自然覆盖（对侧可达集与己侧不相交）。
 func aheadBehindOf(repo *git.Repository, aHash, bHash plumbing.Hash) (int, int, error) {
 	aCommit, err := repo.CommitObject(aHash)
 	if err != nil {
@@ -328,94 +332,35 @@ func aheadBehindOf(repo *git.Repository, aHash, bHash plumbing.Hash) (int, int, 
 		return 0, 0, err
 	}
 
-	bases, err := aCommit.MergeBase(bCommit)
+	bReachable, err := reachableCommitSet(repo, bHash)
 	if err != nil {
 		return 0, 0, err
 	}
-	if len(bases) == 0 {
-		// **无共同祖先**(历史被改写/强推过):不能返回 (0,0)。
-		// git 的 `rev-list --left-right --count A...B` 在这种情形下仍会给出
-		// 两侧各自的提交数;返回 (0,0) 会让上层(漂移检测 / 同步状态)
-		// **误判成"已同步"** —— 目标仓被别人强推改写历史后,漂移就再也检测不到。
-		return countUnrelatedCommits(repo, aCommit, bCommit)
-	}
-	baseHash := bases[0].Hash
-
-	ahead := 0
-	iter, err := repo.Log(&git.LogOptions{From: aHash})
+	ahead, err := countCommitsExcluding(aCommit, bReachable)
 	if err != nil {
 		return 0, 0, err
 	}
-	err = iter.ForEach(func(c *object.Commit) error {
-		if c.Hash == baseHash {
-			return io.EOF
-		}
-		ahead++
-		return nil
-	})
-	iter.Close()
-	if err != nil && err != io.EOF {
-		return 0, 0, err
-	}
 
-	behind := 0
-	iter2, err := repo.Log(&git.LogOptions{From: bHash})
+	aReachable, err := reachableCommitSet(repo, aHash)
 	if err != nil {
 		return 0, 0, err
 	}
-	err = iter2.ForEach(func(c *object.Commit) error {
-		if c.Hash == baseHash {
-			return io.EOF
-		}
-		behind++
-		return nil
-	})
-	iter2.Close()
-	if err != nil && err != io.EOF {
+	behind, err := countCommitsExcluding(bCommit, aReachable)
+	if err != nil {
 		return 0, 0, err
 	}
-
 	return ahead, behind, nil
 }
 
-// countUnrelatedCommits 统计两侧各自独有的提交数(两侧没有共同祖先时)。
-//
-// 等价 git 的 `rev-list --left-right --count A...B`:把对方可达的提交排除掉。
-func countUnrelatedCommits(repo *git.Repository, a, b *object.Commit) (int, int, error) {
-	bSet := make(map[plumbing.Hash]struct{})
-	iterB, err := repo.Log(&git.LogOptions{From: b.Hash})
-	if err != nil {
-		return 0, 0, err
-	}
-	err = iterB.ForEach(func(c *object.Commit) error {
-		bSet[c.Hash] = struct{}{}
+// countCommitsExcluding 统计从 start 可达且不在 exclude 中的提交数。go-git 的
+// preorder 迭代器跳过 exclude 里的提交且不再沿其父链下探，等价
+// `rev-list start ^exclude`。
+func countCommitsExcluding(start *object.Commit, exclude map[plumbing.Hash]bool) (int, error) {
+	count := 0
+	iter := object.NewCommitPreorderIter(start, exclude, nil)
+	err := iter.ForEach(func(*object.Commit) error {
+		count++
 		return nil
 	})
-	iterB.Close()
-	if err != nil {
-		return 0, 0, err
-	}
-
-	iterA, err := repo.Log(&git.LogOptions{From: a.Hash})
-	if err != nil {
-		return 0, 0, err
-	}
-	defer iterA.Close()
-	var ahead, common int
-	err = iterA.ForEach(func(c *object.Commit) error {
-		if _, ok := bSet[c.Hash]; ok {
-			common++
-			return nil
-		}
-		ahead++
-		return nil
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	behind := len(bSet) - common
-	if behind < 0 {
-		behind = 0
-	}
-	return ahead, behind, nil
+	return count, err
 }

@@ -3,6 +3,7 @@ package gitbackend
 import (
 	"context"
 	"encoding/base64"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -22,9 +23,11 @@ import (
 // hostKeyCallbackWithConfig）严格匹配。同一配置两个后端语义不一致。
 //
 // 现在：跑 git 前先解析本次命令要连的主机（argv 里的 URL，或经
-// `git remote get-url` 解析 remote），ssh-keyscan 抓公钥、在 Go 里比对
-// SHA256 指纹，匹配的行写入 0600 临时 known_hosts，git 以
-// StrictHostKeyChecking 强制校验。任一主机无匹配指纹即整体失败
+// `git remote get-url` 解析 remote：fetch/pull 取全部 fetch URL，push 取
+// 全部 pushurl——配置了 pushurl 时 git 实际连的是它，#225），ssh-keyscan
+// 抓公钥、在 Go 里比对 SHA256 指纹，匹配的行写入 0600 临时 known_hosts，
+// git 以 StrictHostKeyChecking=yes 强制校验（指纹信号保留到 sshHostKeyArgs，
+// 不是 accept-new）。任一主机无匹配指纹即整体失败
 // （fail-closed：钉了扎就必须验过才连）。密钥本身经网络获得并立即与
 // 钉扎比对，MITM 的假密钥指纹不会命中 pin，等同 TOFU-then-pin。
 
@@ -52,12 +55,17 @@ func (b *NativeGitBackend) resolveSSHPin(ctx context.Context, repoPath string, a
 
 	pin := normalizePin(auth.HostKeyFingerprint)
 	var lines []string
+	// Dedupe at host:port granularity: two remotes on the same host with
+	// different ports are different endpoints and each needs its own pinned
+	// known_hosts entry (#225 — deduping by host skipped the second port and
+	// left it unpinned).
 	seen := map[string]bool{}
 	for _, t := range targets {
-		if seen[t.host] {
+		key := net.JoinHostPort(t.host, strconv.Itoa(t.port))
+		if seen[key] {
 			continue
 		}
-		seen[t.host] = true
+		seen[key] = true
 		matched, err := pinnedKnownHostsLines(ctx, t.host, t.port, pin)
 		if err != nil {
 			return auth, noop, err
@@ -80,9 +88,13 @@ func (b *NativeGitBackend) resolveSSHPin(ctx context.Context, repoPath string, a
 	b.logger.Info("native ssh pin verified via ssh-keyscan",
 		"hosts", len(seen), "matched_keys", len(lines))
 
+	// Keep HostKeyFingerprint set: sshHostKeyArgs reads it together with
+	// KnownHostsPath to emit StrictHostKeyChecking=yes (fail-closed). Clearing
+	// it here demoted the session to `accept-new`, so a host absent from the
+	// temporary known_hosts file (unpinned pushurl endpoint, second port) was
+	// trusted on first use (#225).
 	out := auth
 	out.KnownHostsPath = tmp.Name()
-	out.HostKeyFingerprint = "" // 已由 pin 校验背书，走 known_hosts 分支
 	return out, func() { _ = os.Remove(tmp.Name()) }, nil
 }
 
@@ -132,13 +144,18 @@ func (b *NativeGitBackend) cloneTargetURLs(repoPath string, args []string, sub s
 		if len(pos) > 0 {
 			remote = pos[0]
 		}
-		return []string{b.remoteGetURL(repoPath, remote)}
+		return b.remoteGetURLs(repoPath, remote, false)
 	}
 	return nil
 }
 
 // remoteTargetURLs：fetch/pull/push 的第一个 positional 是 remote 名或
 // URL；fetch --all 时枚举全部 remote。
+//
+// push resolves the remote's PUSH urls (git remote get-url --push --all):
+// git connects to the pushurl when one is configured, so pinning only the
+// fetch URL left that endpoint unpinned (#225). fetch/pull use every fetch
+// URL of the remote (--all), not just the first.
 func (b *NativeGitBackend) remoteTargetURLs(repoPath string, args []string, sub string) []string {
 	pos := positionalsAfter(args)
 	if len(pos) > 0 && isSSHURL(pos[0]) {
@@ -151,11 +168,11 @@ func (b *NativeGitBackend) remoteTargetURLs(repoPath string, args []string, sub 
 	if sub == "fetch" && hasFlagArg(args, "--all") {
 		var urls []string
 		for _, r := range b.remoteList(repoPath) {
-			urls = append(urls, b.remoteGetURL(repoPath, r))
+			urls = append(urls, b.remoteGetURLs(repoPath, r, false)...)
 		}
 		return urls
 	}
-	return []string{b.remoteGetURL(repoPath, remote)}
+	return b.remoteGetURLs(repoPath, remote, sub == "push")
 }
 
 // gitSubcommandOf 跳过前置 `-c key=value` 对后取子命令（与 sanitizeGitArgs
@@ -200,19 +217,33 @@ func hasFlagArg(args []string, flag string) bool {
 	return false
 }
 
-// remoteGetURL 读仓库 remote 的 URL；失败返回空串（由 hostPortFromSSHURL
-// 判定不适用）。
-func (b *NativeGitBackend) remoteGetURL(repoPath, remote string) string {
+// remoteGetURLs reads all URLs of a repository remote; push selects the push
+// URLs (`git remote get-url --push --all`, which git falls back to the fetch
+// URLs when no pushurl is configured). A failed lookup returns nil (treated as
+// "not applicable" by hostPortFromSSHURL; a network command with zero SSH
+// targets fails closed in resolveSSHPin).
+func (b *NativeGitBackend) remoteGetURLs(repoPath, remote string, push bool) []string {
 	if repoPath == "" {
-		return ""
+		return nil
 	}
+	args := []string{"-C", repoPath, "remote", "get-url"}
+	if push {
+		args = append(args, "--push")
+	}
+	args = append(args, "--all", remote)
 	//nolint:gosec // G204: 与 runGit 同界——repoPath 由库调用方给定，
 	// remote 名是经 sanitizeGitArgs 白名单后的 argv positional，仅只读查询
-	out, err := exec.Command(b.gitPath, "-C", repoPath, "remote", "get-url", remote).Output()
+	out, err := exec.Command(b.gitPath, args...).Output()
 	if err != nil {
-		return ""
+		return nil
 	}
-	return strings.TrimSpace(string(out))
+	var urls []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			urls = append(urls, l)
+		}
+	}
+	return urls
 }
 
 func (b *NativeGitBackend) remoteList(repoPath string) []string {

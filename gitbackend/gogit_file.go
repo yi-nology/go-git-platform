@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -110,6 +111,13 @@ func (b *GoGitBackend) GetFileHistory(ctx context.Context, repoPath, path string
 
 // --- Tree and blob queries ---
 
+// formatTreeMode renders a go-git filemode in git's ls-tree 6-digit octal form
+// ("100644", "100755", "120000", "040000") so TreeEntry.Mode is identical on
+// both backends (go-git's FileMode.String() yields the 7-digit "0100644", #229).
+func formatTreeMode(m filemode.FileMode) string {
+	return fmt.Sprintf("%06o", uint32(m))
+}
+
 func (b *GoGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath string, recursive bool) ([]TreeEntry, error) {
 	repo, err := openRepo("GetTree", repoPath)
 	if err != nil {
@@ -158,12 +166,16 @@ func (b *GoGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath strin
 		// 只可能来自底层对象遍历读取——此处有意 best-effort：读取失败时返回
 		// 已收集条目，不因此否定整个列举。
 		_ = tree.Files().ForEach(func(f *object.File) error {
+			// f.Name is relative to the subtree at dirPath; the contract Path
+			// is repo-root-relative, so the dirPath prefix must be restored
+			// (#229). Name is the entry's base name, Size is the blob size and
+			// Mode uses git's 6-digit octal form — matching the native backend.
 			entries = append(entries, TreeEntry{
 				Name: filepath.Base(f.Name),
-				Path: f.Name,
+				Path: joinTreePath(dirPath, f.Name),
 				Type: TreeEntryFile,
 				Size: f.Size,
-				Mode: f.Mode.String(),
+				Mode: formatTreeMode(f.Mode),
 				Hash: f.Hash.String(),
 			})
 			return nil
@@ -174,15 +186,11 @@ func (b *GoGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath strin
 			if entry.Mode == filemode.Dir {
 				entryType = TreeEntryDir
 			}
-			path := entry.Name
-			if dirPath != "" {
-				path = filepath.Join(dirPath, entry.Name)
-			}
 			entries = append(entries, TreeEntry{
 				Name: entry.Name,
-				Path: path,
+				Path: joinTreePath(dirPath, entry.Name),
 				Type: entryType,
-				Mode: entry.Mode.String(),
+				Mode: formatTreeMode(entry.Mode),
 				Hash: entry.Hash.String(),
 			})
 		}

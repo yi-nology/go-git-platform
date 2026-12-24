@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,40 +47,27 @@ func (b *GoGitBackend) GetCommitsBetween(ctx context.Context, repoPath, from, to
 		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
 
-	commitIter, err := repo.Log(&git.LogOptions{From: toHash})
+	// 范围语义 = 集合差：`git log from..to` 排除的是 **from 可达的全部提交**，
+	// 不是「遍历首次遇到某个 merge-base 就停」。旧实现在首个 merge-base 上
+	// 返回 io.EOF 直接中止 go-git 的 preorder 遍历，merge 历史里排在其后的
+	// 兄弟分支提交全部丢失（#224）。排除集交给 go-git 的迭代器：它跳过这些
+	// 提交且不再沿其父链下探，等价 `^from to`。
+	var exclude map[plumbing.Hash]bool
+	if hasFrom {
+		exclude, err = reachableCommitSet(repo, fromHash)
+		if err != nil {
+			return nil, newGitError("GetCommitsBetween", repoPath, "", err)
+		}
+	}
+	toCommit, err := repo.CommitObject(toHash)
 	if err != nil {
 		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
+	commitIter := object.NewCommitPreorderIter(toCommit, exclude, nil)
 	defer commitIter.Close()
-
-	// 边界用 **merge-base**，与 native 后端的 `git log from..to` 同语义：
-	//
-	//   - from 是 to 的祖先 ⇒ merge-base == from ⇒ 停在 from 之前（旧行为不变）；
-	//   - **from 与 to 分叉** ⇒ merge-base 是共同祖先 ⇒ 停在它之前，
-	//     于是**共同祖先不进结果**。
-	//
-	// 旧实现只在「遇到 from 本身」时停 ⇒ 分叉时永远走不到 from ⇒ 一路往回走过
-	// merge-base，把共同祖先也收进结果 ⇒ 与 native 的范围语义不一致
-	// （同一个调用方拿到的「目标侧独有提交」随 git.backend 配置而变）。
-	//
-	// 没有共同祖先（无关历史）⇒ 不设边界（走到底），与 git 的范围语义一致。
-	var (
-		base    plumbing.Hash
-		hasBase bool
-	)
-	if hasFrom {
-		var baseErr error
-		base, hasBase, baseErr = mergeBaseOf(repo, fromHash, toHash)
-		if baseErr != nil {
-			return nil, newGitError("GetCommitsBetween", repoPath, "", baseErr)
-		}
-	}
 
 	var commits []CommitInfo
 	err = commitIter.ForEach(func(c *object.Commit) error {
-		if hasBase && c.Hash == base {
-			return io.EOF
-		}
 		commits = append(commits, CommitInfo{
 			Hash:    c.Hash.String(),
 			Message: strings.TrimRight(c.Message, "\n"),
@@ -90,34 +76,58 @@ func (b *GoGitBackend) GetCommitsBetween(ctx context.Context, repoPath, from, to
 		})
 		return nil
 	})
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
 	return commits, nil
 }
 
-// mergeBaseOf 求两个提交的共同祖先（对象级）。hasBase=false 表示**没有共同祖先**
-// （无关历史）——此时不设遍历边界。
-//
-// 为什么不用后端的 MergeBase 方法：那个方法按 ref 字符串重新开仓解析，
-// 这里两个 hash 已经在手（调用方刚解析过），走对象级更省一次开仓与两次解析。
-func mergeBaseOf(repo *git.Repository, a, b plumbing.Hash) (plumbing.Hash, bool, error) {
-	commitA, err := repo.CommitObject(a)
+// reachableCommitSet 返回从 start 可达的全部提交（含 start 自身）。它是
+// git 范围/计数语义的基础原语：排除「对侧可达的全部提交」而不是单个
+// merge-base，merge 历史下才不会漏掉并侧提交（#224）。
+func reachableCommitSet(repo *git.Repository, start plumbing.Hash) (map[plumbing.Hash]bool, error) {
+	set := make(map[plumbing.Hash]bool)
+	stack := []plumbing.Hash{start}
+	for len(stack) > 0 {
+		h := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if set[h] {
+			continue
+		}
+		set[h] = true
+		commit, err := repo.CommitObject(h)
+		if err != nil {
+			return nil, err
+		}
+		stack = append(stack, commit.ParentHashes...)
+	}
+	return set, nil
+}
+
+// rebaseReplayCommits 返回 rebase 要回放的提交（oldest-first）。git rebase
+// 默认丢弃 merge 提交（只有 --rebase-merges 才保留），并回放范围内其余提交；
+// GetCommitsBetween 的范围包含 merge 及其并侧提交，把 merge 当单亲 diff 直接
+// 重放会重复应用并侧改动并与已回放提交冲突（#224）。
+func (b *GoGitBackend) rebaseReplayCommits(ctx context.Context, repo *git.Repository, repoPath, baseHash, headHash string) ([]CommitInfo, error) {
+	commits, err := b.GetCommitsBetween(ctx, repoPath, baseHash, headHash)
 	if err != nil {
-		return plumbing.ZeroHash, false, err
+		return nil, err
 	}
-	commitB, err := repo.CommitObject(b)
-	if err != nil {
-		return plumbing.ZeroHash, false, err
+	// GetCommitsBetween 按 git log 语义返回 newest-first；rebase 回放必须
+	// oldest-first（与 native git 一致）。
+	slices.Reverse(commits)
+	kept := make([]CommitInfo, 0, len(commits))
+	for _, ci := range commits {
+		c, cerr := repo.CommitObject(plumbing.NewHash(ci.Hash))
+		if cerr != nil {
+			return nil, oekiterrors.Wrap(cerr, "load commit for rebase replay", "hash", ci.Hash)
+		}
+		if len(c.ParentHashes) > 1 {
+			continue
+		}
+		kept = append(kept, ci)
 	}
-	bases, err := commitA.MergeBase(commitB)
-	if err != nil {
-		return plumbing.ZeroHash, false, err
-	}
-	if len(bases) == 0 {
-		return plumbing.ZeroHash, false, nil
-	}
-	return bases[0].Hash, true, nil
+	return kept, nil
 }
 
 func (b *GoGitBackend) IsAncestor(ctx context.Context, repoPath, ancestor, descendant string) (bool, error) {
@@ -344,33 +354,40 @@ func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts 
 		return newGitError("Merge", repoPath, "", err)
 	}
 
+	isAncestor := false
 	if headCommit != nil && branchCommit != nil {
-		isAncestor, _ := headCommit.IsAncestor(branchCommit)
-		if isAncestor {
-			// **快进不能只移动 ref**:工作区/索引仍是旧提交的内容 ⇒
-			// HEAD 与磁盘不一致(下一次 Add/Commit 会把"删除"当成待提交变更)。
-			// native 的 git merge 会同步更新工作区。
-			wt, werr := repo.Worktree()
-			if werr != nil {
-				return newGitError("Merge", repoPath, "", werr)
-			}
-			// 工作区脏时不硬覆盖(与 git 一致:会覆盖本地改动时拒绝)。
-			if st, serr := wt.Status(); serr == nil && !st.IsClean() {
-				return newGitError("Merge", repoPath, "", ErrDirtyWorktree)
-			}
-			newRef := plumbing.NewHashReference(head.Name(), ref.Hash())
-			if serr := repo.Storer.SetReference(newRef); serr != nil {
-				return newGitError("Merge", repoPath, "", serr)
-			}
-			if rerr := wt.Reset(&git.ResetOptions{Commit: ref.Hash(), Mode: git.HardReset}); rerr != nil {
-				return newGitError("Merge", repoPath, "", rerr)
-			}
-			return nil
-		}
+		isAncestor, _ = headCommit.IsAncestor(branchCommit)
 	}
 
-	// Non-fast-forward merge
-	if opts.FFOnly {
+	// Fast-forward — skipped when Squash is set: git merge --squash stages the
+	// merged changes and never moves HEAD, even when the branch could
+	// fast-forward (#226). The squashed path below uses merge-base = HEAD, so
+	// the changes relative to HEAD are exactly the branch's changes.
+	if isAncestor && !opts.Squash {
+		// **快进不能只移动 ref**:工作区/索引仍是旧提交的内容 ⇒
+		// HEAD 与磁盘不一致(下一次 Add/Commit 会把"删除"当成待提交变更)。
+		// native 的 git merge 会同步更新工作区。
+		wt, werr := repo.Worktree()
+		if werr != nil {
+			return newGitError("Merge", repoPath, "", werr)
+		}
+		// 工作区脏时不硬覆盖(与 git 一致:会覆盖本地改动时拒绝)。
+		if st, serr := wt.Status(); serr == nil && !st.IsClean() {
+			return newGitError("Merge", repoPath, "", ErrDirtyWorktree)
+		}
+		newRef := plumbing.NewHashReference(head.Name(), ref.Hash())
+		if serr := repo.Storer.SetReference(newRef); serr != nil {
+			return newGitError("Merge", repoPath, "", serr)
+		}
+		if rerr := wt.Reset(&git.ResetOptions{Commit: ref.Hash(), Mode: git.HardReset}); rerr != nil {
+			return newGitError("Merge", repoPath, "", rerr)
+		}
+		return nil
+	}
+
+	// Non-fast-forward merge (a squashed fast-forward is not an FF-only error:
+	// git itself accepts `merge --squash --ff-only` on a fast-forwardable branch).
+	if opts.FFOnly && !isAncestor {
 		return newGitError("Merge", repoPath, "", oekiterrors.Newf("not a fast-forward merge"))
 	}
 
@@ -450,6 +467,12 @@ func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts 
 	if opts.NoCommit {
 		return nil
 	}
+	// git merge --squash semantics: the merged changes stay staged and HEAD
+	// does not move; the caller commits the result. Creating a commit here
+	// diverged from the native backend (#226).
+	if opts.Squash {
+		return nil
+	}
 
 	// Create merge commit
 	message := opts.Message
@@ -457,15 +480,9 @@ func (b *GoGitBackend) Merge(ctx context.Context, repoPath, branch string, opts 
 		message = fmt.Sprintf("Merge branch '%s'", branch)
 	}
 
-	if opts.Squash {
-		_, err = wt.Commit(message, &git.CommitOptions{
-			Parents: []plumbing.Hash{head.Hash()},
-		})
-	} else {
-		_, err = wt.Commit(message, &git.CommitOptions{
-			Parents: []plumbing.Hash{head.Hash(), ref.Hash()},
-		})
-	}
+	_, err = wt.Commit(message, &git.CommitOptions{
+		Parents: []plumbing.Hash{head.Hash(), ref.Hash()},
+	})
 	if err != nil {
 		return newGitError("Merge", repoPath, "", err)
 	}
@@ -646,18 +663,16 @@ func (b *GoGitBackend) Rebase(ctx context.Context, repoPath, onto string) error 
 		return newGitError("Rebase", repoPath, "", oekiterrors.Newf("no common ancestor"))
 	}
 
-	// Commits to replay: (base, HEAD]
-	commits, err := b.GetCommitsBetween(ctx, repoPath, baseHash, head.Hash().String())
+	// Commits to replay: (base, HEAD] oldest-first, merge commits dropped
+	// (git rebase default; #224). RebaseContinue rebuilds the same list with
+	// the same helper, so its msgnum index lines up with this loop.
+	commits, err := b.rebaseReplayCommits(ctx, repo, repoPath, baseHash, head.Hash().String())
 	if err != nil {
 		return newGitError("Rebase", repoPath, "", err)
 	}
 	if len(commits) == 0 {
 		return nil // nothing to rebase
 	}
-	// GetCommitsBetween 按 git log 语义返回 newest-first；rebase 回放必须
-	// oldest-first（与 native git 一致）：先回放最旧，后续 diff 才有它依赖的
-	// 前置内容。回放循环与 RebaseContinue 的 msgnum 索引消费同一份 oldest-first 列表。
-	slices.Reverse(commits)
 
 	// Save rebase state
 	// Dirty worktree refuses the rebase before any state/ref mutation:
@@ -797,12 +812,11 @@ func (b *GoGitBackend) RebaseContinue(ctx context.Context, repoPath string) erro
 	if err != nil || baseHash == "" {
 		return newGitError("RebaseContinue", repoPath, "", oekiterrors.Newf("no common ancestor"))
 	}
-	commits, err := b.GetCommitsBetween(ctx, repoPath, baseHash, origHead)
+	// 与 Rebase 同一份列表：oldest-first 且丢弃 merge 提交，msgnum 索引对齐。
+	commits, err := b.rebaseReplayCommits(ctx, repo, repoPath, baseHash, origHead)
 	if err != nil {
 		return newGitError("RebaseContinue", repoPath, "", err)
 	}
-	// 与 Rebase 同序：消费 oldest-first 列表，msgnum 索引语义两侧一致。
-	slices.Reverse(commits)
 
 	// If the working tree is dirty the user has resolved conflicts — commit them.
 	wt, err := repo.Worktree()

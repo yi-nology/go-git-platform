@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	pathpkg "path"
+	"strconv"
 	"strings"
 )
 
@@ -57,7 +59,10 @@ func (b *NativeGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath s
 	}
 	args := []string{"ls-tree", lsArg}
 	if recursive {
-		args = []string{"ls-tree", "-r", lsArg}
+		// -l adds the blob size column so recursive listings populate
+		// TreeEntry.Size as the contract documents (non-recursive listings
+		// keep Size 0, matching the documented "recursive mode" wording, #229).
+		args = []string{"ls-tree", "-r", "-l", lsArg}
 	}
 	stdout, stderr, err := b.runGit(ctx, repoPath, args, AuthConfig{})
 	if err != nil {
@@ -70,13 +75,13 @@ func (b *NativeGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath s
 		if line == "" {
 			continue
 		}
-		// format: <mode> <type> <hash>\t<name>
+		// format: <mode> <type> <hash> [<size>]\t<name>
 		tabIdx := strings.Index(line, "\t")
 		if tabIdx < 0 {
 			continue
 		}
 		meta := strings.Fields(line[:tabIdx])
-		name := line[tabIdx+1:]
+		rawName := line[tabIdx+1:]
 		if len(meta) < 3 {
 			continue
 		}
@@ -84,19 +89,34 @@ func (b *NativeGitBackend) GetTree(ctx context.Context, repoPath, ref, dirPath s
 		if meta[1] == "tree" {
 			entryType = TreeEntryDir
 		}
-		path := name
-		if dirPath != "" && dirPath != "." {
-			path = dirPath + "/" + name
+		var size int64
+		if recursive && entryType == TreeEntryFile && len(meta) >= 4 {
+			if n, perr := strconv.ParseInt(meta[3], 10, 64); perr == nil {
+				size = n
+			}
 		}
 		entries = append(entries, TreeEntry{
-			Name: name,
-			Path: path,
+			// Name is the entry's own (base) name; Path is the full path
+			// relative to the repository root (same shape on both backends).
+			Name: pathpkg.Base(rawName),
+			Path: joinTreePath(dirPath, rawName),
 			Type: entryType,
 			Mode: meta[0],
 			Hash: meta[2],
+			Size: size,
 		})
 	}
 	return entries, nil
+}
+
+// joinTreePath builds the repo-root-relative Path of a tree entry. Git paths
+// always use "/" regardless of the host OS separator.
+func joinTreePath(dirPath, name string) string {
+	dir := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(dirPath), "/"), "/")
+	if dir == "" || dir == "." {
+		return name
+	}
+	return dir + "/" + name
 }
 
 func (b *NativeGitBackend) GetBlob(ctx context.Context, repoPath, ref, filePath string) (*BlobContent, error) {
