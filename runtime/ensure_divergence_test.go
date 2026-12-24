@@ -94,8 +94,9 @@ func TestEnsureBranchProtection_RealLedgerIgnoredFieldFailsLoud(t *testing.T) {
 			wantErr:  "RequireCodeOwnerReviews",
 		},
 		{
-			name:     "gitea_allow_deletions",
-			platform: model.PlatformGitea,
+			// #236 后 Gitea 已映射 enable_deletion（不再 Ignore），Forgejo 仍忽略 AllowDeletions。
+			name:     "forgejo_allow_deletions",
+			platform: model.PlatformForgejo,
 			cur:      &model.BranchProtection{BranchName: "main"},
 			opts:     provider.CreateBranchProtectionOptions{BranchName: "main", AllowDeletions: true},
 			wantErr:  "AllowDeletions",
