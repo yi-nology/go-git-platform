@@ -625,6 +625,7 @@ type ReleaseManager interface {
 	GetReleaseByTag(ctx context.Context, owner, repo, tag string) (*model.ReleaseInfo, error)
 	UpdateRelease(ctx context.Context, owner, repo, tag string, opts UpdateReleaseOptions) (*model.ReleaseInfo, error)
 	DeleteRelease(ctx context.Context, owner, repo, tag string) error
+
 	GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error)
 }
 type RepoManager interface {
@@ -2859,7 +2860,7 @@ func ConvertPR(pr *FamilyPullRequest, f Family) *model.ChangeRequest
 func ConvertRepo(r *Repo, platform model.Platform) *model.PlatformRepo
 func CreateBranch(ctx context.Context, f Family, c BranchPort, owner, repo, branch, ref string) (*model.PlatformBranch, error)
 func CreateBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, owner, repo string, opts provider.CreateBranchProtectionOptions) (*model.BranchProtection, error)
-func CreateCR(ctx context.Context, f Family, c PRPort, opts provider.CreateCROptions) (*model.ChangeRequest, error)
+func CreateCR(ctx context.Context, f Family, c PRPort, labels LabelPort, cache *backendutil.IDCache, opts provider.CreateCROptions) (*model.ChangeRequest, error)
 func CreateCommitStatus(ctx context.Context, f Family, c CommitPort, owner, repo, sha string, opts provider.CommitStatusOptions) error
 func CreateDiscussion(ctx context.Context, f Family, c DiffPort, owner, repo, number string, opts provider.DiscussionOptions) (string, error)
 func CreateFile(ctx context.Context, f Family, c FilePort, owner, repo string, opts provider.FileOptions) (*model.FileResult, error)
@@ -3099,6 +3100,8 @@ type FamilyBranchProtection struct {
 
 	ForcePushes	bool
 
+	EnableDeletion	bool
+
 	RuleName		string
 	EnablePush		bool
 	EnablePushWhitelist	bool
@@ -3133,6 +3136,7 @@ type FamilyCreateBranchProtectionOption struct {
 	EnableStatusCheck	bool
 	StatusCheckContexts	[]string
 	ForcePushes		bool
+	EnableDeletion		bool
 	EnablePush		bool
 	EnablePushWhitelist	bool
 	PushWhitelistUsernames	[]string
@@ -3154,6 +3158,7 @@ type FamilyCreatePullRequestOption struct {
 	Base	string
 	Title	string
 	Body	string
+	Labels	[]int64
 }
 type FamilyCreateReleaseOption struct {
 	TagName		string
@@ -3174,6 +3179,7 @@ type FamilyEditBranchProtectionOption struct {
 	RequiredApprovals	*int64
 	EnableStatusCheck	*bool
 	ForcePushes		*bool
+	EnableDeletion		*bool
 
 	StatusCheckContexts	[]string
 	EnablePush		*bool
@@ -3295,8 +3301,8 @@ type FamilyTag struct {
 }
 type FilePort interface {
 	GetFile(ctx context.Context, owner, repo, ref, path string) (data []byte, status int, err error)
-	CreateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, error)
-	UpdateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, error)
+	CreateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
+	UpdateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
 	DeleteFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
 }
 type Hook struct {
@@ -3359,7 +3365,8 @@ type ListCollaboratorsOptions struct {
 	ListOptions ListOptions
 }
 type ListCommitOptions struct {
-	ListOptions ListOptions
+	ListOptions	ListOptions
+	Branch		string
 }
 type ListDeployKeysOptions struct {
 	ListOptions ListOptions
@@ -3528,10 +3535,10 @@ type ReviewPort interface {
 	DismissPullReview(ctx context.Context, owner, repo string, index, reviewID int64, opt DismissPullReviewOptions) error
 }
 type SearchPort interface {
-	SearchRepos(ctx context.Context, opt SearchRepoOptions) ([]*Repo, error)
-	ListIssues(ctx context.Context, opt FamilyIssueListOption) ([]*Issue, error)
-	ListRepoIssues(ctx context.Context, owner, repo string, opt FamilyIssueListOption) ([]*Issue, error)
-	SearchUsers(ctx context.Context, opt SearchUserOptions) ([]*User, error)
+	SearchReposWithTotal(ctx context.Context, opt SearchRepoOptions) ([]*Repo, *int, error)
+	ListIssuesWithTotal(ctx context.Context, opt FamilyIssueListOption) ([]*Issue, *int, error)
+	ListRepoIssuesWithTotal(ctx context.Context, owner, repo string, opt FamilyIssueListOption) ([]*Issue, *int, error)
+	SearchUsersWithTotal(ctx context.Context, opt SearchUserOptions) ([]*User, *int, error)
 }
 type SearchRepoOptions struct {
 	ListOptions	ListOptions
@@ -3557,6 +3564,8 @@ type User struct {
 }
 
 # package github.com/yi-nology/go-git-platform/adapter/internal/backendutil
+const ArchiveFormatTarGz = "tar.gz"
+const ArchiveFormatZip = "zip"
 const CILogTailBytes = 20_000
 const GitlabDiffPageSize = 100
 const IssueCommentPageSize = 100
@@ -3583,6 +3592,7 @@ func MapRetryConfig(rc *provider.RetryConfig) *transport.RetryConfig
 func NewIDCache(ttl time.Duration) *IDCache
 func NewScanLimitError(msg string) error
 func NewTransportClient(cfg provider.Config, baseURL, style string, extra ...transport.ClientOption) *transport.Client
+func NormalizeArchiveFormat(format string) (canonical string, ok bool)
 func NormalizeBaseURL(base string) string
 func PageList[T any](page, perPage, walkPageSize int, fetch func(page, perPage int) ([]T, error)) ([]T, error)
 func ParseIssueNumber(platform model.Platform, op, number string) (int, error)

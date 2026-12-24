@@ -30,9 +30,9 @@ func (p *Provider) CreateRepoFromTemplate(ctx context.Context, templateOwner, te
 		Description: opts.Description,
 		Private:     opts.Private,
 	}
-	repo, _, err := p.client.Repositories.CreateRepoFromTemplate(ctx, templateOwner, templateRepo, opt)
+	repo, resp, err := p.client.Repositories.CreateRepoFromTemplate(ctx, templateOwner, templateRepo, opt)
 	if err != nil {
-		return nil, provider.Wrap(model.PlatformGitea, "CreateRepoFromTemplate", err)
+		return nil, provider.Wrap(model.PlatformGitea, "CreateRepoFromTemplate", withStatus(err, resp))
 	}
 	return giteafamily.ConvertRepo(familyRepo(repo), model.PlatformGitea), nil
 }

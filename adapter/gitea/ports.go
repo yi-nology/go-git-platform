@@ -1,10 +1,18 @@
 package gitea
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	gitea "gitea.dev/sdk"
 
+	oekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/go-git-platform/adapter/internal/backendutil"
@@ -28,9 +36,15 @@ func withStatus(err error, resp *gitea.Response) error {
 // sdkPorts adapts the gitea SDK to the family engine's ports. The gitea SDK
 // is the family's upstream vocabulary, so the adapters are direct
 // delegation apart from trimming the unused *Response returns and projecting
-// the few wire fields the engine consumes.
+// the few wire fields the engine consumes. baseURL/httpClient mirror the
+// SDK's own wiring for the few endpoints whose SDK body cannot express the
+// wire contract (e.g. milestone edits that must omit unspecified fields —
+// issue #230); requests sent through httpClient still ride the shared
+// auth/retry/redirect pipeline.
 type sdkPorts struct {
-	c *gitea.Client
+	c          *gitea.Client
+	baseURL    string
+	httpClient *http.Client
 }
 
 // --- giteafamily.HookPort ---
@@ -159,18 +173,55 @@ func (s sdkPorts) CreateMilestone(ctx context.Context, owner, repo string, opt g
 	return familyMilestone(m), withStatus(err, resp)
 }
 
+// EditMilestone edits a milestone through an explicit-field raw PATCH.
+//
+// The SDK's EditMilestoneOption carries no omitempty on any field, so a nil
+// Deadline marshals to "due_on":null and Gitea ≥1.23 parses due_on
+// unconditionally — a title-only update wipes the existing deadline
+// (issue #230, data loss). Sending only the fields the caller set keeps
+// unspecified keys off the wire entirely; the request rides the same
+// httpClient (auth/retry/redirect pipeline) the SDK uses.
 func (s sdkPorts) EditMilestone(ctx context.Context, owner, repo string, id int64, opt giteafamily.EditMilestoneOption) (*giteafamily.Milestone, error) {
-	editOpts := gitea.EditMilestoneOption{
-		Title:       opt.Title,
-		Description: opt.Description,
-		Deadline:    opt.Deadline,
+	payload := map[string]any{}
+	if opt.Title != "" {
+		payload["title"] = opt.Title
+	}
+	if opt.Description != nil {
+		payload["description"] = *opt.Description
 	}
 	if opt.State != nil {
-		state := gitea.StateType(*opt.State)
-		editOpts.State = &state
+		payload["state"] = *opt.State
 	}
-	m, resp, err := s.c.Repositories.EditMilestone(ctx, owner, repo, id, editOpts)
-	return familyMilestone(m), withStatus(err, resp)
+	if opt.Deadline != nil {
+		payload["due_on"] = *opt.Deadline
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, oekiterrors.Wrap(err, "gitea: marshal milestone edit")
+	}
+	u := s.baseURL + "/api/v1/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/milestones/" + strconv.FormatInt(id, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, provider.WrapStatusError(
+			oekiterrors.Newf("gitea milestone edit: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(detail))),
+			resp.StatusCode)
+	}
+	var m gitea.Milestone
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+		return nil, provider.WrapStatusError(oekiterrors.Wrap(err, "gitea: decode milestone edit response"), resp.StatusCode)
+	}
+	return familyMilestone(&m), nil
 }
 
 func (s sdkPorts) DeleteMilestone(ctx context.Context, owner, repo string, id int64) error {
@@ -453,6 +504,7 @@ func (s sdkPorts) GetSingleCommit(ctx context.Context, owner, repo, sha string) 
 func (s sdkPorts) ListRepoCommits(ctx context.Context, owner, repo string, opt giteafamily.ListCommitOptions) ([]*giteafamily.Commit, error) {
 	list, resp, err := s.c.Repositories.ListRepoCommits(ctx, owner, repo, gitea.ListCommitOptions{
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
+		SHA:         opt.Branch, // branch/ref filter (issue #231)
 	})
 	out := make([]*giteafamily.Commit, 0, len(list))
 	for _, c := range list {
@@ -503,7 +555,21 @@ func familyCommit(c *gitea.Commit) *giteafamily.Commit {
 
 // --- giteafamily.SearchPort ---
 
-func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+// searchTotal extracts the authoritative result total the platform sends in
+// the X-Total-Count / X-Total response header (issue #237). Returns nil when
+// the header is absent (or unparsable) and a pointer to the count — including
+// 0 — when present.
+func searchTotal(resp *gitea.Response) *int {
+	if resp == nil || resp.Response == nil {
+		return nil
+	}
+	if t := provider.ParseTotalCountHeader(resp.Header, -1); t >= 0 {
+		return &t
+	}
+	return nil
+}
+
+func (s sdkPorts) ListIssuesWithTotal(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, *int, error) {
 	list, resp, err := s.c.Issues.ListIssues(ctx, gitea.ListIssueOption{
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
 		KeyWord:     opt.KeyWord,
@@ -512,15 +578,27 @@ func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueLis
 		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
 		Type:        gitea.IssueType(opt.Type),
 	})
-	return familyIssues(list), withStatus(err, resp)
+	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
 }
 
-func (s sdkPorts) SearchUsers(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, error) {
+// ListIssues is the total-less view of ListIssuesWithTotal (SearchPort's
+// total-bearing entry point is the WithTotal method, #237).
+func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+	list, _, err := s.ListIssuesWithTotal(ctx, opt)
+	return list, err
+}
+
+func (s sdkPorts) SearchUsersWithTotal(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, *int, error) {
 	list, resp, err := s.c.Users.SearchUsers(ctx, gitea.SearchUsersOption{
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
 		KeyWord:     opt.Keyword,
 	})
-	return familyUsers(list), withStatus(err, resp)
+	return familyUsers(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) SearchUsers(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, error) {
+	list, _, err := s.SearchUsersWithTotal(ctx, opt)
+	return list, err
 }
 
 func familyIssue(i *gitea.Issue) *giteafamily.Issue {
@@ -707,21 +785,21 @@ func (s sdkPorts) GetFile(ctx context.Context, owner, repo, ref, path string) ([
 	return data, status, err
 }
 
-func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
-	resp, _, err := s.c.Repositories.CreateFile(ctx, owner, repo, path, gitea.CreateFileOptions{
+func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
+	res, resp, err := s.c.Repositories.CreateFile(ctx, owner, repo, path, gitea.CreateFileOptions{
 		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: gitea.GitIdentity{Name: opt.Author, Email: opt.Email}},
 		Content:     opt.Content,
 	})
-	return familyFileResult(resp, err)
+	return familyFileResult(res, responseStatus(resp), err)
 }
 
-func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
-	resp, _, err := s.c.Repositories.UpdateFile(ctx, owner, repo, path, gitea.UpdateFileOptions{
+func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
+	res, resp, err := s.c.Repositories.UpdateFile(ctx, owner, repo, path, gitea.UpdateFileOptions{
 		FileOptions: gitea.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: gitea.GitIdentity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 		Content:     opt.Content,
 	})
-	return familyFileResult(resp, err)
+	return familyFileResult(res, responseStatus(resp), err)
 }
 
 func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
@@ -740,24 +818,29 @@ func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt 
 	return &giteafamily.FamilyFileResult{CommitSHA: sha}, status, err
 }
 
-func familyFileResult(resp *gitea.FileResponse, err error) (*giteafamily.FamilyFileResult, error) {
+func familyFileResult(res *gitea.FileResponse, status int, err error) (*giteafamily.FamilyFileResult, int, error) {
 	sha := ""
-	if resp != nil && resp.Commit != nil {
-		sha = resp.Commit.SHA
+	if res != nil && res.Commit != nil {
+		sha = res.Commit.SHA
 	}
-	return &giteafamily.FamilyFileResult{CommitSHA: sha}, err
+	return &giteafamily.FamilyFileResult{CommitSHA: sha}, status, err
 }
 
 // --- giteafamily.RepoPort ---
 
-func (s sdkPorts) SearchRepos(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, error) {
+func (s sdkPorts) SearchReposWithTotal(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, *int, error) {
 	list, resp, err := s.c.Repositories.SearchRepos(ctx, gitea.SearchRepoOptions{
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
 		Keyword:     opt.Keyword,
 		Sort:        opt.Sort,
 		Order:       opt.Order,
 	})
-	return familyRepos(list), withStatus(err, resp)
+	return familyRepos(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) SearchRepos(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, error) {
+	list, _, err := s.SearchReposWithTotal(ctx, opt)
+	return list, err
 }
 
 func (s sdkPorts) ListMyRepos(ctx context.Context, opt giteafamily.FamilyListReposOptions) ([]*giteafamily.Repo, error) {
@@ -837,7 +920,7 @@ func (s sdkPorts) EditRepo(ctx context.Context, owner, repo string, opt giteafam
 
 // --- giteafamily.IssuePort ---
 
-func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+func (s sdkPorts) ListRepoIssuesWithTotal(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, *int, error) {
 	list, resp, err := s.c.Issues.ListRepoIssues(ctx, owner, repo, gitea.ListIssueOption{
 		ListOptions: gitea.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
 		KeyWord:     opt.KeyWord,
@@ -846,7 +929,12 @@ func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt gi
 		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
 		Type:        gitea.IssueType(opt.Type),
 	})
-	return familyIssues(list), withStatus(err, resp)
+	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+	list, _, err := s.ListRepoIssuesWithTotal(ctx, owner, repo, opt)
+	return list, err
 }
 
 func (s sdkPorts) GetIssue(ctx context.Context, owner, repo string, index int64) (*giteafamily.Issue, error) {
@@ -917,10 +1005,11 @@ func (s sdkPorts) EditIssueComment(ctx context.Context, owner, repo string, comm
 
 func (s sdkPorts) CreatePullRequest(ctx context.Context, owner, repo string, opt giteafamily.FamilyCreatePullRequestOption) (*giteafamily.FamilyPullRequest, error) {
 	pr, resp, err := s.c.PullRequests.CreatePullRequest(ctx, owner, repo, gitea.CreatePullRequestOption{
-		Head:  opt.Head,
-		Base:  opt.Base,
-		Title: opt.Title,
-		Body:  opt.Body,
+		Head:   opt.Head,
+		Base:   opt.Base,
+		Title:  opt.Title,
+		Body:   opt.Body,
+		Labels: opt.Labels, // resolved label IDs (issue #233)
 	})
 	return familyPR(pr), withStatus(err, resp)
 }
@@ -943,7 +1032,7 @@ func (s sdkPorts) ListPullRequests(ctx context.Context, owner, repo string, opt 
 	if resp != nil {
 		total = provider.ParseTotalCountHeader(resp.Header, 0)
 	}
-	return out, total, err
+	return out, total, withStatus(err, resp)
 }
 
 func (s sdkPorts) MergePullRequest(ctx context.Context, owner, repo string, index int64, opt giteafamily.FamilyMergePullRequestOption) (int, error) {
@@ -1210,6 +1299,7 @@ func (s sdkPorts) CreateBranchProtection(ctx context.Context, owner, repo string
 		// force-push 的语义开关（SDK v1.5.1 建模），AllowForcePushes 映到它；
 		// 旧映射骑 enable_push（允许任意直推）是另一个开关。
 		EnableForcePush:         opt.ForcePushes,
+		EnableDeletion:          opt.EnableDeletion, // issue #236 (enable_deletion)
 		EnablePush:              opt.EnablePush,
 		EnablePushWhitelist:     opt.EnablePushWhitelist,
 		PushWhitelistUsernames:  opt.PushWhitelistUsernames,
@@ -1227,6 +1317,7 @@ func (s sdkPorts) EditBranchProtection(ctx context.Context, owner, repo, branch 
 		RequiredApprovals:       opt.RequiredApprovals,
 		EnableStatusCheck:       opt.EnableStatusCheck,
 		EnableForcePush:         opt.ForcePushes,
+		EnableDeletion:          opt.EnableDeletion, // issue #236 (enable_deletion)
 		StatusCheckContexts:     opt.StatusCheckContexts,
 		EnablePush:              opt.EnablePush,
 		EnablePushWhitelist:     opt.EnablePushWhitelist,
@@ -1257,6 +1348,7 @@ func familyBranchProtection(bp *gitea.BranchProtection) *giteafamily.FamilyBranc
 		EnableStatusCheck:       bp.EnableStatusCheck,
 		StatusCheckContexts:     bp.StatusCheckContexts,
 		ForcePushes:             bp.EnableForcePush,
+		EnableDeletion:          bp.EnableDeletion, // issue #236
 		EnablePush:              bp.EnablePush,
 		EnablePushWhitelist:     bp.EnablePushWhitelist,
 		PushWhitelistUsernames:  bp.PushWhitelistUsernames,

@@ -165,10 +165,17 @@ func DeleteRelease(ctx context.Context, f Family, c ReleasePort, owner, repo, ta
 	return nil
 }
 
-// GetArchive downloads a repository archive at ref in the requested format
-// ("zip" or tar.gz).
+// GetArchive downloads a repository archive at ref in the requested canonical
+// format ("zip" or "tar.gz"; issue #238). Unknown values are rejected before
+// the wire with ErrInvalidInput; the ports receive the canonical spelling and
+// map it onto the family SDK's archive kind.
 func GetArchive(ctx context.Context, f Family, c ReleasePort, owner, repo, ref, format string) ([]byte, error) {
-	data, err := c.GetArchive(ctx, owner, repo, ref, format)
+	canonical, ok := backendutil.NormalizeArchiveFormat(format)
+	if !ok {
+		return nil, provider.Wrapf(f.Platform, "GetArchive",
+			"unsupported archive format %q (want zip or tar.gz): %w", format, provider.ErrInvalidInput)
+	}
+	data, err := c.GetArchive(ctx, owner, repo, ref, canonical)
 	if err != nil {
 		return nil, provider.Wrap(f.Platform, "GetArchive", err)
 	}
@@ -388,9 +395,12 @@ type FamilyBranchProtection struct {
 	// ForcePushes is the family wire's force-push toggle — mapped only when
 	// the family SDK actually models it (gitea: enable_force_push; forgejo's
 	// SDK has no such field and its port leaves the read at false, registered
-	// DivergenceIgnore). It deliberately has no AllowDeletions counterpart:
-	// the family wire has no deletions face at all (issue #130).
+	// DivergenceIgnore).
 	ForcePushes bool
+	// EnableDeletion is the family wire's allow-deletion toggle — gitea.dev/sdk
+	// v1.6.0 models it (enable_deletion, issue #236); forgejo's SDK has no such
+	// field and its port leaves the read at false (registered DivergenceIgnore).
+	EnableDeletion bool
 	// 2026-12-06 扩展批次: 以下字段两家族 SDK 都有真实 wire 面(Gitea 与
 	// Forgejo 的 branch_protection 模型), 直通映射; EnforceAdmins 只有
 	// gitea SDK 有 block_admin_merge_override, forgejo 置 nil(登记 ignore).
@@ -417,6 +427,7 @@ type FamilyCreateBranchProtectionOption struct {
 	EnableStatusCheck       bool
 	StatusCheckContexts     []string
 	ForcePushes             bool
+	EnableDeletion          bool
 	EnablePush              bool
 	EnablePushWhitelist     bool
 	PushWhitelistUsernames  []string
@@ -433,6 +444,7 @@ type FamilyEditBranchProtectionOption struct {
 	RequiredApprovals *int64
 	EnableStatusCheck *bool
 	ForcePushes       *bool
+	EnableDeletion    *bool
 	// 名单 nil = 不动(平台把 JSON null 视为不变); 显式空切片 = 清空。
 	StatusCheckContexts     []string
 	EnablePush              *bool
@@ -485,10 +497,12 @@ func GetBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, 
 // 映射语义（issue #130 推翻 #93 的反号替身）：AllowForcePushes 只映射到
 // 家族 wire 的 force-push 开关（gitea 的 enable_force_push；forgejo 的
 // SDK 无该字段，由各自 port 决定映射或忽略——引擎不分支平台名）；
-// AllowDeletions 在家族 wire 上**无对应面**，写侧丢弃、读侧恒 false，
-// 登记两家族的 DivergenceIgnore。绝不再拿语义无关的开关当替身——#93 把
-// AllowDeletions 反号写进 BlockOnRejectedReviews（评审驳回阻塞合并），
-// Create(AllowDeletions=false) 会静默打开一个调用意图之外的保护特性。
+// AllowDeletions 映射到家族 wire 的 enable_deletion——gitea.dev/sdk
+// v1.6.0 建模了该字段（issue #236，逐端口的映射由各自 port 决定：gitea
+// 落到 enable_deletion，forgejo SDK 无该字段保持 Ignore）。绝不再拿语义
+// 无关的开关当替身——#93 把 AllowDeletions 反号写进
+// BlockOnRejectedReviews（评审驳回阻塞合并），Create(AllowDeletions=false)
+// 会静默打开一个调用意图之外的保护特性。
 func CreateBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, owner, repo string, opts provider.CreateBranchProtectionOptions) (*model.BranchProtection, error) {
 	// Contexts 非空蕴含启用 required status checks（与统一契约一致）：
 	// 平台在 EnableStatusCheck=false 时忽略 contexts，必须一并置位。
@@ -500,6 +514,7 @@ func CreateBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 		EnableStatusCheck:       enableChecks,
 		StatusCheckContexts:     cloneStrings(opts.Contexts),
 		ForcePushes:             opts.AllowForcePushes,
+		EnableDeletion:          opts.AllowDeletions,
 		EnablePush:              opts.EnablePush,
 		EnablePushWhitelist:     opts.EnablePushWhitelist,
 		PushWhitelistUsernames:  cloneStrings(opts.PushWhitelistUsernames),
@@ -517,9 +532,10 @@ func CreateBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 
 // UpdateBranchProtection edits a protection rule; nil option fields pass
 // through untouched. AllowForcePushes maps onto the family wire's
-// force-push toggle where the SDK models it (issue #130); AllowDeletions
-// has no family wire face and is dropped (ledger-registered), never
-// substituted onto an unrelated switch.
+// force-push toggle where the SDK models it (issue #130) and AllowDeletions
+// onto enable_deletion where the SDK models it (issue #236); per-port
+// unsupported faces stay ledger-registered ignores, never substituted onto
+// an unrelated switch.
 func UpdateBranchProtection(ctx context.Context, f Family, c BranchProtectionPort, owner, repo, branch string, opts provider.UpdateBranchProtectionOptions) (*model.BranchProtection, error) {
 	edit := FamilyEditBranchProtectionOption{}
 	if opts.RequiredApprovingReviews != nil {
@@ -531,6 +547,9 @@ func UpdateBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 	}
 	if opts.AllowForcePushes != nil {
 		edit.ForcePushes = opts.AllowForcePushes
+	}
+	if opts.AllowDeletions != nil {
+		edit.EnableDeletion = opts.AllowDeletions
 	}
 	// contexts 非空同样蕴含启用 checks（与 Create 一致）；空切片 = 清空
 	// 但保持 checks 启用（统一契约语义），nil = 不动。
@@ -565,10 +584,10 @@ func DeleteBranchProtection(ctx context.Context, f Family, c BranchProtectionPor
 }
 
 // convertBranchProtection maps a family protection rule to the provider
-// shape. AllowForcePushes reads from the wire's force-push toggle (gitea
-// only); AllowDeletions always reports the zero value — the family wire
-// has no deletions face, and fabricating it from an unrelated switch was
-// exactly the #130 defect.
+// shape. AllowForcePushes reads from the wire's force-push toggle and
+// AllowDeletions from the wire's allow-deletion toggle (both gitea-only —
+// forgejo's port leaves them false; fabricating either from an unrelated
+// switch was exactly the #130 defect).
 func convertBranchProtection(bp *FamilyBranchProtection) *model.BranchProtection {
 	return &model.BranchProtection{
 		BranchName:               bp.BranchName,
@@ -576,6 +595,7 @@ func convertBranchProtection(bp *FamilyBranchProtection) *model.BranchProtection
 		RequiredApprovingReviews: int(bp.RequiredApprovals),
 		RequiredStatusChecks:     bp.EnableStatusCheck,
 		AllowForcePushes:         bp.ForcePushes,
+		AllowDeletions:           bp.EnableDeletion,
 		EnablePush:               bp.EnablePush,
 		EnablePushWhitelist:      bp.EnablePushWhitelist,
 		PushWhitelistUsernames:   cloneStrings(bp.PushWhitelistUsernames),

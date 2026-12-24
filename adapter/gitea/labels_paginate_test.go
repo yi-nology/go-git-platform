@@ -79,17 +79,22 @@ func buildLabelsPage(n int, prefix string) string {
 	return b.String()
 }
 
-// TestGitea_ResolveLabelID_NotFoundStopsOnShortPage verifies the resolver
-// terminates on a short page and reports a scan-limit error (distinct from a
-// definitive 404) without further requests.
-func TestGitea_ResolveLabelID_NotFoundStopsOnShortPage(t *testing.T) {
-	page1 := buildLabelsPage(99, "l") // short page: resolver must stop here
+// TestGitea_ResolveLabelID_NotFoundScansPastShortPage verifies a short
+// page does NOT terminate the resolver (issue #232: the server clamps the
+// page size below the requested 100) — it keeps paging until an empty page,
+// then reports a scan-limit error (distinct from a definitive 404).
+func TestGitea_ResolveLabelID_NotFoundScansPastShortPage(t *testing.T) {
+	page1 := buildLabelsPage(99, "l") // short page: must NOT stop the scan
 	var gets int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			gets++
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if page := r.URL.Query().Get("page"); page != "" && page != "1" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		_, _ = w.Write([]byte(page1))
 	}))
 	defer srv.Close()
@@ -113,7 +118,7 @@ func TestGitea_ResolveLabelID_NotFoundStopsOnShortPage(t *testing.T) {
 	if !strings.Contains(err.Error(), "scan limit") {
 		t.Fatalf("expected scan-limit error message, got %v", err)
 	}
-	if gets != 1 {
-		t.Fatalf("expected exactly 1 GET (short page terminates), got %d", gets)
+	if gets != 2 {
+		t.Fatalf("expected exactly 2 GETs (short page 1 continues to empty page 2), got %d", gets)
 	}
 }

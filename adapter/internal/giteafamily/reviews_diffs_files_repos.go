@@ -350,9 +350,9 @@ func CreateNote(ctx context.Context, f Family, c DiffPort, owner, repo, number, 
 	if err != nil {
 		return "", err
 	}
-	comment, _, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: body})
+	comment, status, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: body})
 	if err != nil {
-		return "", provider.Wrap(f.Platform, "CreateNote", err)
+		return "", familyError(f, "CreateNote", status, err)
 	}
 	return strconv.FormatInt(comment.ID, 10), nil
 }
@@ -389,9 +389,9 @@ func CreateDiscussion(ctx context.Context, f Family, c DiffPort, owner, repo, nu
 	if err != nil {
 		return "", err
 	}
-	comment, _, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: discussionBody(opts)})
+	comment, status, err := c.CreateIssueComment(ctx, owner, repo, n, CreateIssueCommentOption{Body: discussionBody(opts)})
 	if err != nil {
-		return "", provider.Wrap(f.Platform, "CreateDiscussion", err)
+		return "", familyError(f, "CreateDiscussion", status, err)
 	}
 	return strconv.FormatInt(comment.ID, 10), nil
 }
@@ -447,8 +447,8 @@ type FamilyFileOptions struct {
 // the underlying response's status for IsNotFound classification.
 type FilePort interface {
 	GetFile(ctx context.Context, owner, repo, ref, path string) (data []byte, status int, err error)
-	CreateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, error)
-	UpdateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, error)
+	CreateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
+	UpdateFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
 	DeleteFile(ctx context.Context, owner, repo, path string, opt FamilyFileOptions) (*FamilyFileResult, int, error)
 }
 
@@ -472,7 +472,7 @@ func encodeFileContent(content string) string {
 
 // CreateFile creates a file on a branch.
 func CreateFile(ctx context.Context, f Family, c FilePort, owner, repo string, opts provider.FileOptions) (*model.FileResult, error) {
-	res, err := c.CreateFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
+	res, status, err := c.CreateFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
 		Message: opts.Message,
 		Branch:  opts.Branch,
 		Content: encodeFileContent(opts.Content),
@@ -480,14 +480,14 @@ func CreateFile(ctx context.Context, f Family, c FilePort, owner, repo string, o
 		Email:   opts.Email,
 	})
 	if err != nil {
-		return nil, provider.Wrap(f.Platform, "CreateFile", err)
+		return nil, familyError(f, "CreateFile", status, err)
 	}
 	return &model.FileResult{CommitSHA: res.CommitSHA}, nil
 }
 
 // UpdateFile updates a file on a branch.
 func UpdateFile(ctx context.Context, f Family, c FilePort, owner, repo string, opts provider.FileOptions) (*model.FileResult, error) {
-	res, err := c.UpdateFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
+	res, status, err := c.UpdateFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
 		Message: opts.Message,
 		Branch:  opts.Branch,
 		SHA:     opts.SHA,
@@ -496,14 +496,14 @@ func UpdateFile(ctx context.Context, f Family, c FilePort, owner, repo string, o
 		Email:   opts.Email,
 	})
 	if err != nil {
-		return nil, provider.Wrap(f.Platform, "UpdateFile", err)
+		return nil, familyError(f, "UpdateFile", status, err)
 	}
 	return &model.FileResult{CommitSHA: res.CommitSHA}, nil
 }
 
 // DeleteFile deletes a file from a branch.
 func DeleteFile(ctx context.Context, f Family, c FilePort, owner, repo string, opts provider.FileDeleteOptions) (*model.FileResult, error) {
-	res, _, err := c.DeleteFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
+	res, status, err := c.DeleteFile(ctx, owner, repo, opts.Path, FamilyFileOptions{
 		Message: opts.Message,
 		Branch:  opts.Branch,
 		SHA:     opts.SHA,
@@ -511,7 +511,7 @@ func DeleteFile(ctx context.Context, f Family, c FilePort, owner, repo string, o
 		Email:   opts.Email,
 	})
 	if err != nil {
-		return nil, provider.Wrap(f.Platform, "DeleteFile", err)
+		return nil, familyError(f, "DeleteFile", status, err)
 	}
 	return &model.FileResult{CommitSHA: res.CommitSHA}, nil
 }

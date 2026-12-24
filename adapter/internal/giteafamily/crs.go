@@ -47,11 +47,14 @@ type FamilyPullRequest struct {
 }
 
 // FamilyCreatePullRequestOption mirrors the family's PR create body.
+// Labels carries resolved numeric label IDs (both SDKs model the field as
+// []int64; the engine resolves names through ResolveLabelIDs, issue #233).
 type FamilyCreatePullRequestOption struct {
-	Head  string
-	Base  string
-	Title string
-	Body  string
+	Head   string
+	Base   string
+	Title  string
+	Body   string
+	Labels []int64
 }
 
 // FamilyListPullRequestsOptions mirrors the family's PR list query (State is
@@ -95,19 +98,29 @@ type PRPort interface {
 }
 
 // CreateCR opens a change request.
-func CreateCR(ctx context.Context, f Family, c PRPort, opts provider.CreateCROptions) (*model.ChangeRequest, error) {
+func CreateCR(ctx context.Context, f Family, c PRPort, labels LabelPort, cache *backendutil.IDCache, opts provider.CreateCROptions) (*model.ChangeRequest, error) {
 	// #160：gitea.dev/sdk 与 forgejo-sdk 的创建面均无 draft 参数——
 	// Draft=true 显式拒绝（台账 Field:"opts.Draft" 登记），绝不静默产出
 	// 非 draft CR；false 现行为逐字保留。
 	if opts.Draft {
 		return nil, provider.Wrap(f.Platform, "CreateCR", provider.ErrDraftNotSupported)
 	}
-	pr, err := c.CreatePullRequest(ctx, opts.Owner, opts.Repo, FamilyCreatePullRequestOption{
+	createOpt := FamilyCreatePullRequestOption{
 		Head:  opts.SourceBranch,
 		Base:  opts.TargetBranch,
 		Title: opts.Title,
 		Body:  opts.Description,
-	})
+	}
+	// 标签名 → 数字 ID（issue #233）：两个家族 SDK 的创建体都建模了
+	// Labels []int64，旧实现丢弃 opts.Labels ⇒ 新 PR 永远无标签。
+	if len(opts.Labels) > 0 {
+		ids, err := ResolveLabelIDs(ctx, f, labels, cache, "CreateCR", opts.Owner, opts.Repo, opts.Labels)
+		if err != nil {
+			return nil, err
+		}
+		createOpt.Labels = ids
+	}
+	pr, err := c.CreatePullRequest(ctx, opts.Owner, opts.Repo, createOpt)
 	if err != nil {
 		return nil, provider.Wrap(f.Platform, "CreateCR", err)
 	}

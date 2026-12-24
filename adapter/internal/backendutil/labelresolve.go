@@ -16,12 +16,15 @@ type LabelRef struct {
 }
 
 // LabelPageFunc fetches one page of labels; page is 1-based, perPage is the
-// requested page size, and a page returning fewer than perPage refs ends the
-// scan.
+// requested page size, and only an empty page ends the scan. A short page
+// (0 < len(refs) < perPage) does NOT terminate it (issue #232): platforms cap
+// the server-side page size below the requested perPage (Gitea/Forgejo's
+// MAX_RESPONSE_ITEMS defaults to 50), so treating a short page as the last
+// one silently hides every label past page 1.
 type LabelPageFunc func(page, perPage int) ([]LabelRef, error)
 
 // ResolveLabelID scans pages for the named label and returns its ID, or
-// ErrLabelScanLimit when the budget is exhausted or a short page is reached
+// ErrLabelScanLimit when the budget is exhausted (or an empty page is reached)
 // without a match. Scan errors propagate unchanged.
 func ResolveLabelID(scan LabelPageFunc, name string, maxPages, perPage int) (int64, error) {
 	for page := 1; page <= maxPages; page++ {
@@ -29,13 +32,13 @@ func ResolveLabelID(scan LabelPageFunc, name string, maxPages, perPage int) (int
 		if err != nil {
 			return 0, err
 		}
+		if len(refs) == 0 {
+			break
+		}
 		for _, r := range refs {
 			if r.Name == name {
 				return r.ID, nil
 			}
-		}
-		if len(refs) < perPage {
-			break
 		}
 	}
 	return 0, ErrLabelScanLimit
@@ -84,6 +87,11 @@ func ResolveLabelIDs(scan LabelPageFunc, names []string, maxPages, perPage int) 
 		if err != nil {
 			return result, err
 		}
+		// Only an empty page ends the walk (issue #232): a short page may be
+		// the server clamping perPage, not the real tail of the list.
+		if len(refs) == 0 {
+			break
+		}
 		for _, r := range refs {
 			if remaining[r.Name] {
 				result[r.Name] = r.ID
@@ -92,9 +100,6 @@ func ResolveLabelIDs(scan LabelPageFunc, names []string, maxPages, perPage int) 
 					return result, nil
 				}
 			}
-		}
-		if len(refs) < perPage {
-			break
 		}
 	}
 	return result, nil

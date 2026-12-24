@@ -84,7 +84,7 @@ func New(cfg provider.Config) (provider.Provider, error) {
 			EventHeaders:         []string{"X-Forgejo-Event", "X-Gitea-Event"},
 			EventDeliveryHeaders: []string{"X-Forgejo-Delivery", "X-Gitea-Delivery"},
 			PageSize:             listPageSize},
-		ports: sdkPorts{c: client},
+		ports: sdkPorts{c: client, baseURL: baseURL, httpClient: httpClient},
 	}, nil
 }
 

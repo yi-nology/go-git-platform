@@ -19,27 +19,55 @@ func TestResolveLabelIDFindsOnSecondPage(t *testing.T) {
 	}
 }
 
-func TestResolveLabelIDStopsAtShortPage(t *testing.T) {
-	calls := 0
-	_, err := ResolveLabelID(func(page, perPage int) ([]LabelRef, error) {
-		calls++
-		return []LabelRef{{ID: 1, Name: "a"}}, nil // short page: no more pages
-	}, "missing", 50, 100)
-	if !errors.Is(err, ErrLabelScanLimit) {
-		t.Fatalf("err = %v, want ErrLabelScanLimit", err)
+// TestResolveLabelIDShortPageDoesNotStop 短页不得终止扫描（issue #232）：
+// 服务端把 perPage 从 100 裁到 50 时，第一页只回 50 条——旧实现在此
+// 直接放弃，第二页及之后的标签全部"找不到"。
+func TestResolveLabelIDShortPageDoesNotStop(t *testing.T) {
+	pages := map[int][]LabelRef{
+		1: {{ID: 1, Name: "a"}},
+		2: {{ID: 3, Name: "target"}},
 	}
-	if calls != 1 {
-		t.Fatalf("scan calls = %d, want 1 (short page must stop the scan)", calls)
+	calls := 0
+	id, err := ResolveLabelID(func(page, perPage int) ([]LabelRef, error) {
+		calls++
+		return pages[page], nil
+	}, "target", 5, 100)
+	if err != nil || id != 3 {
+		t.Fatalf("ResolveLabelID = (%d, %v), want (3, nil)", id, err)
+	}
+	if calls != 2 {
+		t.Fatalf("scan calls = %d, want 2 (short page must not stop the scan)", calls)
 	}
 }
 
-func TestResolveLabelIDScanLimitDistinctFromShortPage(t *testing.T) {
+func TestResolveLabelIDStopsAtEmptyPage(t *testing.T) {
+	calls := 0
 	_, err := ResolveLabelID(func(page, perPage int) ([]LabelRef, error) {
-		return []LabelRef{{ID: int64(page), Name: "other"}}, nil // always full page? no: 1 < 100
+		calls++
+		if page == 1 {
+			return []LabelRef{{ID: 1, Name: "a"}}, nil // short page, not empty
+		}
+		return nil, nil
 	}, "missing", 50, 100)
-	// 1 result < perPage 100 → short page → stop → scan limit error, 1 call.
 	if !errors.Is(err, ErrLabelScanLimit) {
 		t.Fatalf("err = %v, want ErrLabelScanLimit", err)
+	}
+	if calls != 2 {
+		t.Fatalf("scan calls = %d, want 2 (empty page ends the scan)", calls)
+	}
+}
+
+func TestResolveLabelIDScanLimitDistinctFromEmptyPage(t *testing.T) {
+	calls := 0
+	_, err := ResolveLabelID(func(page, perPage int) ([]LabelRef, error) {
+		calls++
+		return []LabelRef{{ID: int64(page), Name: "other"}}, nil // never empty
+	}, "missing", 5, 100)
+	if !errors.Is(err, ErrLabelScanLimit) {
+		t.Fatalf("err = %v, want ErrLabelScanLimit", err)
+	}
+	if calls != 5 {
+		t.Fatalf("scan calls = %d, want 5 (budget exhausted)", calls)
 	}
 }
 
@@ -111,9 +139,9 @@ func TestResolveLabelIDsBulkPartialMiss(t *testing.T) {
 	if result["bug"] != 1 {
 		t.Errorf("bug = %d, want 1", result["bug"])
 	}
-	// Should stop after first page (short page)
-	if scanCalls != 1 {
-		t.Errorf("scan calls = %d, want 1", scanCalls)
+	// Short page 1 does not terminate; page 2 is empty and ends the scan.
+	if scanCalls != 2 {
+		t.Errorf("scan calls = %d, want 2", scanCalls)
 	}
 }
 

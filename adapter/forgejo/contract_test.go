@@ -111,9 +111,12 @@ func TestForgejo_Contract(t *testing.T) {
 		// Forgejo search mirrors gitea: repo/user results wrapped in
 		// {"data":[..]}, issue search a bare array keyed by number.
 		Search: &contracttest.SearchHarnessConfig{
-			ReposResponse:  `{"ok":true,"data":[{"id":1,"full_name":"owner/repo","description":"search hit","html_url":"https://forgejo.example.com/owner/repo","stars_count":5,"forks_count":2,"default_branch":"main","private":false,"owner":{"login":"owner"}}]}`,
-			IssuesResponse: `[{"number":1,"title":"found","state":"open","body":"b","html_url":"https://forgejo.example.com/owner/repo/issues/1","labels":[{"name":"bug"}],"comments":2,"created_at":"2026-01-01T00:00:00Z","repository":{"full_name":"owner/repo"}}]`,
-			UsersResponse:  `{"ok":true,"data":[{"login":"dev","full_name":"Dev","avatar_url":"https://forgejo.example.com/avatars/1","html_url":"https://forgejo.example.com/dev"}]}`,
+			// Forgejo reports the search total in X-Total-Count (issue #237);
+			// the suite asserts SearchRepos surfaces it.
+			ReposTotalCount: 1,
+			ReposResponse:   `{"ok":true,"data":[{"id":1,"full_name":"owner/repo","description":"search hit","html_url":"https://forgejo.example.com/owner/repo","stars_count":5,"forks_count":2,"default_branch":"main","private":false,"owner":{"login":"owner"}}]}`,
+			IssuesResponse:  `[{"number":1,"title":"found","state":"open","body":"b","html_url":"https://forgejo.example.com/owner/repo/issues/1","labels":[{"name":"bug"}],"comments":2,"created_at":"2026-01-01T00:00:00Z","repository":{"full_name":"owner/repo"}}]`,
+			UsersResponse:   `{"ok":true,"data":[{"login":"dev","full_name":"Dev","avatar_url":"https://forgejo.example.com/avatars/1","html_url":"https://forgejo.example.com/dev"}]}`,
 		},
 		// Commit status fixtures: forgejo's commit-status shape mirrors
 		// gitea (GET /repos/{o}/{r}/commits/{ref}/statuses), a bare array

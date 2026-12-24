@@ -84,3 +84,70 @@ func TestErrorClassification_AcrossMethods(t *testing.T) {
 		})
 	}
 }
+
+// TestErrorClassification_Issue234Sites 覆盖 issue #234 列出的多点状态丢弃：
+// DeleteIssueComment / CreateNote / CreateDiscussion / 文件写 /
+// ListCRs / 模板创建。这些路径此前裸 Wrap 端口错误，
+// HTTP 状态被丢弃 ⇒ 404/403/429 哨兵全 false。
+func TestErrorClassification_Issue234Sites(t *testing.T) {
+	srv := newStatusServer(t, http.StatusNotFound)
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+	ctx := context.Background()
+
+	calls := []struct {
+		name string
+		call func() error
+	}{
+		{"DeleteIssueComment", func() error { return p.DeleteIssueComment(ctx, "owner", "repo", "1", 9) }},
+		{"CreateNote", func() error { _, err := p.CreateNote(ctx, "owner", "repo", "1", "note"); return err }},
+		{"CreateDiscussion", func() error {
+			_, err := p.CreateDiscussion(ctx, "owner", "repo", "1", provider.DiscussionOptions{Body: "d"})
+			return err
+		}},
+		{"CreateFile", func() error {
+			_, err := p.CreateFile(ctx, "owner", "repo", provider.FileOptions{Path: "a.txt", Message: "m", Branch: "main", Content: "x"})
+			return err
+		}},
+		{"UpdateFile", func() error {
+			_, err := p.UpdateFile(ctx, "owner", "repo", provider.FileOptions{Path: "a.txt", Message: "m", Branch: "main", Content: "x", SHA: "abc"})
+			return err
+		}},
+		{"DeleteFile", func() error {
+			_, err := p.DeleteFile(ctx, "owner", "repo", provider.FileDeleteOptions{Path: "a.txt", Message: "m", Branch: "main", SHA: "abc"})
+			return err
+		}},
+		{"ListCRs", func() error {
+			_, _, err := p.ListCRs(ctx, provider.ListCROptions{Owner: "owner", Repo: "repo", Page: 1, PerPage: 10})
+			return err
+		}},
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.call()
+			require.Error(t, err, "%s 在 404 下必须报错", c.name)
+			assert.True(t, provider.IsNotFound(err), "%s 的 404 必须归类 ErrNotFound(实际=%v)", c.name, err)
+		})
+	}
+}
+
+// TestErrorClassification_UpdateWebhookHydrate UpdateWebhook 的 hydrate GET
+// 404 必须归类 ErrNotFound（#234）：编辑返回空体，随后的读回此前裸 Wrap
+// 丢弃了端口状态。
+func TestErrorClassification_UpdateWebhookHydrate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"hook not found"}`))
+	}))
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+	u := "https://hooks.example/x"
+	_, err := p.UpdateWebhook(context.Background(), "owner", "repo", 42, provider.UpdateWebhookOptions{URL: &u})
+	require.Error(t, err)
+	assert.True(t, provider.IsNotFound(err), "hydrate 404 must classify ErrNotFound, got %v", err)
+}

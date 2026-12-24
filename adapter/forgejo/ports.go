@@ -1,10 +1,18 @@
 package forgejo
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	forgejo "codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3"
 
+	oekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/go-git-platform/adapter/internal/giteafamily"
@@ -33,6 +41,14 @@ var forgejoDivergences = append(giteafamily.Divergences("Forgejo"),
 	provider.Divergence{
 		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowForcePushes", Kind: provider.DivergenceIgnore,
 		Reason: "See CreateBranchProtection (issue #130).",
+	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceIgnore,
+		Reason: "The forgejo SDK's branch-protection model (mvdkleijn v3) has no enable_deletion field (the gitea sibling maps it, issue #236): the option is dropped and reads always report false.",
+	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection (enable_deletion absent from mvdkleijn v3).",
 	},
 	// 2026-12-06 扩展批次：mvdkleijn v3 没有 block_admin_merge_override，
 	// EnforceAdmins 写侧丢弃、读侧恒 nil（绝不拿语义无关开关当替身）。
@@ -68,6 +84,12 @@ var forgejoDivergences = append(giteafamily.Divergences("Forgejo"),
 // converts the structs field by field.
 type sdkPorts struct {
 	c *forgejo.Client
+	// baseURL/httpClient mirror the SDK's own wiring for endpoints whose SDK
+	// body cannot express the wire contract (explicit-field milestone edit,
+	// issue #230); requests through httpClient keep the shared auth/retry
+	// pipeline.
+	baseURL    string
+	httpClient *http.Client
 }
 
 // --- giteafamily.HookPort ---
@@ -207,19 +229,56 @@ func (s sdkPorts) CreateMilestone(ctx context.Context, owner, repo string, opt g
 	return familyMilestone(m), withStatus(err, resp)
 }
 
+// EditMilestone edits a milestone through an explicit-field raw PATCH.
+//
+// The SDK's EditMilestoneOption carries no omitempty on any field, so a nil
+// Deadline marshals to "due_on":null and the server parses due_on
+// unconditionally — a title-only update wipes the existing deadline
+// (issue #230, data loss). Sending only the fields the caller set keeps
+// unspecified keys off the wire entirely; the request rides the same
+// httpClient (auth/retry/redirect pipeline) the SDK uses.
 func (s sdkPorts) EditMilestone(ctx context.Context, owner, repo string, id int64, opt giteafamily.EditMilestoneOption) (*giteafamily.Milestone, error) {
-	_ = ctx // forgejo SDK takes no context
-	editOpts := forgejo.EditMilestoneOption{
-		Title:       opt.Title,
-		Description: opt.Description,
-		Deadline:    opt.Deadline,
+	_ = ctx // forgejo SDK takes no context; raw request below still uses ctx
+	payload := map[string]any{}
+	if opt.Title != "" {
+		payload["title"] = opt.Title
+	}
+	if opt.Description != nil {
+		payload["description"] = *opt.Description
 	}
 	if opt.State != nil {
-		state := forgejo.StateType(*opt.State)
-		editOpts.State = &state
+		payload["state"] = *opt.State
 	}
-	m, resp, err := s.c.EditMilestone(owner, repo, id, editOpts)
-	return familyMilestone(m), withStatus(err, resp)
+	if opt.Deadline != nil {
+		payload["due_on"] = *opt.Deadline
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, oekiterrors.Wrap(err, "forgejo: marshal milestone edit")
+	}
+	u := s.baseURL + "/api/v1/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/milestones/" + strconv.FormatInt(id, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 400 {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, provider.WrapStatusError(
+			oekiterrors.Newf("forgejo milestone edit: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(detail))),
+			resp.StatusCode)
+	}
+	var m forgejo.Milestone
+	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+		return nil, provider.WrapStatusError(oekiterrors.Wrap(err, "forgejo: decode milestone edit response"), resp.StatusCode)
+	}
+	return familyMilestone(&m), nil
 }
 
 func (s sdkPorts) DeleteMilestone(ctx context.Context, owner, repo string, id int64) error {
@@ -528,6 +587,7 @@ func (s sdkPorts) ListRepoCommits(ctx context.Context, owner, repo string, opt g
 	_ = ctx
 	list, resp, err := s.c.ListRepoCommits(owner, repo, forgejo.ListCommitOptions{
 		ListOptions: forgejo.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
+		SHA:         opt.Branch, // branch/ref filter (issue #231)
 	})
 	out := make([]*giteafamily.Commit, 0, len(list))
 	for _, c := range list {
@@ -580,7 +640,21 @@ func familyCommit(c *forgejo.Commit) *giteafamily.Commit {
 
 // --- giteafamily.SearchPort ---
 
-func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+// searchTotal extracts the authoritative result total the platform sends in
+// the X-Total-Count / X-Total response header (issue #237). Returns nil when
+// the header is absent (or unparsable) and a pointer to the count — including
+// 0 — when present.
+func searchTotal(resp *forgejo.Response) *int {
+	if resp == nil || resp.Response == nil {
+		return nil
+	}
+	if t := provider.ParseTotalCountHeader(resp.Header, -1); t >= 0 {
+		return &t
+	}
+	return nil
+}
+
+func (s sdkPorts) ListIssuesWithTotal(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, *int, error) {
 	_ = ctx
 	list, resp, err := s.c.ListIssues(forgejo.ListIssueOption{
 		ListOptions: forgejo.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
@@ -590,16 +664,28 @@ func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueLis
 		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
 		Type:        forgejo.IssueType(opt.Type),
 	})
-	return familyIssues(list), withStatus(err, resp)
+	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
 }
 
-func (s sdkPorts) SearchUsers(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, error) {
+// ListIssues is the total-less view of ListIssuesWithTotal (SearchPort's
+// total-bearing entry point is the WithTotal method, #237).
+func (s sdkPorts) ListIssues(ctx context.Context, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+	list, _, err := s.ListIssuesWithTotal(ctx, opt)
+	return list, err
+}
+
+func (s sdkPorts) SearchUsersWithTotal(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, *int, error) {
 	_ = ctx
 	list, resp, err := s.c.SearchUsers(forgejo.SearchUsersOption{
 		ListOptions: forgejo.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
 		KeyWord:     opt.Keyword,
 	})
-	return familyUsers(list), withStatus(err, resp)
+	return familyUsers(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) SearchUsers(ctx context.Context, opt giteafamily.SearchUserOptions) ([]*giteafamily.User, error) {
+	list, _, err := s.SearchUsersWithTotal(ctx, opt)
+	return list, err
 }
 
 func familyIssue(i *forgejo.Issue) *giteafamily.Issue {
@@ -797,23 +883,23 @@ func (s sdkPorts) GetFile(ctx context.Context, owner, repo, ref, path string) ([
 	return data, status, err
 }
 
-func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
+func (s sdkPorts) CreateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
 	_ = ctx
-	resp, _, err := s.c.CreateFile(owner, repo, path, forgejo.CreateFileOptions{
+	res, resp, err := s.c.CreateFile(owner, repo, path, forgejo.CreateFileOptions{
 		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: forgejo.Identity{Name: opt.Author, Email: opt.Email}},
 		Content:     opt.Content,
 	})
-	return familyFileResult(resp, err)
+	return familyFileResult(res, responseStatus(resp), err)
 }
 
-func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, error) {
+func (s sdkPorts) UpdateFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
 	_ = ctx
-	resp, _, err := s.c.UpdateFile(owner, repo, path, forgejo.UpdateFileOptions{
+	res, resp, err := s.c.UpdateFile(owner, repo, path, forgejo.UpdateFileOptions{
 		FileOptions: forgejo.FileOptions{Message: opt.Message, BranchName: opt.Branch, Author: forgejo.Identity{Name: opt.Author, Email: opt.Email}},
 		SHA:         opt.SHA,
 		Content:     opt.Content,
 	})
-	return familyFileResult(resp, err)
+	return familyFileResult(res, responseStatus(resp), err)
 }
 
 func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt giteafamily.FamilyFileOptions) (*giteafamily.FamilyFileResult, int, error) {
@@ -833,17 +919,17 @@ func (s sdkPorts) DeleteFile(ctx context.Context, owner, repo, path string, opt 
 	return &giteafamily.FamilyFileResult{CommitSHA: sha}, status, err
 }
 
-func familyFileResult(resp *forgejo.FileResponse, err error) (*giteafamily.FamilyFileResult, error) {
+func familyFileResult(res *forgejo.FileResponse, status int, err error) (*giteafamily.FamilyFileResult, int, error) {
 	sha := ""
-	if resp != nil && resp.Commit != nil {
-		sha = resp.Commit.SHA
+	if res != nil && res.Commit != nil {
+		sha = res.Commit.SHA
 	}
-	return &giteafamily.FamilyFileResult{CommitSHA: sha}, err
+	return &giteafamily.FamilyFileResult{CommitSHA: sha}, status, err
 }
 
 // --- giteafamily.RepoPort ---
 
-func (s sdkPorts) SearchRepos(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, error) {
+func (s sdkPorts) SearchReposWithTotal(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, *int, error) {
 	_ = ctx
 	list, resp, err := s.c.SearchRepos(forgejo.SearchRepoOptions{
 		ListOptions: forgejo.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
@@ -851,7 +937,12 @@ func (s sdkPorts) SearchRepos(ctx context.Context, opt giteafamily.SearchRepoOpt
 		Sort:        opt.Sort,
 		Order:       opt.Order,
 	})
-	return familyRepos(list), withStatus(err, resp)
+	return familyRepos(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) SearchRepos(ctx context.Context, opt giteafamily.SearchRepoOptions) ([]*giteafamily.Repo, error) {
+	list, _, err := s.SearchReposWithTotal(ctx, opt)
+	return list, err
 }
 
 func (s sdkPorts) ListMyRepos(ctx context.Context, opt giteafamily.FamilyListReposOptions) ([]*giteafamily.Repo, error) {
@@ -940,7 +1031,7 @@ func (s sdkPorts) EditRepo(ctx context.Context, owner, repo string, opt giteafam
 
 // --- giteafamily.IssuePort ---
 
-func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+func (s sdkPorts) ListRepoIssuesWithTotal(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, *int, error) {
 	_ = ctx // forgejo SDK takes no context
 	list, resp, err := s.c.ListRepoIssues(owner, repo, forgejo.ListIssueOption{
 		ListOptions: forgejo.ListOptions{Page: opt.ListOptions.Page, PageSize: opt.ListOptions.PageSize},
@@ -950,7 +1041,12 @@ func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt gi
 		Labels:      stringx.SplitCSVNonEmpty(opt.Labels),
 		Type:        forgejo.IssueType(opt.Type),
 	})
-	return familyIssues(list), withStatus(err, resp)
+	return familyIssues(list), searchTotal(resp), withStatus(err, resp)
+}
+
+func (s sdkPorts) ListRepoIssues(ctx context.Context, owner, repo string, opt giteafamily.FamilyIssueListOption) ([]*giteafamily.Issue, error) {
+	list, _, err := s.ListRepoIssuesWithTotal(ctx, owner, repo, opt)
+	return list, err
 }
 
 func (s sdkPorts) GetIssue(ctx context.Context, owner, repo string, index int64) (*giteafamily.Issue, error) {
@@ -1030,10 +1126,11 @@ func (s sdkPorts) EditIssueComment(ctx context.Context, owner, repo string, comm
 func (s sdkPorts) CreatePullRequest(ctx context.Context, owner, repo string, opt giteafamily.FamilyCreatePullRequestOption) (*giteafamily.FamilyPullRequest, error) {
 	_ = ctx
 	pr, resp, err := s.c.CreatePullRequest(owner, repo, forgejo.CreatePullRequestOption{
-		Head:  opt.Head,
-		Base:  opt.Base,
-		Title: opt.Title,
-		Body:  opt.Body,
+		Head:   opt.Head,
+		Base:   opt.Base,
+		Title:  opt.Title,
+		Body:   opt.Body,
+		Labels: opt.Labels, // resolved label IDs (issue #233)
 	})
 	return familyPR(pr), withStatus(err, resp)
 }
@@ -1058,7 +1155,7 @@ func (s sdkPorts) ListPullRequests(ctx context.Context, owner, repo string, opt 
 	if resp != nil {
 		total = provider.ParseTotalCountHeader(resp.Header, 0)
 	}
-	return out, total, err
+	return out, total, withStatus(err, resp)
 }
 
 func (s sdkPorts) MergePullRequest(ctx context.Context, owner, repo string, index int64, opt giteafamily.FamilyMergePullRequestOption) (int, error) {

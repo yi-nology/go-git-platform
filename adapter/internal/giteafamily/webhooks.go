@@ -159,6 +159,14 @@ func GetWebhook(ctx context.Context, f Family, c HookPort, owner, repo string, w
 // merge the provided config keys server-side, so URL and Secret updates
 // touch only their own key; Events replaces the full event set.
 func UpdateWebhook(ctx context.Context, f Family, c HookPort, owner, repo string, webhookID int64, opts provider.UpdateWebhookOptions) (*model.PlatformWebhook, error) {
+	// 空 Events 在家族平台不可表达（issue #235）：Gitea/Forgejo 的编辑端点
+	// 只在 len(events)>0 时替换事件集，发 events:[] 是服务端 no-op（调用
+	// 方以为成功、事件仍原样保留）。契约承诺"非 nil 即全量替换（空切片
+	// 清空）"——清空不可达时在请求前返回 ErrClearNotSupported，绝不静默
+	// 成功（与 GitHub 的登记同形，台账见 Divergences）。
+	if opts.Events != nil && len(opts.Events) == 0 {
+		return nil, provider.Wrap(f.Platform, "UpdateWebhook", provider.ErrClearNotSupported)
+	}
 	opt := EditHookOption{}
 	if opts.URL != nil || opts.Secret != nil {
 		opt.Config = map[string]string{}
@@ -180,9 +188,10 @@ func UpdateWebhook(ctx context.Context, f Family, c HookPort, owner, repo string
 	// error): hydrate with a follow-up read so the engine returns the
 	// updated state uniformly.
 	if hook == nil {
-		hook, _, err = c.GetRepoHook(ctx, owner, repo, webhookID)
+		var status int
+		hook, status, err = c.GetRepoHook(ctx, owner, repo, webhookID)
 		if err != nil {
-			return nil, provider.Wrap(f.Platform, "UpdateWebhook", err)
+			return nil, familyError(f, "UpdateWebhook", status, err)
 		}
 	}
 	return convertHook(hook), nil

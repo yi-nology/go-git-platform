@@ -371,8 +371,9 @@ func UpdateIssueComment(ctx context.Context, f Family, c IssuePort, owner, repo,
 // deletion is permanent and the platform only lets the comment's author
 // perform it.
 func DeleteIssueComment(ctx context.Context, f Family, c DiffPort, owner, repo, number string, commentID int64) error {
-	if _, err := c.DeleteIssueComment(ctx, owner, repo, commentID); err != nil {
-		return provider.Wrap(f.Platform, "DeleteIssueComment", err)
+	status, err := c.DeleteIssueComment(ctx, owner, repo, commentID)
+	if err != nil {
+		return familyError(f, "DeleteIssueComment", status, err)
 	}
 	return nil
 }

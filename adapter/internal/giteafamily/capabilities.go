@@ -122,11 +122,11 @@ type CreateMilestoneOption struct {
 }
 
 // EditMilestoneOption mirrors the family's milestone edit body. Nil fields
-// marshal as JSON null and the server leaves them unchanged; Title is the
-// family's only non-pointer edit field, so an update that does not rename
-// sends an empty title — the API keeps the existing title for blank values
-// (a title is required to be non-empty, so blank cannot be a legitimate
-// rename).
+// are OMITTED from the wire (the ports build an explicit-field body): the
+// SDK structs lack omitempty, so sending them as JSON null makes Gitea ≥1.23
+// clear the existing due date on any title-only update (issue #230). Title
+// is the family's only non-pointer edit field: empty means "not renamed"
+// and is omitted as well.
 type EditMilestoneOption struct {
 	Title       string
 	Description *string
@@ -284,10 +284,8 @@ func Divergences(displayName string) []provider.Divergence {
 			Reason: "The family SDK exposes no contributors list endpoint; the stub carries ErrNotImplemented (issue #56)."},
 		{Capability: "RepoManager", Method: "ListRepos", Field: "opts.Owner", Kind: provider.DivergenceMapping,
 			Reason: fmt.Sprintf("%s serves org repos from /orgs/{owner}/repos and user repos from /users/{owner}/repos with no unified endpoint: an Owner listing tries the org endpoint first and falls back to the user endpoint on 404, so both namespace kinds list without the caller knowing which one the login is (issue #92; pre-fix the listing was org-only).", displayName)},
-		{Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceIgnore,
-			Reason: fmt.Sprintf("The %s branch-protection wire has no allow-deletions face (neither family SDK models such a field): valid values are dropped and reads always report false. The pre-#130 mapping inverted the option onto block_on_rejected_reviews — an unrelated merge-blocking switch — silently flipping protection semantics the caller never asked for; a semantic mapping must never ride an unrelated toggle (issue #130, superseding the #93 inverse mapping).", displayName)},
-		{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceIgnore,
-			Reason: "See CreateBranchProtection (issue #130)."},
+		{Capability: "WebhookConfigManager", Method: "UpdateWebhook", Field: "opts.Events (empty)", Kind: provider.DivergenceIgnore,
+			Reason: fmt.Sprintf("The %s edit-hook endpoint only replaces the event set when the list is non-empty, so an empty slice cannot clear the events: an explicit clear request returns provider.ErrClearNotSupported before touching the wire (issue #235).", displayName)},
 		// 2026-12-06 扩展批次：Contexts 已落到 status_check_contexts、EnforceAdmins
 		// 落到 block_admin_merge_override（gitea 有、forgejo 在各自台账登记），
 		// 家族层只剩 code-owner 一个真缺口（两个平台都没有 CODEOWNERS）。

@@ -9,8 +9,6 @@ import (
 
 	gitee "github.com/next-bin/go-gitee/gitee"
 
-	oekiterrors "github.com/oekit/pkg/errors"
-
 	"github.com/yi-nology/go-git-platform/adapter/internal/backendutil"
 	"github.com/yi-nology/go-git-platform/model"
 	"github.com/yi-nology/go-git-platform/provider"
@@ -136,8 +134,16 @@ func (p *Provider) DeleteRelease(ctx context.Context, owner, repo, tag string) e
 // 与 SDK 完全一致(同一个 client、同一个 Transport 链),区别只是
 // body 的生命周期由本方法自己持有。
 func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error) {
+	// 统一格式词表（issue #238）：canonical zip/tar.gz（别名 zipball/tarball），
+	// 未知/空值请求前以 ErrInvalidInput 拒绝——旧实现把一切非 "tar.gz" 当
+	// zipball，传错格式静默换格式。
+	canonical, ok := backendutil.NormalizeArchiveFormat(format)
+	if !ok {
+		return nil, provider.Wrapf(model.PlatformGitee, "GetArchive",
+			"unsupported archive format %q (want zip or tar.gz): %w", format, provider.ErrInvalidInput)
+	}
 	kind := "zipball"
-	if format == "tar.gz" {
+	if canonical == backendutil.ArchiveFormatTarGz {
 		kind = "tarball"
 	}
 	u := p.baseURL + "/repos/" + backendutil.Esc(owner) + "/" + backendutil.Esc(repo) + "/" + kind
@@ -155,9 +161,11 @@ func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format stri
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
+		// 状态码必须进 ProviderError（#239）：旧实现把 "HTTP %d" 塞进纯
+		// 文本 cause，StatusCode 恒 0、哨兵全丢——调用方无法按
+		// ErrNotFound/ErrRateLimited 分类重试。与 GitHub 同形走 provider.New。
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, provider.Wrap(model.PlatformGitee, "GetArchive",
-			oekiterrors.Newf("gitee archive: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(detail))))
+		return nil, provider.New(model.PlatformGitee, "GetArchive", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {

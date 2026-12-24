@@ -29,5 +29,15 @@ type ReleaseManager interface {
 	GetReleaseByTag(ctx context.Context, owner, repo, tag string) (*model.ReleaseInfo, error)
 	UpdateRelease(ctx context.Context, owner, repo, tag string, opts UpdateReleaseOptions) (*model.ReleaseInfo, error)
 	DeleteRelease(ctx context.Context, owner, repo, tag string) error
+	// GetArchive downloads the archive of ref in the requested format.
+	//
+	// The canonical format vocabulary is "zip" and "tar.gz"; the historical
+	// platform literals "zipball" and "tarball" are accepted as aliases and
+	// folded into the canonical pair (case-insensitive). Any other value —
+	// including the empty string — is rejected before the wire with an error
+	// wrapping ErrInvalidInput (issue #238). Platforms that can only serve one
+	// format reject the other (e.g. TencentCode serves zip only and registers
+	// the rejection in its divergence ledger) instead of silently returning a
+	// different format than the caller asked for.
 	GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error)
 }
