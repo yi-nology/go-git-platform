@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.5] - 2026-12-25
+
+### Fixed
+
+- **ListCRs total 与 State 契约对齐（#248、#295，PR #309）**：
+  - #248 ListCRs 权威 total=0 不再折成 nil：Gitee/GitLab/TencentCode/giteafamily 五后端按响应头存在性
+    上报 *0（ParseTotalCountHeader(h, -1) 约定），giteafamily POS 端口 total 改 *int 并复用 searchTotal。
+  - #295 State「空 = 不过滤（全部）」契约兑现：Gitee/Gitea/Forgejo/GitHub/GitCode 空 State 显式下发
+    state=all（ListCRs 与 ListIssues 均覆盖）；GitLab/工蜂保持省略并加断言钉住；provider/options.go
+    同步文档。
+
 ## [v1.20.4] - 2026-12-25
 
 ### Fixed
