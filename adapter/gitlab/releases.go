@@ -138,12 +138,15 @@ func convertGitLabRelease(r *gitlab.Release) *model.ReleaseInfo {
 
 // GetArchive implements provider.ReleaseManager.
 func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error) {
-	fmtVal := "tar.gz"
-	if format == "zip" {
-		fmtVal = "zip"
+	// 统一格式词表（issue #238）：GitLab 的 format 取值恰是 canonical 的
+	// zip / tar.gz；别名折叠后直通，未知/空值请求前拒绝。
+	canonical, ok := backendutil.NormalizeArchiveFormat(format)
+	if !ok {
+		return nil, provider.Wrapf(model.PlatformGitLab, "GetArchive",
+			"unsupported archive format %q (want zip or tar.gz): %w", format, provider.ErrInvalidInput)
 	}
 	data, _, err := p.client.Repositories.Archive(pidOf(owner, repo),
-		&gitlab.ArchiveOptions{Format: new(fmtVal), SHA: new(ref)},
+		&gitlab.ArchiveOptions{Format: new(canonical), SHA: new(ref)},
 		gitlab.WithContext(ctx))
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitLab, "GetArchive", err)

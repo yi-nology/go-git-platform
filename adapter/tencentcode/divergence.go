@@ -53,6 +53,8 @@ var divergences = []provider.Divergence{
 		Reason: "Mapped verbatim from the platform's approver_rule (-1 = all members must approve, 1 = single, N = N approvals); the provider has no all-members sentinel."},
 	{Capability: "CollaboratorManager", Method: "AddCollaborator", Field: "opts.Permission", Kind: provider.DivergenceMapping,
 		Reason: "The read/write/admin vocabulary maps onto 工蜂 access levels (read→reporter, write→developer, admin→master); empty takes the platform default."},
+	{Capability: "ReleaseManager", Method: "GetArchive", Field: "format", Kind: provider.DivergenceMapping,
+		Reason: "The Gongfeng archive endpoint serves a zip stream only (no format parameter): zip is served, tar.gz is rejected loudly with provider.ErrInvalidInput instead of silently returning zip (issue #238)."},
 	{Capability: "ReleaseManager", Method: "GetReleaseByTag", Kind: provider.DivergenceDetour,
 		Reason: "Gongfeng releases are ID-addressed and expose no by-tag fetch; the tag is resolved by scanning the release list (ErrNotFound when absent)."},
 	{Capability: "ReleaseManager", Method: "UpdateRelease", Kind: provider.DivergenceDetour,

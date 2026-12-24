@@ -10,7 +10,7 @@ import (
 
 // CreateCR implements provider.ChangeRequestManager.
 func (p *Provider) CreateCR(ctx context.Context, opts provider.CreateCROptions) (*model.ChangeRequest, error) {
-	return giteafamily.CreateCR(ctx, p.family, p.ports, opts)
+	return giteafamily.CreateCR(ctx, p.family, p.ports, p.ports, p.labelIDs, opts)
 }
 
 // GetCR implements provider.ChangeRequestManager.

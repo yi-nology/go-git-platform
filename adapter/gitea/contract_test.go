@@ -125,9 +125,12 @@ func TestGitea_Contract(t *testing.T) {
 		// (the /repos/search and /users/search envelopes); issue search
 		// (/repos/issues/search) is a bare array keyed by number.
 		Search: &contracttest.SearchHarnessConfig{
-			ReposResponse:  `{"ok":true,"data":[{"id":1,"full_name":"owner/repo","description":"search hit","html_url":"https://gitea.example.com/owner/repo","stars_count":5,"forks_count":2,"default_branch":"main","private":false,"owner":{"login":"owner"}}]}`,
-			IssuesResponse: `[{"number":1,"title":"found","state":"open","body":"b","html_url":"https://gitea.example.com/owner/repo/issues/1","labels":[{"name":"bug"}],"comments":2,"created_at":"2026-01-01T00:00:00Z","repository":{"full_name":"owner/repo"}}]`,
-			UsersResponse:  `{"ok":true,"data":[{"login":"dev","full_name":"Dev","avatar_url":"https://gitea.example.com/avatars/1","html_url":"https://gitea.example.com/dev"}]}`,
+			// Gitea reports the search total in X-Total-Count (issue #237);
+			// the suite asserts SearchRepos surfaces it.
+			ReposTotalCount: 1,
+			ReposResponse:   `{"ok":true,"data":[{"id":1,"full_name":"owner/repo","description":"search hit","html_url":"https://gitea.example.com/owner/repo","stars_count":5,"forks_count":2,"default_branch":"main","private":false,"owner":{"login":"owner"}}]}`,
+			IssuesResponse:  `[{"number":1,"title":"found","state":"open","body":"b","html_url":"https://gitea.example.com/owner/repo/issues/1","labels":[{"name":"bug"}],"comments":2,"created_at":"2026-01-01T00:00:00Z","repository":{"full_name":"owner/repo"}}]`,
+			UsersResponse:   `{"ok":true,"data":[{"login":"dev","full_name":"Dev","avatar_url":"https://gitea.example.com/avatars/1","html_url":"https://gitea.example.com/dev"}]}`,
 		},
 		// Commit status fixtures: gitea's commit-status shape
 		// (GET /repos/{o}/{r}/commits/{ref}/statuses), a bare array where

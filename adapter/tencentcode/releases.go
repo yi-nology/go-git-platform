@@ -153,8 +153,21 @@ func (p *Provider) DeleteRelease(ctx context.Context, owner, repo, tag string) e
 	return nil
 }
 
-// GetArchive implements provider.ReleaseManager.
+// GetArchive implements provider.ReleaseManager. The Gongfeng archive
+// endpoint serves a zip stream only (no format parameter): zip is served,
+// tar.gz is rejected loudly with ErrInvalidInput instead of silently
+// returning zip under a tar.gz label (issue #238; registered in the
+// divergence ledger).
 func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error) {
+	canonical, ok := backendutil.NormalizeArchiveFormat(format)
+	if !ok {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "GetArchive",
+			"unsupported archive format %q (want zip or tar.gz): %w", format, provider.ErrInvalidInput)
+	}
+	if canonical != backendutil.ArchiveFormatZip {
+		return nil, provider.Wrapf(model.PlatformTencentCode, "GetArchive",
+			"tar.gz archive format is not supported by TencentCODE (zip only): %w", provider.ErrInvalidInput)
+	}
 	pid := owner + "/" + repo
 	var buf bytes.Buffer
 	opts := &gongfeng.ArchiveOptions{}

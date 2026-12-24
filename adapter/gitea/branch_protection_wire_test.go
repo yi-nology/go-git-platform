@@ -126,7 +126,7 @@ func TestGitea_BranchProtectionWire(t *testing.T) {
 			t.Errorf("read must map the wire's enable_force_push=true back to AllowForcePushes=true, got %+v", bp)
 		}
 		if bp.AllowDeletions {
-			t.Errorf("read must report AllowDeletions=false (no wire face, issue #130), got true")
+			t.Errorf("read must report AllowDeletions=false when the fixture omits enable_deletion (issue #236), got true")
 		}
 		if bp.RequiredApprovingReviews != 2 || bp.RequiredStatusChecks != true {
 			t.Errorf("read conversion drifted: %+v", bp)
@@ -292,6 +292,89 @@ func TestGitea_BranchProtectionExtendedWire(t *testing.T) {
 		}
 		if bp.CreatedAt.IsZero() || bp.UpdatedAt.IsZero() {
 			t.Errorf("timestamps must be mapped back, got %v / %v", bp.CreatedAt, bp.UpdatedAt)
+		}
+	})
+}
+
+// TestGitea_BranchProtection_AllowDeletionsWire 钉 issue #236：gitea.dev/sdk
+// v1.6.0 建模了 enable_deletion，AllowDeletions 必须写侧落到 enable_deletion、
+// 读侧从该字段回填（此前被丢弃，读恒 false）。
+func TestGitea_BranchProtection_AllowDeletionsWire(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	record := func(r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		m := map[string]any{}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &m)
+		}
+		mu.Lock()
+		bodies = append(bodies, m)
+		mu.Unlock()
+	}
+	readFixture := map[string]any{
+		"branch_name":         "main",
+		"required_approvals":  1,
+		"enable_status_check": true,
+		"enable_force_push":   false,
+		"enable_deletion":     true,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/repos/owner/repo/branch_protections", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		writeJSON(w, readFixture)
+	})
+	mux.HandleFunc("/api/v1/repos/owner/repo/branch_protections/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			record(r)
+		}
+		writeJSON(w, readFixture)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p := newTestProvider(t, srv)
+	var bpm provider.BranchProtectionManager = p
+
+	t.Run("create_writes_enable_deletion", func(t *testing.T) {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+		if _, err := bpm.CreateBranchProtection(context.Background(), "owner", "repo",
+			provider.CreateBranchProtectionOptions{BranchName: "main", AllowDeletions: true}); err != nil {
+			t.Fatalf("CreateBranchProtection: %v", err)
+		}
+		mu.Lock()
+		body := bodies[0]
+		mu.Unlock()
+		if v, ok := body["enable_deletion"].(bool); !ok || !v {
+			t.Errorf("create body must carry enable_deletion=true, got %v", body)
+		}
+	})
+
+	t.Run("update_writes_enable_deletion", func(t *testing.T) {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+		off := false
+		if _, err := bpm.UpdateBranchProtection(context.Background(), "owner", "repo", "main",
+			provider.UpdateBranchProtectionOptions{AllowDeletions: &off}); err != nil {
+			t.Fatalf("UpdateBranchProtection: %v", err)
+		}
+		mu.Lock()
+		body := bodies[0]
+		mu.Unlock()
+		if v, ok := body["enable_deletion"].(bool); !ok || v {
+			t.Errorf("update body must carry enable_deletion=false, got %v", body)
+		}
+	})
+
+	t.Run("read_maps_enable_deletion_back", func(t *testing.T) {
+		bp, err := bpm.GetBranchProtection(context.Background(), "owner", "repo", "main")
+		if err != nil {
+			t.Fatalf("GetBranchProtection: %v", err)
+		}
+		if !bp.AllowDeletions {
+			t.Errorf("read must map enable_deletion=true back to AllowDeletions=true, got %+v", bp)
 		}
 	})
 }

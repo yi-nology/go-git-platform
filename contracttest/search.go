@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,8 +26,10 @@ type SearchHarnessConfig struct {
 	// arrays).
 	ReposResponse string
 	// ReposTotalCount is the server-side total the repos fixture reports
-	// (GitHub's envelope carries total_count; the suite then asserts
-	// SearchRepos returns exactly this total). Zero means the platform
+	// (GitHub's envelope carries total_count; Gitea/Forgejo report it in
+	// the X-Total-Count response header — the stub below sets that header
+	// whenever this value is positive; the suite then asserts SearchRepos
+	// returns exactly this total, issue #237). Zero means the platform
 	// reports no server-side total — the backend returns nil for total and
 	// the suite keeps the weaker total == nil || *total >= len(results)
 	// assertion.
@@ -258,6 +261,11 @@ func searchStubServer(h SearchHarness) (*httptest.Server, *[]recordedRequest) {
 		requests = append(requests, recordedRequest{Method: r.Method, Path: r.URL.RequestURI(), Body: body})
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		// Header-carried totals (Gitea/Forgejo X-Total-Count, issue #237):
+		// mirror the fixture's authoritative total on every search response.
+		if h.ReposTotalCount > 0 {
+			w.Header().Set("X-Total-Count", strconv.Itoa(h.ReposTotalCount))
+		}
 		// Page-aware: AllPages-driven backends probe page 2; serve an empty
 		// terminal page (shaped like the fixture) so the loop stops.
 		fixture := routeSearchResponse(r, h)

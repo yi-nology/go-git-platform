@@ -202,9 +202,12 @@ type CompareResult struct {
 	Commits      []*Commit
 }
 
-// ListCommitOptions mirrors the family's commit list query.
+// ListCommitOptions mirrors the family's commit list query. Branch maps to
+// the family SDK's SHA field (the API accepts a ref name or SHA in the "sha"
+// query parameter); an empty Branch leaves it unset (issue #231).
 type ListCommitOptions struct {
 	ListOptions ListOptions
+	Branch      string
 }
 
 // CreateStatusOption mirrors the family's commit-status create body. The
@@ -268,6 +271,7 @@ func ListCommits(ctx context.Context, f Family, c CommitPort, owner, repo string
 		func(page, perPage int) ([]*Commit, error) {
 			return c.ListRepoCommits(ctx, owner, repo, ListCommitOptions{
 				ListOptions: ListOptions{Page: page, PageSize: perPage},
+				Branch:      opts.Branch,
 			})
 		})
 	if err != nil {
@@ -402,13 +406,17 @@ type MilestoneRef struct {
 	Title string
 }
 
-// SearchPort is the search endpoint of the family SDK surface. The family's
-// SDK returns no totals (nil), matching the provider's *int-nil contract.
+// SearchPort is the search endpoint of the family SDK surface. Each method
+// surfaces the platform's authoritative total parsed from the response's
+// X-Total-Count / X-Total header when present, and nil when the header is
+// absent (issue #237). The *WithTotal names keep the port disjoint from
+// RepoPort.SearchRepos / IssuePort.ListRepoIssues, whose signatures stay
+// total-less for the non-search callers.
 type SearchPort interface {
-	SearchRepos(ctx context.Context, opt SearchRepoOptions) ([]*Repo, error)
-	ListIssues(ctx context.Context, opt FamilyIssueListOption) ([]*Issue, error)
-	ListRepoIssues(ctx context.Context, owner, repo string, opt FamilyIssueListOption) ([]*Issue, error)
-	SearchUsers(ctx context.Context, opt SearchUserOptions) ([]*User, error)
+	SearchReposWithTotal(ctx context.Context, opt SearchRepoOptions) ([]*Repo, *int, error)
+	ListIssuesWithTotal(ctx context.Context, opt FamilyIssueListOption) ([]*Issue, *int, error)
+	ListRepoIssuesWithTotal(ctx context.Context, owner, repo string, opt FamilyIssueListOption) ([]*Issue, *int, error)
+	SearchUsersWithTotal(ctx context.Context, opt SearchUserOptions) ([]*User, *int, error)
 }
 
 // SearchUserOptions mirrors the family's user search query.
@@ -429,10 +437,15 @@ func SearchRepos(ctx context.Context, f Family, c SearchPort, opts provider.Sear
 		Sort:    opts.Sort,
 		Order:   opts.Order,
 	}
+	var total *int
 	repos, err := backendutil.PageList(opts.Page, opts.PerPage, f.PageSize,
 		func(page, perPage int) ([]*Repo, error) {
 			baseOpts.ListOptions = ListOptions{Page: page, PageSize: perPage}
-			return c.SearchRepos(ctx, baseOpts)
+			list, t, err := c.SearchReposWithTotal(ctx, baseOpts)
+			if total == nil {
+				total = t // first response carrying X-Total-Count wins
+			}
+			return list, err
 		})
 	if err != nil {
 		return nil, nil, provider.Wrap(f.Platform, "SearchRepos", err)
@@ -449,7 +462,7 @@ func SearchRepos(ctx context.Context, f Family, c SearchPort, opts provider.Sear
 			Private:       r.Private,
 		})
 	}
-	return out, nil, nil
+	return out, total, nil
 }
 
 // SearchIssues routes with Repo set ("owner/repo") with Repo set ("owner/repo") it routes to the family's
@@ -472,13 +485,24 @@ func SearchIssues(ctx context.Context, f Family, c SearchPort, opts provider.Sea
 			return nil, nil, provider.Wrapf(f.Platform, "SearchIssues", "invalid repo %q, want owner/name", opts.Repo)
 		}
 	}
+	var total *int
 	issues, err := backendutil.PageList(opts.Page, opts.PerPage, f.PageSize,
 		func(page, perPage int) ([]*Issue, error) {
 			listOpts.ListOptions = ListOptions{Page: page, PageSize: perPage}
+			var (
+				list []*Issue
+				t    *int
+				err  error
+			)
 			if repoName != "" {
-				return c.ListRepoIssues(ctx, repoOwner, repoName, listOpts)
+				list, t, err = c.ListRepoIssuesWithTotal(ctx, repoOwner, repoName, listOpts)
+			} else {
+				list, t, err = c.ListIssuesWithTotal(ctx, listOpts)
 			}
-			return c.ListIssues(ctx, listOpts)
+			if total == nil {
+				total = t
+			}
+			return list, err
 		})
 	if err != nil {
 		return nil, nil, provider.Wrap(f.Platform, "SearchIssues", err)
@@ -500,17 +524,22 @@ func SearchIssues(ctx context.Context, f Family, c SearchPort, opts provider.Sea
 			CreatedAt: i.Created,
 		})
 	}
-	return out, nil, nil
+	return out, total, nil
 }
 
 // SearchUsers rides the family's /users/search endpoint (dual-mode
 // pagination via backendutil.PageList).
 func SearchUsers(ctx context.Context, f Family, c SearchPort, opts provider.SearchUsersOptions) ([]*model.SearchUserResult, *int, error) {
 	baseOpts := SearchUserOptions{Keyword: opts.Query}
+	var total *int
 	users, err := backendutil.PageList(opts.Page, opts.PerPage, f.PageSize,
 		func(page, perPage int) ([]*User, error) {
 			baseOpts.ListOptions = ListOptions{Page: page, PageSize: perPage}
-			return c.SearchUsers(ctx, baseOpts)
+			list, t, err := c.SearchUsersWithTotal(ctx, baseOpts)
+			if total == nil {
+				total = t
+			}
+			return list, err
 		})
 	if err != nil {
 		return nil, nil, provider.Wrap(f.Platform, "SearchUsers", err)
@@ -523,5 +552,5 @@ func SearchUsers(ctx context.Context, f Family, c SearchPort, opts provider.Sear
 			AvatarURL: u.AvatarURL,
 		})
 	}
-	return out, nil, nil
+	return out, total, nil
 }

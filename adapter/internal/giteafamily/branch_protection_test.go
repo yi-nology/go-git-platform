@@ -43,11 +43,11 @@ func (f *fakeBPPort) DeleteBranchProtection(context.Context, string, string, str
 
 // TestBranchProtection_AllowForcePushesPortsOntoWireField pins the issue #130
 // rework of the #93 mapping: AllowForcePushes flows into the family option's
-// ForcePushes (each port decides whether its SDK has a real wire field —
-// gitea maps enable_force_push, forgejo registers an ignore), and
-// AllowDeletions is simply absent: the family wire has no deletions face, so
-// nothing is written and reads report false instead of inverting an unrelated
-// switch (the old mapping flipped block_on_rejected_reviews).
+// ForcePushes and AllowDeletions into EnableDeletion (each port decides
+// whether its SDK has a real wire field — gitea maps enable_force_push /
+// enable_deletion per issue #236, forgejo registers ignores), never
+// inverting an unrelated switch (the old mapping flipped
+// block_on_rejected_reviews).
 func TestBranchProtection_AllowForcePushesPortsOntoWireField(t *testing.T) {
 	fam := Family{Platform: model.PlatformGitea}
 	port := &fakeBPPort{
@@ -64,11 +64,14 @@ func TestBranchProtection_AllowForcePushesPortsOntoWireField(t *testing.T) {
 	if !port.createOpts.ForcePushes {
 		t.Errorf("create must carry AllowForcePushes onto the family ForcePushes field")
 	}
+	if !port.createOpts.EnableDeletion {
+		t.Errorf("create must carry AllowDeletions onto the family EnableDeletion field (issue #236)")
+	}
 	if created.AllowForcePushes {
 		t.Errorf("read-back AllowForcePushes must come from the wire value (fixture says false), not echo the request")
 	}
 	if created.AllowDeletions {
-		t.Errorf("read-back AllowDeletions must be false: the family wire has no deletions face (issue #130)")
+		t.Errorf("read-back AllowDeletions must come from the wire value (fixture says false), not echo the request")
 	}
 
 	on := true
@@ -81,7 +84,7 @@ func TestBranchProtection_AllowForcePushesPortsOntoWireField(t *testing.T) {
 		t.Errorf("edit must pass AllowForcePushes through as ForcePushes, got %+v", port.editOpts.ForcePushes)
 	}
 	if updated.AllowDeletions {
-		t.Errorf("update read-back AllowDeletions must be false (issue #130)")
+		t.Errorf("update read-back AllowDeletions must come from the wire value (fixture says false)")
 	}
 }
 
@@ -102,6 +105,9 @@ func TestBranchProtection_UpdateWithoutForcePushesLeavesToggleNil(t *testing.T) 
 	if port.editOpts.ForcePushes != nil {
 		t.Errorf("AllowDeletions-only update must not touch the force-push toggle, got %+v", port.editOpts.ForcePushes)
 	}
+	if port.editOpts.EnableDeletion == nil || *port.editOpts.EnableDeletion {
+		t.Errorf("AllowDeletions-only update must pass the value through as EnableDeletion (issue #236), got %+v", port.editOpts.EnableDeletion)
+	}
 	if port.editOpts.RequiredApprovals != nil || port.editOpts.EnableStatusCheck != nil {
 		t.Errorf("unrelated fields must stay nil, got %+v", port.editOpts)
 	}
@@ -117,6 +123,7 @@ func TestBranchProtection_ReadSideMapsWireValues(t *testing.T) {
 		RequiredApprovals: 2,
 		EnableStatusCheck: true,
 		ForcePushes:       true,
+		EnableDeletion:    true,
 	}}}
 	cur, err := GetBranchProtection(context.Background(), fam, port, "o", "r", "main")
 	if err != nil {
@@ -125,7 +132,7 @@ func TestBranchProtection_ReadSideMapsWireValues(t *testing.T) {
 	if cur.AllowForcePushes != true || cur.RequiredApprovingReviews != 2 || cur.RequiredStatusChecks != true {
 		t.Fatalf("read conversion drifted: %+v", cur)
 	}
-	if cur.AllowDeletions {
-		t.Errorf("AllowDeletions must read false (no wire face), got true")
+	if !cur.AllowDeletions {
+		t.Errorf("AllowDeletions must map the wire's EnableDeletion=true back to true (issue #236), got false")
 	}
 }

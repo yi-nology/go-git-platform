@@ -3,6 +3,7 @@ package giteafamily
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"testing"
 
 	"github.com/yi-nology/go-git-platform/model"
@@ -13,35 +14,65 @@ import (
 // is the seam where provider.FileOptions.Content (plaintext) becomes the
 // family SDK's base64 wire field.
 type fakeFilePort struct {
-	got                  FamilyFileOptions
-	calls                int
-	createErr, updateErr error
+	got                        FamilyFileOptions
+	calls                      int
+	createErr, updateErr       error
+	createStatus, updateStatus int
+	deleteErr                  error
+	deleteStatus               int
 }
 
 func (f *fakeFilePort) GetFile(context.Context, string, string, string, string) ([]byte, int, error) {
 	return nil, 0, nil
 }
 
-func (f *fakeFilePort) CreateFile(_ context.Context, _, _, _ string, opt FamilyFileOptions) (*FamilyFileResult, error) {
+func (f *fakeFilePort) CreateFile(_ context.Context, _, _, _ string, opt FamilyFileOptions) (*FamilyFileResult, int, error) {
 	f.calls++
 	f.got = opt
 	if f.createErr != nil {
-		return nil, f.createErr
+		return nil, f.createStatus, f.createErr
 	}
-	return &FamilyFileResult{CommitSHA: "c0ffee"}, nil
+	return &FamilyFileResult{CommitSHA: "c0ffee"}, 201, nil
 }
 
-func (f *fakeFilePort) UpdateFile(_ context.Context, _, _, _ string, opt FamilyFileOptions) (*FamilyFileResult, error) {
+func (f *fakeFilePort) UpdateFile(_ context.Context, _, _, _ string, opt FamilyFileOptions) (*FamilyFileResult, int, error) {
 	f.calls++
 	f.got = opt
 	if f.updateErr != nil {
-		return nil, f.updateErr
+		return nil, f.updateStatus, f.updateErr
 	}
-	return &FamilyFileResult{CommitSHA: "c0ffee"}, nil
+	return &FamilyFileResult{CommitSHA: "c0ffee"}, 200, nil
 }
 
 func (f *fakeFilePort) DeleteFile(context.Context, string, string, string, FamilyFileOptions) (*FamilyFileResult, int, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteStatus, f.deleteErr
+	}
 	return &FamilyFileResult{CommitSHA: "c0ffee"}, 200, nil
+}
+
+// TestFileWriteStatusClassificationPinned pins issue #234: the file-write
+// engine must thread the port's HTTP status into familyError so a 404/403/429
+// classifies (provider.Wrap used to be called on the raw port error, leaving
+// StatusCode=0 and every sentinel false).
+func TestFileWriteStatusClassificationPinned(t *testing.T) {
+	fam := Family{Platform: model.PlatformGitea}
+	boom := errors.New("upstream said no")
+
+	createPort := &fakeFilePort{createErr: boom, createStatus: 404}
+	if _, err := CreateFile(context.Background(), fam, createPort, "o", "r", provider.FileOptions{Path: "a", Content: "x"}); !provider.IsNotFound(err) {
+		t.Errorf("CreateFile 404 must classify ErrNotFound, got %v", err)
+	}
+
+	updatePort := &fakeFilePort{updateErr: boom, updateStatus: 429}
+	if _, err := UpdateFile(context.Background(), fam, updatePort, "o", "r", provider.FileOptions{Path: "a", Content: "x"}); !provider.IsRateLimited(err) {
+		t.Errorf("UpdateFile 429 must classify ErrRateLimited, got %v", err)
+	}
+
+	deletePort := &fakeFilePort{deleteErr: boom, deleteStatus: 403}
+	if _, err := DeleteFile(context.Background(), fam, deletePort, "o", "r", provider.FileDeleteOptions{Path: "a"}); !provider.IsForbidden(err) {
+		t.Errorf("DeleteFile 403 must classify ErrForbidden, got %v", err)
+	}
 }
 
 // TestCreateFileBase64EncodesPlaintextContent pins issue #169: the gitea and
