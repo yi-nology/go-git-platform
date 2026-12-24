@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.3] - 2026-12-25
+
+### Fixed
+
+- **giteafamily/gitee/gitbackend/mcp/runtime/transport 27 项缺陷修复（#230–#240、#257–#261、#263–#265、#269、#280–#281、#287、#282–#285，PR #296–#300）**：
+  - giteafamily/gitee 11 项（PR #297）：#230 UpdateMilestone 支持显式 due_on 清除且未指定时不发 null；
+    #231 ListCommits 透传 Branch→sha；#232 标签解析改空页终止（防 50 条短页截断）；#233 CreateCR
+    支持 Labels 解析透传；#234 多处写路径统一携带 HTTP 状态码；#235 UpdateWebhook 空 Events
+    请求前返回 ErrClearNotSupported；#236 Gitea AllowDeletions 映射 enable_deletion；#237 搜索
+    total 读取 X-Total-Count（WithTotal 系列）；#238 GetArchive format 词表统一（zip/tar.gz 及
+    zipball/tarball 别名）；#239 Gitee GetArchive 保留 HTTP 状态码；#240 Gitee ListCRs 空 State
+    不再发 state=。
+  - gitbackend 5 项（PR #296）：#257 ListBranches 跨后端 IsCurrent/hash/email 口径统一；
+    #258 gogit GetCommit/CherryPick 支持 rev 解析（HEAD/分支/短 SHA）；#259 native 子进程强制
+    LC_ALL=C 并补 used by worktree 哨兵；#260 FetchResult 全切片排序确定；#261 RebaseContinue
+    校验 Atoi 与越界状态并保留状态目录。
+  - mcp 3 项（PR #298）：#280 list_crs state=open 归一化 opened；#281 truncateBlob 改 rune
+    对齐截断；#287 panic 协议日志通知不再回显 panic 值。
+  - runtime 4 项（PR #299）：#263 EnsureBranchProtection 读取真实 divergence 台账（被忽略字段
+    fail-loud）；#264 Contexts 非空蕴含 RequiredStatusChecks 且顺序无关；#265 EachBounded 页内
+    每项检查 ctx；#269 Manager 对 slice 配置旁路缓存不共享 provider。
+  - transport 4 项（PR #300）：#282 RetryConfig.Do nil ctx 归一化不 panic；#283 buildRequest
+    错误 URL 凭据脱敏（含不可解析 URL）；#284 ensureReplayable 流式体上限缓冲 + ReadSeeker
+    免缓冲 + MaxAttempts<=1 跳过；#285 retryMarker 保留 cause/响应并实现 Unwrap。
+
 ## [v1.20.2] - 2026-12-25
 
 ### Fixed
