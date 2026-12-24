@@ -6,6 +6,8 @@ import "github.com/yi-nology/go-git-platform/provider"
 // this backend's behavior departs from the unified provider semantics.
 // See provider.Divergence and docs/divergence-ledger.md.
 var divergences = []provider.Divergence{
+	{Capability: "RepoManager", Method: "ListRepos", Field: "opts.Owner", Kind: provider.DivergenceMapping,
+		Reason: "GitLab serves group repos from /groups/{owner}/projects and user repos from /users/{owner}/projects with no unified owner endpoint: an Owner listing tries the group endpoint first and falls back to the user endpoint on 404, so both namespace kinds list without the caller knowing which one the owner is (issue #250; same org-first/user-fallback shape GitHub and the gitea family register)."},
 	{Capability: "RepoStatsManager", Method: "ListStargazers", Kind: provider.DivergenceStub,
 		Reason: "GitLab exposes no stargazers list endpoint; the stub carries ErrNotImplemented (issue #56)."},
 	{Capability: "ReactionManager", Method: "ListIssueCommentReactions", Kind: provider.DivergenceStub,
@@ -59,6 +61,16 @@ var divergences = []provider.Divergence{
 		Reason: "GitLab's protect-branch options carry only access levels and force-push; direct-push/whitelist/contexts/signed-commit/file-pattern fields are accepted but dropped."},
 	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.RuleName, opts.EnablePush, opts.EnablePushWhitelist, opts.PushWhitelistUsernames, opts.PushWhitelistTeams, opts.PushWhitelistDeployKeys, opts.RequireSignedCommits, opts.ProtectedFilePatterns", Kind: provider.DivergenceIgnore,
 		Reason: "See CreateBranchProtection."},
+	// #251: GitLab's protect-branch API has no approval-count, required-status-check or allow-deletion face
+	// (approval rules and merge checks live on separate GitLab APIs; a protected branch is not deletable while
+	// protected). Non-zero/true requests fail loud with ErrNotImplemented instead of silently creating a weaker
+	// rule, and reads always report the zero values.
+	{Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.RequiredApprovingReviews, opts.RequiredStatusChecks, opts.AllowDeletions", Kind: provider.DivergenceIgnore,
+		Reason: "GitLab's protected-branch API cannot enforce approval counts, required status checks or allow-deletions: non-zero/true requests fail loud with ErrNotImplemented (never silently dropped) while zero/false values already match GitLab's protected-branch defaults (issue #251)."},
+	{Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.RequiredApprovingReviews, opts.RequiredStatusChecks, opts.AllowDeletions", Kind: provider.DivergenceIgnore,
+		Reason: "See CreateBranchProtection: explicit non-zero/true requests fail loud with ErrNotImplemented; nil/zero/false keeps the platform value (issue #251)."},
+	{Capability: "BranchProtectionManager", Method: "GetBranchProtection", Field: "RequiredApprovingReviews, RequiredStatusChecks, AllowDeletions", Kind: provider.DivergenceIgnore,
+		Reason: "GitLab's protected-branch payload exposes no approval count, required-status-check or allow-deletions face; reads always report 0/false (AllowDeletions=false matches GitLab's rule that a protected branch cannot be deleted while protected) — issue #251."},
 	{Capability: "ChangeRequestManager", Method: "CreateCR", Field: "opts.Draft", Kind: provider.DivergenceMapping,
 		Reason: "GitLab 创建面无 draft 参数（go-gitlab CreateMergeRequestOptions 无该字段，与官方 API 文档一致）——draft 语义在 GitLab 是标题 Draft: 前缀。Draft=true 返回 provider.ErrDraftNotSupported（绝不静默产出非 draft MR）；Draft=false 现行为不变（issue #160，行为钉在 contracttest Create_DraftWire；标题前缀映射若要做另立单）。"},
 }

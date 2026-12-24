@@ -12,20 +12,32 @@ import (
 func pidOf(owner, repo string) string { return owner + "/" + repo }
 
 // ListRepos implements provider.RepoManager.
+//
+// An Owner targets the group endpoint first; a personal namespace is not a
+// group (GitLab 404s /groups/{owner}/projects for a user login while an empty
+// group is a 200 []), so a 404 falls back to the user-namespace listing —
+// the same org-to-user shape GitHub and the gitea family use, so both
+// namespace kinds list without the caller knowing which one the owner is
+// (issue #250; registered as a mapping divergence).
 func (p *Provider) ListRepos(ctx context.Context, opts provider.ListRepoOptions) ([]*model.PlatformRepo, error) {
 	page, perPage := provider.NormalizePageOpts(opts.Page, opts.PerPage)
-	page64, perPage64 := int64(page), int64(perPage)
+	listOpts := gitlab.ListOptions{Page: int64(page), PerPage: int64(perPage)}
 	var projects []*gitlab.Project
 	var err error
 	if opts.Owner != "" {
 		projects, _, err = p.client.Groups.ListGroupProjects(opts.Owner, &gitlab.ListGroupProjectsOptions{
-			ListOptions: gitlab.ListOptions{Page: page64, PerPage: perPage64},
+			ListOptions: listOpts,
 		}, gitlab.WithContext(ctx))
+		if provider.IsNotFound(provider.Wrap(model.PlatformGitLab, "ListRepos", err)) {
+			projects, _, err = p.client.Projects.ListUserProjects(opts.Owner, &gitlab.ListProjectsOptions{
+				ListOptions: listOpts,
+			}, gitlab.WithContext(ctx))
+		}
 	} else {
 		// 无 Owner 时限定 membership,只列当前 token 用户参与的项目;
 		// 否则 /projects 会返回全实例可见项目(公共 GitLab 上是海量数据)。
 		projects, _, err = p.client.Projects.ListProjects(&gitlab.ListProjectsOptions{
-			ListOptions: gitlab.ListOptions{Page: page64, PerPage: perPage64},
+			ListOptions: listOpts,
 			Membership:  new(true),
 		}, gitlab.WithContext(ctx))
 	}

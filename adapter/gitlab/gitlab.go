@@ -63,7 +63,15 @@ func New(cfg provider.Config) (provider.Provider, error) {
 	transportClient := backendutil.NewTransportClient(cfg, backendutil.DefaultBaseURL(cfg.BaseURL, "https://gitlab.com/api/v4"), style)
 	httpClient := backendutil.SDKHTTPClient(transportClient, cfg.SkipTLS)
 
-	opts := []gitlab.ClientOptionFunc{gitlab.WithHTTPClient(httpClient)}
+	// Retry is owned solely by provider.RetryConfig (the transport layer).
+	// client-go's retryablehttp defaults would retry 5xx five times for every
+	// method — replaying non-idempotent POSTs even with RetryConfig nil and
+	// multiplying configured transport retries — so the SDK's built-in retry
+	// is disabled (issue #249).
+	opts := []gitlab.ClientOptionFunc{
+		gitlab.WithHTTPClient(httpClient),
+		gitlab.WithoutRetries(),
+	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, gitlab.WithBaseURL(cfg.BaseURL))
 	}
