@@ -134,6 +134,13 @@ type Request struct {
 	//   - []byte / *bytes.Buffer / *bytes.Reader / *strings.Reader: sent verbatim
 	//   - io.Reader:     streamed as-is
 	//   - any other:     JSON-encoded
+	//
+	// With retries enabled (RetryConfig.MaxAttempts > 1) a streaming
+	// io.Reader is replayed by rewinding it when it also implements
+	// io.ReadSeeker; otherwise it is buffered up to the configured body-size
+	// cap (DefaultMaxBodySize when no explicit cap is set) and an oversized
+	// stream fails fast with an explicit error instead of being read into
+	// memory unbounded (issue #284).
 	Body any
 	// Result is the target for JSON decoding of the response body. When nil
 	// (and StatusCode is not 204), the raw body is still available via
@@ -404,7 +411,19 @@ func (c *Client) buildRequest(ctx context.Context, req *Request) (*http.Request,
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, strings.ToUpper(req.Method), full, bodyReader)
 	if err != nil {
-		return nil, oekiterrors.Wrap(err, "transport: build request")
+		// The parse error's *url.Error embeds the raw URL (query credentials
+		// included) and runs before any RoundTripper redaction layer, so
+		// sanitize it here before it becomes error text (issue #283).
+		return nil, oekiterrors.Wrap(sanitizeURLError(err), "transport: build request")
+	}
+	if c.retry != nil && c.retry.MaxAttempts > 1 && httpReq.GetBody == nil {
+		// Wire GetBody for streaming seekable request bodies so retries can
+		// rewind them without buffering (issue #284).
+		if rs, ok := bodyReader.(io.ReadSeeker); ok {
+			if err := installSeekReplay(httpReq, rs); err != nil {
+				return nil, oekiterrors.Wrap(err, "transport: seek request body")
+			}
+		}
 	}
 
 	for k, vs := range req.Headers {
@@ -895,13 +914,17 @@ type retryingRoundTripper struct {
 }
 
 // RoundTrip implements http.RoundTripper and re-issues the request on
-// transient failures. The request body is buffered so it can be replayed.
+// transient failures. A replayable request body is rewound (io.ReadSeeker /
+// GetBody) or buffered under the maxBodySize cap; MaxAttempts <= 1 skips
+// replay preparation entirely so streaming bodies are not read ahead.
 func (rt *retryingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if rt.cfg == nil || rt.cfg.MaxAttempts <= 0 {
 		return rt.inner.RoundTrip(req)
 	}
-	if err := ensureReplayable(req); err != nil {
-		return nil, err
+	if rt.cfg.MaxAttempts > 1 {
+		if err := ensureReplayable(req, rt.maxBodySize); err != nil {
+			return nil, err
+		}
 	}
 	resp, _, err := rt.cfg.retryLoop(req.Context(), req, rt.logger,
 		func() (*http.Response, error) { return rt.inner.RoundTrip(req) },

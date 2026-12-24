@@ -218,23 +218,69 @@ func (rc *RetryConfig) Backoff(attempt int, resp *http.Response) time.Duration {
 	return time.Duration(float64(delay) * jitter)
 }
 
-// ensureReplayable makes req's body replayable across retry attempts: when
-// the body cannot rewind itself (no GetBody), it is buffered once and GetBody
-// is installed. Requests without a body are left untouched. Both retry
-// adapters (RetryConfig.Do and retryingRoundTripper) run this before the
-// first attempt.
-func ensureReplayable(req *http.Request) error {
+// ensureReplayable makes req's body replayable across retry attempts:
+//   - a body that already has GetBody is left untouched;
+//   - an io.ReadSeeker body is rewound via GetBody without ever being
+//     materialized in memory (streaming contract preserved);
+//   - any other streaming body is buffered once, bounded by maxBytes
+//     (falling back to DefaultMaxBodySize when maxBytes <= 0); exceeding the
+//     cap returns an explicit error instead of reading an unbounded stream
+//     into memory (issue #284).
+//
+// Requests without a body are left untouched. Both retry adapters
+// (RetryConfig.Do and retryingRoundTripper) run this before the first attempt
+// only when MaxAttempts > 1 — with a single attempt no replay is possible, so
+// streaming bodies must not be read ahead.
+func ensureReplayable(req *http.Request, maxBytes int64) error {
 	if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
 		return nil
 	}
-	raw, err := io.ReadAll(req.Body)
+	if rs, ok := req.Body.(io.ReadSeeker); ok {
+		if err := installSeekReplay(req, rs); err == nil {
+			return nil
+		}
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBodySize
+	}
+	limit := maxBytes
+	if maxBytes < 1<<63-1 {
+		limit = maxBytes + 1
+	}
+	raw, err := io.ReadAll(io.LimitReader(req.Body, limit))
 	if err != nil {
 		return err
+	}
+	if int64(len(raw)) > maxBytes {
+		_ = req.Body.Close()
+		return oekiterrors.Newf(
+			"transport: request body exceeds %d-byte replay buffer; provide an io.ReadSeeker or GetBody to stream with retries",
+			maxBytes,
+		)
 	}
 	_ = req.Body.Close()
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 	req.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	return nil
+}
+
+// installSeekReplay wires req.GetBody to rewind rs to its current offset so a
+// streaming io.ReadSeeker can be replayed across retries without buffering.
+// Close is a no-op (io.NopCloser), matching http.NewRequest's treatment of
+// caller-owned readers so a rewind remains possible after an attempt finishes.
+func installSeekReplay(req *http.Request, rs io.ReadSeeker) error {
+	start, err := rs.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	req.Body = io.NopCloser(rs)
+	req.GetBody = func() (io.ReadCloser, error) {
+		if _, err := rs.Seek(start, io.SeekStart); err != nil {
+			return nil, err
+		}
+		return io.NopCloser(rs), nil
 	}
 	return nil
 }
@@ -269,18 +315,35 @@ type retryMarker struct {
 	resp   *http.Response
 	body   []byte
 	netErr error
+	cause  error
 	stop   bool
 	reason string
 }
 
 func (m *retryMarker) Error() string {
 	if m.stop {
+		if m.cause != nil {
+			if m.reason != "" {
+				return "transport: " + m.reason + ": " + m.cause.Error()
+			}
+			return m.cause.Error()
+		}
 		return "transport: " + m.reason
 	}
 	if m.netErr != nil {
 		return "transport: retryable network outcome"
 	}
 	return "transport: retryable response outcome"
+}
+
+// Unwrap preserves the original cause chain (e.g. io.ErrUnexpectedEOF from a
+// body read failure) for errors.Is/As callers instead of flattening it into
+// the marker's text (issue #285).
+func (m *retryMarker) Unwrap() error {
+	if m.cause != nil {
+		return m.cause
+	}
+	return m.netErr
 }
 
 // attemptResult is the successful (final) shape fn returns to DoValue.
@@ -316,6 +379,12 @@ func (rc *RetryConfig) retryLoop(
 	attempt func() (*http.Response, error),
 	classify func(*http.Response) (*http.Response, []byte, bool, error),
 ) (*http.Response, []byte, error) {
+	// Nil ctx is normalized at entry (issue #282): the retry path calls
+	// ctx.Err() after exhaustion, and upstream retry.DoValue tolerates nil via
+	// contextx — the adapter must not dereference a nil interface before that.
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// 外部调用方（导出的 RetryConfig.Do）可能传 nil Logger——仓内全传
 	// NoopLogger，但导出边界与兄弟面（Client.log/Hooks）一致做 nil 安全。
 	if logger == nil {
@@ -346,7 +415,7 @@ func (rc *RetryConfig) retryLoop(
 	}, func(attemptN int) (*attemptResult, error) {
 		if attemptN > 1 {
 			if err := resetBody(req); err != nil {
-				return nil, &retryMarker{stop: true, reason: "body rewind failed: " + err.Error()}
+				return nil, &retryMarker{stop: true, cause: err, reason: "body rewind failed"}
 			}
 		}
 		resp, aerr := attempt()
@@ -370,7 +439,10 @@ func (rc *RetryConfig) retryLoop(
 		}
 		out, body, retryable, cerr := classify(resp)
 		if cerr != nil {
-			return nil, &retryMarker{stop: true, reason: "classify failed: " + cerr.Error()}
+			// Carry the original cause (and the response whose body read /
+			// cap check failed) instead of flattening the error into text
+			// (issue #285).
+			return nil, &retryMarker{stop: true, resp: resp, cause: cerr, reason: "classify failed"}
 		}
 		lastResp = out
 		if retryable {
@@ -393,6 +465,9 @@ func (rc *RetryConfig) retryLoop(
 		if lastResp != nil {
 			_ = lastResp.Body.Close()
 		}
+		if m, ok := err.(*retryMarker); ok && m.cause != nil {
+			return m.resp, nil, wrapMarkerCause(m)
+		}
 		return nil, nil, err
 	}
 	m, ok := err.(*retryMarker)
@@ -404,6 +479,11 @@ func (rc *RetryConfig) retryLoop(
 		return nil, nil, m.netErr
 	}
 	if m.stop {
+		if m.cause != nil {
+			// Preserve the original error chain and hand back the received
+			// response where one exists (mirrors the no-retry fast path).
+			return m.resp, nil, wrapMarkerCause(m)
+		}
 		return nil, nil, err
 	}
 	if m.netErr != nil {
@@ -418,6 +498,15 @@ func (rc *RetryConfig) retryLoop(
 		m.resp.Body = io.NopCloser(bytes.NewReader(m.body))
 	}
 	return m.resp, m.body, nil
+}
+
+// wrapMarkerCause re-attaches the marker's reason prefix to its original
+// cause with a %w chain so errors.Is/As reach the underlying error.
+func wrapMarkerCause(m *retryMarker) error {
+	if m.reason == "" {
+		return m.cause
+	}
+	return oekiterrors.Wrap(m.cause, "transport: "+m.reason)
 }
 
 // retryJitterRatio mirrors the ratio-jitter the upstream engine applies to
@@ -437,11 +526,15 @@ func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Re
 	if req == nil {
 		return nil, nil, oekiterrors.Newf("transport: nil request")
 	}
+	// Nil ctx is normalized to context.Background() at entry (issue #282):
+	// the no-retry path deliberately tolerated nil, while the retry path used
+	// to panic in ctx.Err() after a failure.
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// The ctx bounds the HTTP exchange itself (attempts use req.Context()),
 	// not merely the backoff sleeps between attempts.
-	if ctx != nil {
-		req = req.WithContext(ctx)
-	}
+	req = req.WithContext(ctx)
 	if rc == nil || rc.MaxAttempts <= 0 {
 		resp, err := client.Do(req)
 		if err != nil {
@@ -457,8 +550,12 @@ func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Re
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		return resp, body, nil
 	}
-	if err := ensureReplayable(req); err != nil {
-		return nil, nil, err
+	// With a single attempt there is nothing to replay: skip ensureReplayable
+	// so streaming request bodies are not read ahead (issue #284).
+	if rc.MaxAttempts > 1 {
+		if err := ensureReplayable(req, maxBodySize); err != nil {
+			return nil, nil, err
+		}
 	}
 	return rc.retryLoop(ctx, req, logger,
 		func() (*http.Response, error) { return client.Do(req) },

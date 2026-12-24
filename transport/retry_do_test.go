@@ -202,7 +202,9 @@ func TestRetryConfigDo(t *testing.T) {
 		}
 		req.Body = doErrBody{}
 		req.GetBody = nil // force the buffering path in ensureReplayable
-		rc := &RetryConfig{MaxAttempts: 1, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+		// MaxAttempts > 1 so ensureReplayable actually runs (issue #284 skips
+		// replay preparation when a single attempt cannot retry).
+		rc := &RetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
 		if _, _, err := rc.Do(ctx, http.DefaultClient, req, NoopLogger(), 1<<20); !errors.Is(err, errBoom) {
 			t.Errorf("Do() err = %v, want errors.Is(errBoom)", err)
 		}
