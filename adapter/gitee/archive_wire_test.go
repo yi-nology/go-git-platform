@@ -2,6 +2,7 @@ package gitee_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -110,5 +111,47 @@ func TestGitee_GetArchive_CrossHostRedirect_NoTokenLeak(t *testing.T) {
 	}
 	if cdnAuth != "" {
 		t.Errorf("Authorization 泄漏到第三方主机:%q", cdnAuth)
+	}
+}
+
+// TestGitee_GetArchive_FormatVocabulary 钉 issue #238：canonical zip / tar.gz
+// 与别名 zipball / tarball 映射到 gitee 的 zipball/tarball 端点；未知或空
+// 格式请求前以 ErrInvalidInput 拒绝（旧实现静默当 zipball）。
+func TestGitee_GetArchive_FormatVocabulary(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte("OK"))
+	}))
+	defer srv.Close()
+	p, err := gitee.New(provider.Config{BaseURL: srv.URL, Token: "t"})
+	if err != nil {
+		t.Fatalf("gitee.New: %v", err)
+	}
+
+	cases := []struct{ format, wantSuffix string }{
+		{"zip", "/zipball"},
+		{"zipball", "/zipball"},
+		{"tar.gz", "/tarball"},
+		{"tarball", "/tarball"},
+	}
+	for _, tc := range cases {
+		paths = nil
+		if _, err := p.GetArchive(context.Background(), "o", "r", "main", tc.format); err != nil {
+			t.Fatalf("GetArchive(%q): %v", tc.format, err)
+		}
+		if len(paths) != 1 || !strings.HasSuffix(paths[0], tc.wantSuffix) {
+			t.Errorf("format %q path = %v, want suffix %q", tc.format, paths, tc.wantSuffix)
+		}
+	}
+	for _, bad := range []string{"rar", ""} {
+		paths = nil
+		_, err := p.GetArchive(context.Background(), "o", "r", "main", bad)
+		if !errors.Is(err, provider.ErrInvalidInput) {
+			t.Errorf("format %q: want ErrInvalidInput, got %v", bad, err)
+		}
+		if len(paths) != 0 {
+			t.Errorf("format %q must fail before the wire, got paths %v", bad, paths)
+		}
 	}
 }

@@ -50,9 +50,14 @@ func (p *Provider) GetCR(ctx context.Context, owner, repo, number string) (*mode
 func (p *Provider) ListCRs(ctx context.Context, opts provider.ListCROptions) ([]*model.ChangeRequest, *int, error) {
 	page, perPage := provider.NormalizePageOpts(opts.Page, opts.PerPage)
 	listOpts := &gitee.PullRequestListOptions{
-		State:   gitee.String(mapCRStateForGitee(opts.State)),
 		Page:    gitee.Int(page),
 		PerPage: gitee.Int(perPage),
+	}
+	// 未指定状态 ⇒ State 保持 nil（#240）：go-querystring 只省略 nil 指针，
+	// gitee.String("") 非 nil 会让 wire 上出现 state=（平台按非法枚举拒绝
+	// 或过滤成全空），空 State 必须让 state 参数完全缺席。
+	if s := mapCRStateForGitee(opts.State); s != "" {
+		listOpts.State = gitee.String(s)
 	}
 	if opts.SourceBranch != "" {
 		listOpts.Head = gitee.String(opts.SourceBranch)

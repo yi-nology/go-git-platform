@@ -118,6 +118,11 @@ func EachBounded[T any](ctx context.Context, fetch PageFetch[T], maxPages int, f
 			prevFingerprint = nil
 		}
 		for _, item := range batch {
+			// 页内逐项检查取消：文档承诺 between items 取消被尊重，回调
+			// 触发的取消必须立刻停手而不是跑完整页（issue #265）。
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := fn(item); err != nil {
 				if oekiterrors.Is(err, ErrStopIteration) {
 					return nil

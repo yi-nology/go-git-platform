@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oekit/concurrency/retry/httpx"
@@ -27,12 +28,64 @@ func sanitizeURLError(err error) error {
 		if !errors.As(cur, &ue) {
 			break
 		}
-		if u, perr := url.Parse(ue.URL); perr == nil {
-			ue.URL = redactURL(*u)
-		}
+		ue.URL = redactURLString(ue.URL)
 		cur = ue.Err
 	}
 	return err
+}
+
+// redactURLString renders a raw URL string without credential-bearing query
+// parameters or userinfo. Parsing is attempted first (redactURL is the normal
+// path); when the string is too malformed to parse — exactly the shape that
+// reaches buildRequest's error path — it falls back to textual masking so
+// query tokens and userinfo passwords still never surface in error text
+// (issue #283).
+func redactURLString(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return redactURL(*u)
+	}
+	return redactMalformedURL(raw)
+}
+
+// redactMalformedURL masks query credentials and userinfo in a URL string that
+// url.Parse rejects. The query masking reuses redactRawQuery (fail-closed on
+// unparseable queries, sensitive keys masked even when duplicate/case-folded);
+// userinfo is masked textually in the scheme://[user[:pass]@]host form.
+func redactMalformedURL(raw string) string {
+	base, query := raw, ""
+	hasQuery := false
+	if i := strings.IndexByte(base, '?'); i >= 0 {
+		base, query = base[:i], base[i+1:]
+		hasQuery = true
+	}
+	if i := strings.Index(base, "://"); i >= 0 {
+		authStart := i + 3
+		rest := base[authStart:]
+		authEnd := strings.IndexByte(rest, '/')
+		if authEnd < 0 {
+			authEnd = len(rest)
+		}
+		authority := rest[:authEnd]
+		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+			userinfo, host := authority[:at], authority[at+1:]
+			masked := "***"
+			if colon := strings.IndexByte(userinfo, ':'); colon >= 0 {
+				masked = userinfo[:colon] + ":***"
+			}
+			base = base[:authStart] + masked + "@" + host + rest[authEnd:]
+		}
+	}
+	if !hasQuery {
+		return base
+	}
+	if rq, changed := redactRawQuery(query); changed {
+		query = rq
+	} else if query != "" {
+		// The URL itself failed to parse; fail closed on the query rather
+		// than risk emitting an unredacted credential.
+		query = "***"
+	}
+	return base + "?" + query
 }
 
 // NewStatusError builds an error for an HTTP response with status >= 400. The

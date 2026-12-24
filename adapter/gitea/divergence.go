@@ -22,6 +22,14 @@ var giteaDivergences = append(giteafamily.Divergences("Gitea"),
 		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowForcePushes", Kind: provider.DivergenceMapping,
 		Reason: "See CreateBranchProtection (issue #130).",
 	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "CreateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceMapping,
+		Reason: "Maps onto gitea's enable_deletion (modeled by gitea.dev/sdk v1.6.0): writes carry the toggle, reads map the same field back (issue #236).",
+	},
+	provider.Divergence{
+		Capability: "BranchProtectionManager", Method: "UpdateBranchProtection", Field: "opts.AllowDeletions", Kind: provider.DivergenceMapping,
+		Reason: "See CreateBranchProtection (enable_deletion).",
+	},
 	// 2026-12-06 扩展批次：EnforceAdmins 落到 gitea 的
 	// block_admin_merge_override（管理员不可绕过保护规则），读侧回填同一字段。
 	provider.Divergence{

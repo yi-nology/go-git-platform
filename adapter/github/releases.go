@@ -138,7 +138,19 @@ func (p *Provider) resolveReleaseID(ctx context.Context, op, owner, repo, tag st
 //     transport.DefaultTimeout,大归档必然被截断;signed URL 本就不该
 //     见 API token(followClient 无 auth 包装,同一 TLS 策略)。
 func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error) {
-	url, _, err := p.client.Repositories.GetArchiveLink(ctx, owner, repo, github.ArchiveFormat(format), &github.RepositoryContentGetOptions{Ref: ref}, 1)
+	// 统一格式词表（issue #238）：canonical 只有 zip / tar.gz，别名 zipball /
+	// tarball 折叠；GitHub 的 wire 词表恰是 zipball/tarball——直接把 canonical
+	// 字面量拼进 URL 会打 repos/{format}/{ref}（"zip"/"tar.gz" 实测 404）。
+	canonical, ok := backendutil.NormalizeArchiveFormat(format)
+	if !ok {
+		return nil, provider.Wrapf(model.PlatformGitHub, "GetArchive",
+			"unsupported archive format %q (want zip or tar.gz): %w", format, provider.ErrInvalidInput)
+	}
+	sdkFormat := "zipball"
+	if canonical == backendutil.ArchiveFormatTarGz {
+		sdkFormat = "tarball"
+	}
+	url, _, err := p.client.Repositories.GetArchiveLink(ctx, owner, repo, github.ArchiveFormat(sdkFormat), &github.RepositoryContentGetOptions{Ref: ref}, 1)
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "GetArchive", err)
 	}

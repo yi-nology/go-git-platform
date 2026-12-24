@@ -147,6 +147,35 @@ func TestEachHonorsMidIterationCancel(t *testing.T) {
 	}
 }
 
+// TestEachBoundedCancelBetweenItems 回归 issue #265：页内 item 循环每项
+// 前检查 ctx——回调触发的取消必须立刻停手，不得跑完同页剩余回调（文档
+// 承诺 "ctx cancellation between items ... is honored"）。
+func TestEachBoundedCancelBetweenItems(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var seen []int
+	fetches := 0
+	err := EachBounded(ctx, func(_ context.Context, _ int) ([]int, error) {
+		fetches++
+		return []int{1, 2, 3, 4, 5}, nil
+	}, 10, func(item int) error {
+		seen = append(seen, item)
+		if item == 1 {
+			cancel()
+		}
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if !slices.Equal(seen, []int{1}) {
+		t.Fatalf("seen = %v, want [1] (remaining same-page items must not run after cancel)", seen)
+	}
+	if fetches != 1 {
+		t.Fatalf("fetches = %d, want 1", fetches)
+	}
+}
+
 func TestCollect(t *testing.T) {
 	got, err := Collect(context.Background(), func(_ context.Context, page int) ([]int, error) {
 		if page == 2 {

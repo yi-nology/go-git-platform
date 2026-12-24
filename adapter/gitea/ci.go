@@ -15,11 +15,11 @@ import (
 // job log reader 拉尾部。一个 SHA 可有多个 run（每 workflow 一条）——
 // 按 workflowID 去重只取最新 run（首见即最新；mapping 分歧已登记）。
 func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha string) ([]model.JobLog, error) {
-	runs, _, err := p.client.Actions.ListRepoRuns(ctx, owner, repo, gitea.ListRepoActionsRunsOptions{
+	runs, resp, err := p.client.Actions.ListRepoRuns(ctx, owner, repo, gitea.ListRepoActionsRunsOptions{
 		HeadSHA: sha,
 	})
 	if err != nil {
-		return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", err)
+		return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", withStatus(err, resp))
 	}
 	seen := make(map[string]struct{}, len(runs.WorkflowRuns))
 	out := make([]model.JobLog, 0, 4)
@@ -32,9 +32,9 @@ func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha strin
 			continue
 		}
 		seen[wid] = struct{}{}
-		jobs, _, err := p.client.Actions.ListRepoJobsByRun(ctx, owner, repo, run.ID, gitea.ListRepoActionsJobsOptions{})
+		jobs, jobsResp, err := p.client.Actions.ListRepoJobsByRun(ctx, owner, repo, run.ID, gitea.ListRepoActionsJobsOptions{})
 		if err != nil {
-			return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", err)
+			return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", withStatus(err, jobsResp))
 		}
 		for _, job := range jobs.Jobs {
 			// canceled/skipped 是连带或未执行，不产生可归因日志；failure/

@@ -78,7 +78,7 @@ func New(cfg provider.Config) (provider.Provider, error) {
 		labelIDs: backendutil.NewIDCache(5 * time.Minute),
 		family: giteafamily.Family{Platform: model.PlatformGitea, EventIDPrefix: "gt", EventHeaders: []string{"X-Gitea-Event"}, EventDeliveryHeaders: []string{"X-Gitea-Delivery"}, PageSize: listPageSize,
 			CRPointersHaveReviewers: true, PRWireHasDraft: true},
-		ports: sdkPorts{c: client},
+		ports: sdkPorts{c: client, baseURL: baseURL, httpClient: httpClient},
 	}, nil
 }
 
