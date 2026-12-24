@@ -284,8 +284,11 @@ func readGitdirTarget(worktree string) (string, bool) {
 type MergeOptions struct {
 	// Message overrides the auto-generated merge commit message.
 	Message string
-	// Squash merges the branch as a single squashed change without
-	// recording merge ancestry.
+	// Squash applies the branch's changes to the working tree and index
+	// without recording merge ancestry, moving HEAD or creating a commit
+	// (git merge --squash semantics on both backends). The caller commits the
+	// staged result; it wins over the fast-forward path, so a fast-forwardable
+	// branch is still only staged when Squash is set.
 	Squash bool
 	// NoCommit performs the merge but leaves the result staged without
 	// committing.
@@ -453,15 +456,20 @@ const (
 
 // TreeEntry represents a file or directory in a git tree.
 type TreeEntry struct {
+	// Name is the entry's own (base) name — identical on both backends, in
+	// both flat and recursive listings (e.g. "guide.md" for docs/guide.md).
 	Name string
-	// Path is the full path relative to the repository root.
+	// Path is the full path relative to the repository root (e.g.
+	// "docs/guide.md"), including the GetTree dirPath prefix.
 	Path string
 	// Type is either TreeEntryFile or TreeEntryDir.
 	Type TreeEntryType
-	// Mode is the git file mode (e.g. "100644").
+	// Mode is the git file mode in git's 6-digit octal form (e.g. "100644",
+	// "100755", "120000", "040000") — identical on both backends.
 	Mode string
 	Hash string
-	// Size is the file size in bytes (populated for files in recursive mode).
+	// Size is the file size in bytes: populated for files in recursive mode
+	// on both backends, 0 otherwise.
 	Size int64
 }
 

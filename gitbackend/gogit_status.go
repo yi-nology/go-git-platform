@@ -119,7 +119,7 @@ func (b *GoGitBackend) Diff(ctx context.Context, repoPath string, opts DiffOptio
 	// 旧实现返回 go-git 的**状态清单文本**（status.String()），既不是 patch
 	// 也看不到语义（issue #110）。
 	if opts.From == "" && opts.To == "" {
-		return worktreeDiffAgainstHead(repo, repoPath)
+		return worktreeDiffAgainstHead(repo, repoPath, opts.Paths)
 	}
 	// 单边 From/To 意图不可判，与 native 一致显式报错
 	if opts.From == "" || opts.To == "" {
@@ -163,6 +163,12 @@ func (b *GoGitBackend) Diff(ctx context.Context, repoPath string, opts DiffOptio
 
 	var result strings.Builder
 	for _, change := range changes {
+		// Path scoping (DiffOptions.Paths) applies on both backends: the
+		// native backend passes the paths as git pathspecs, so the gogit
+		// backend must restrict the patch to the same paths (#228).
+		if !changeMatchesPaths(change, opts.Paths) {
+			continue
+		}
 		patch, err := change.Patch()
 		if err != nil {
 			continue
@@ -180,7 +186,7 @@ func (b *GoGitBackend) Diff(ctx context.Context, repoPath string, opts DiffOptio
 //   - 参与 diff 的路径 = index 跟踪的 ∪ HEAD 有而 index 已删的
 //     （rm --cached 的文件按删除呈现，磁盘上的同名未跟踪内容不参与）；
 //   - 新侧内容 = 磁盘内容（unstaged 修改可见），index 不跟踪 ⇒ 视作删除。
-func worktreeDiffAgainstHead(repo *git.Repository, repoPath string) (string, error) {
+func worktreeDiffAgainstHead(repo *git.Repository, repoPath string, diffPaths []string) (string, error) {
 	head, err := repo.Head()
 	if err != nil {
 		// 空仓库无 HEAD：native 的 `git diff HEAD` 在此同样失败
@@ -213,12 +219,13 @@ func worktreeDiffAgainstHead(repo *git.Repository, repoPath string) (string, err
 		return "", newGitError("Diff", repoPath, "", err)
 	}
 
-	// 参与 diff 的路径：index 跟踪 ∪ HEAD 存在（untracked 排除）
+	// 参与 diff 的路径：index 跟踪 ∪ HEAD 存在（untracked 排除），并按
+	// DiffOptions.Paths 收窄（与 native `git diff HEAD -- <paths>` 同口径）
 	paths := make([]string, 0, len(wtStatus))
 	for p := range wtStatus {
 		_, tracked := inIndex[p]
 		_, inHead := headTreeEntryOf(headTree, p)
-		if tracked || inHead {
+		if (tracked || inHead) && pathMatchesAnySpec(p, diffPaths) {
 			paths = append(paths, p)
 		}
 	}
@@ -242,6 +249,37 @@ func worktreeDiffAgainstHead(repo *git.Repository, repoPath string) (string, err
 		return "", newGitError("Diff", repoPath, "", err)
 	}
 	return out.String(), nil
+}
+
+// pathMatchesAnySpec reports whether path is covered by any entry of specs —
+// the plain-path subset of git pathspec matching the native backend's
+// `git diff -- <paths>` provides: a spec matches the path itself or a
+// directory containing it. An empty specs list matches everything; `.` and
+// `./` are treated as "no restriction".
+func pathMatchesAnySpec(path string, specs []string) bool {
+	if len(specs) == 0 {
+		return true
+	}
+	for _, raw := range specs {
+		spec := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "./"), "/")
+		if spec == "" || spec == "." {
+			return true
+		}
+		if path == spec || strings.HasPrefix(path, spec+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// changeMatchesPaths reports whether a tree diff entry touches any of specs.
+// Both sides of the change are considered so a rename matches when either its
+// old or its new path is requested.
+func changeMatchesPaths(change *object.Change, specs []string) bool {
+	if len(specs) == 0 {
+		return true
+	}
+	return pathMatchesAnySpec(change.From.Name, specs) || pathMatchesAnySpec(change.To.Name, specs)
 }
 
 // headTreeEntryOf 返回 HEAD 树中 path 的条目；不存在时 (nil, false)。

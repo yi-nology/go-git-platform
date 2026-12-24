@@ -62,7 +62,7 @@ func TestGoGit_GetTree(t *testing.T) {
 	if docs == nil || docs.Type != TreeEntryDir {
 		t.Errorf("expected a docs directory entry, got %+v", entries)
 	}
-	if readme == nil || readme.Type != TreeEntryFile || readme.Mode != "0100644" {
+	if readme == nil || readme.Type != TreeEntryFile || readme.Mode != "100644" {
 		t.Errorf("expected a regular README.md entry, got %+v", entries)
 	}
 

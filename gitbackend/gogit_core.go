@@ -178,6 +178,12 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		refSpecs = []string{"refs/heads/" + branch + ":refs/heads/" + branch}
 	}
 
+	// ForceWithLease is per-ref: only the leased refspecs may overwrite the
+	// remote non-fast-forward. Setting go-git's global Force (which prefixes
+	// every refspec with "+") also force-pushed sibling refs that carry no
+	// lease — silently destroying remote commits. Lease coverage is expressed
+	// as a "+" on the matching refspecs instead (#222).
+	refSpecs = applyLeaseForce(refSpecs, opts.ForceWithLease)
 	rs := make([]config.RefSpec, 0, len(refSpecs))
 	for _, s := range refSpecs {
 		rs = append(rs, config.RefSpec(s))
@@ -254,8 +260,10 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		RefSpecs:   rs,
 		Auth:       am,
 		Progress:   opts.Progress,
-		// 条件推送隐含 force 语义(仅当旧值期望匹配才更新)。
-		Force:             opts.Force || len(opts.ForceWithLease) > 0,
+		// Force is the caller's explicit global force only. The per-ref lease
+		// force lives on the refspecs themselves (applyLeaseForce): blanket
+		// Force here would also overwrite refs that have no lease (#222).
+		Force:             opts.Force,
 		RequireRemoteRefs: requireRemoteRefs(opts.ForceWithLease),
 		InsecureSkipTLS:   insecure,
 	}
@@ -534,6 +542,51 @@ func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth Auth
 		return newGitError("TestConnection", "", "", err)
 	}
 	return nil
+}
+
+// applyLeaseForce prefixes "+" on refspecs whose destination is explicitly
+// covered by a ForceWithLease entry (same force semantics as native per-ref
+// --force-with-lease=<ref>:<sha>). Refspecs for unleased destinations keep
+// their fast-forward rule, and wildcard refspecs are never force-prefixed:
+// a lease on one ref must not grant force over every sibling it matches
+// (fail-safe: the wildcard push stays fast-forward-only, #222).
+func applyLeaseForce(refSpecs []string, lease map[string]string) []string {
+	if len(lease) == 0 {
+		return refSpecs
+	}
+	out := make([]string, 0, len(refSpecs))
+	for _, raw := range refSpecs {
+		spec := strings.TrimPrefix(raw, "+")
+		if leaseCoversRefSpec(spec, lease) {
+			out = append(out, "+"+spec)
+			continue
+		}
+		out = append(out, raw)
+	}
+	return out
+}
+
+// leaseCoversRefSpec reports whether spec's destination ref is a key of lease.
+// Deletions (:dst) and wildcard specs are never lease-forced. Short
+// destinations are matched against the refs/heads/ and refs/tags/ namespaces
+// (lease keys are always full refs/ names).
+func leaseCoversRefSpec(spec string, lease map[string]string) bool {
+	if spec == "" || strings.Contains(spec, "*") {
+		return false
+	}
+	src, dst, ok := strings.Cut(spec, ":")
+	if !ok {
+		src, dst = spec, spec
+	}
+	if src == "" || dst == "" {
+		return false
+	}
+	for _, cand := range []string{dst, "refs/heads/" + dst, "refs/tags/" + dst} {
+		if _, leased := lease[cand]; leased {
+			return true
+		}
+	}
+	return false
 }
 
 // requireRemoteRefs 把「远端 ref → 期望 SHA」转成 go-git 的

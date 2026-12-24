@@ -168,6 +168,15 @@ func startTestSSHServer(t *testing.T) (addr string, fingerprint string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	addr = startTestSSHServerWithSigner(t, signer)
+	return addr, ssh.FingerprintSHA256(signer.PublicKey())
+}
+
+// startTestSSHServerWithSigner is startTestSSHServer with a caller-supplied
+// host key, so several listeners can share one key (same-host multi-port
+// pinning tests).
+func startTestSSHServerWithSigner(t *testing.T, signer ssh.Signer) string {
+	t.Helper()
 	// NoClientAuth：keyscan 只做 KEX 取主机密钥、不做用户认证；
 	// 服务端不配认证方式会在握手期直接断连（实测）
 	cfg := &ssh.ServerConfig{NoClientAuth: true}
@@ -201,7 +210,7 @@ func startTestSSHServer(t *testing.T) (addr string, fingerprint string) {
 		}
 	}()
 
-	return ln.Addr().String(), ssh.FingerprintSHA256(signer.PublicKey())
+	return ln.Addr().String()
 }
 
 func TestResolveSSHPin_EndToEndWithKeyScan(t *testing.T) {
@@ -226,8 +235,13 @@ func TestResolveSSHPin_EndToEndWithKeyScan(t *testing.T) {
 		}
 		defer cleanup()
 
-		if out.HostKeyFingerprint != "" {
-			t.Fatalf("fingerprint should be rewritten to KnownHostsPath, got %+v", out)
+		// 指纹信号保留（与 KnownHostsPath 并存）：sshHostKeyArgs 据此走
+		// StrictHostKeyChecking=yes（fail-closed），而不是降级 accept-new。
+		if out.HostKeyFingerprint != auth.HostKeyFingerprint {
+			t.Fatalf("fingerprint must be kept alongside KnownHostsPath, got %+v", out)
+		}
+		if args := sshHostKeyArgs(out); !strings.Contains(args, "StrictHostKeyChecking=yes") {
+			t.Fatalf("pin-derived known_hosts must be fail-closed (StrictHostKeyChecking=yes), got %q", args)
 		}
 		data, err := os.ReadFile(out.KnownHostsPath)
 		if err != nil {

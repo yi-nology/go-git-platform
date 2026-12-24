@@ -123,17 +123,29 @@ func TestGoGit_Merge_NoCommitLeavesStaged(t *testing.T) {
 	}
 }
 
-func TestGoGit_Merge_SquashSingleParent(t *testing.T) {
+// TestGoGit_Merge_SquashStagesWithoutCommit pins git merge --squash
+// semantics (#226): HEAD does not move, no commit is created, and the merged
+// changes stay staged for the caller to commit.
+func TestGoGit_Merge_SquashStagesWithoutCommit(t *testing.T) {
 	b := newTestGoGitBackend(t)
 	repo := divergedRepo(t)
-	featureTip := gitOutput(t, repo, "rev-parse", "feature")
+	before := headHash(t, repo)
 
 	if err := b.Merge(context.Background(), repo, "feature", MergeOptions{Squash: true}); err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	parents := gitOutput(t, repo, "log", "-1", "--pretty=%P")
-	if strings.Contains(parents, featureTip) || len(strings.Fields(parents)) != 1 {
-		t.Errorf("squash merge must record a single parent excluding %s, parents = %q", featureTip, parents)
+	if after := headHash(t, repo); after != before {
+		t.Errorf("squash merge must not move HEAD (%s → %s)", before, after)
+	}
+	if got := gitOutput(t, repo, "log", "-1", "--pretty=%s"); got != "main work" {
+		t.Errorf("squash merge must not create a commit, tip message = %q", got)
+	}
+	staged := gitOutput(t, repo, "diff", "--cached", "--name-only")
+	if !strings.Contains(staged, "feature-only.txt") {
+		t.Errorf("expected feature-only.txt staged, got %q", staged)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "feature-only.txt")); err != nil {
+		t.Errorf("expected feature-only.txt in the worktree: %v", err)
 	}
 }
 
