@@ -241,6 +241,13 @@ func (b *NativeGitBackend) runGitEnvText(ctx context.Context, repoPath string, a
 		return "", "", cerr
 	}
 
+	// 强制 git 以 C locale 输出（#259）：错误哨兵分类依赖英文 stderr 子串
+	// （"not found"/"already exists"/"does not exist"/"used by worktree"…），
+	// gettext 本地化会改写这些消息导致哨兵丢失。追加在继承环境之后覆盖
+	// 父进程的 LANG/LC_ALL/LANGUAGE（exec.Cmd 重复键取末值）；对 git output
+	// 的 --format/porcelain 等结构化输出无影响。
+	cmd.Env = append(cmd.Env, "LC_ALL=C", "LANGUAGE=C")
+
 	if len(extraEnv) > 0 {
 		// 追加而非替换：保留 configureAuth 注入的凭证/SSH 环境
 		cmd.Env = append(cmd.Env, extraEnv...)

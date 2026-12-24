@@ -496,7 +496,13 @@ func (b *GoGitBackend) CherryPick(ctx context.Context, repoPath, commitHash stri
 		return err
 	}
 
-	commit, err := repo.CommitObject(plumbing.NewHash(commitHash))
+	// rev 统一走 resolveRev（#258）：与 native `git cherry-pick -- <rev>`
+	// 对齐，HEAD/分支名/短 SHA 均可解析。
+	pickHash, err := resolveRev(repo, commitHash)
+	if err != nil {
+		return newGitError("CherryPick", repoPath, "", err)
+	}
+	commit, err := repo.CommitObject(pickHash)
 	if err != nil {
 		return newGitError("CherryPick", repoPath, "", err)
 	}
@@ -563,6 +569,12 @@ func (b *GoGitBackend) CherryPick(ctx context.Context, repoPath, commitHash stri
 func rebaseStateDir(repoPath string) string {
 	return filepath.Join(repoPath, ".git", "rebase-merge")
 }
+
+// errInvalidRebaseState marks a rebase-merge state whose numeric files are
+// unparseable or out of range relative to the commits rebuilt from orig-head.
+// RebaseContinue fails loudly on it and leaves the state directory intact
+// (#261: the old code silently skipped the commit/replay and reported success).
+var errInvalidRebaseState = oekiterrors.New("invalid rebase state")
 
 // rebaseStateFile reads a trimmed string from a rebase state file.
 func rebaseStateFile(repoPath, name string) (string, error) {
@@ -802,8 +814,16 @@ func (b *GoGitBackend) RebaseContinue(ctx context.Context, repoPath string) erro
 		return newGitError("RebaseContinue", repoPath, "", err)
 	}
 
-	msgnum, _ := strconv.Atoi(msgnumStr)
-	end, _ := strconv.Atoi(endStr)
+	// 解析失败必须显式失败（旧实现丢弃错误 ⇒ 0/0 静默空转成功并清状态，
+	// #261）。错误保留 strconv 的 cause，同时命中 errInvalidRebaseState。
+	msgnum, err := strconv.Atoi(msgnumStr)
+	if err != nil {
+		return newGitError("RebaseContinue", repoPath, "", oekiterrors.Newf("%w: msgnum %q: %w", errInvalidRebaseState, msgnumStr, err))
+	}
+	end, err := strconv.Atoi(endStr)
+	if err != nil {
+		return newGitError("RebaseContinue", repoPath, "", oekiterrors.Newf("%w: end %q: %w", errInvalidRebaseState, endStr, err))
+	}
 
 	// Get the full list of commits to replay: the ORIGINAL branch's commits
 	// since it diverged from onto — the same set Rebase planned (its `end`
@@ -818,6 +838,15 @@ func (b *GoGitBackend) RebaseContinue(ctx context.Context, repoPath string) erro
 		return newGitError("RebaseContinue", repoPath, "", err)
 	}
 
+	// 状态必须与重建的重放列表一致（#261）：msgnum 指向当前待提交/回放的
+	// 提交下标（0 <= msgnum < len(commits)），end 是 Rebase 规划的提交总数
+	// （== len(commits)）。越界或不一致时 fail-loud 并保留状态目录——旧实现
+	// 在 msgnum >= len(commits) 时让提交分支与回放环双双跳过，随后清掉状态
+	// 并报成功，剩余提交被静默丢弃。
+	if len(commits) == 0 || msgnum < 0 || msgnum >= len(commits) || end != len(commits) {
+		return newGitError("RebaseContinue", repoPath, "", oekiterrors.Wrap(errInvalidRebaseState, "rebase state out of range", "msgnum", msgnum, "end", end, "commits", len(commits)))
+	}
+
 	// If the working tree is dirty the user has resolved conflicts — commit them.
 	wt, err := repo.Worktree()
 	if err != nil {
@@ -827,7 +856,8 @@ func (b *GoGitBackend) RebaseContinue(ctx context.Context, repoPath string) erro
 	if err != nil {
 		return newGitError("RebaseContinue", repoPath, "", err)
 	}
-	if !status.IsClean() && msgnum < len(commits) {
+	if !status.IsClean() {
+		// msgnum 已在本函数上方的越界校验里确定落在 [0, len(commits)) 内。
 		ci := commits[msgnum]
 		commit, err := repo.CommitObject(plumbing.NewHash(ci.Hash))
 		if err != nil {
@@ -873,7 +903,13 @@ func (b *GoGitBackend) GetCommit(ctx context.Context, repoPath, hashStr string) 
 	if err != nil {
 		return nil, err
 	}
-	commit, err := repo.CommitObject(plumbing.NewHash(hashStr))
+	// rev 统一走 resolveRev（#258）：plumbing.NewHash 会把 "HEAD"/分支名/
+	// 短 SHA 盲解成垃圾 hash，而 native 的 `git log -1 <rev>` 接受任意 rev。
+	hash, err := resolveRev(repo, hashStr)
+	if err != nil {
+		return nil, newGitError("GetCommit", repoPath, "", err)
+	}
+	commit, err := repo.CommitObject(hash)
 	if err != nil {
 		return nil, newGitError("GetCommit", repoPath, "", err)
 	}

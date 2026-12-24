@@ -84,8 +84,10 @@ func (b *NativeGitBackend) DeleteBranch(ctx context.Context, repoPath, branch st
 		switch {
 		case strings.Contains(stderr, "not found"):
 			return newGitError("DeleteBranch", repoPath, stderr, ErrBranchNotFound)
-		case strings.Contains(stderr, "checked out"):
-			// Checked out in another worktree.
+		case strings.Contains(stderr, "checked out"), strings.Contains(stderr, "used by worktree"):
+			// Checked out in another worktree. Git >= 2.30 says "used by
+			// worktree at ..."; older releases say "checked out at ...".
+			// Both spellings map to the same sentinel (#259).
 			return newGitError("DeleteBranch", repoPath, stderr, ErrBranchInUse)
 		default:
 			return newGitError("DeleteBranch", repoPath, stderr, err)
@@ -149,9 +151,12 @@ func (b *NativeGitBackend) ListBranches(ctx context.Context, repoPath string) ([
 	// would make remote-ness undetectable.
 	// 字段分隔用 TAB，subject 置于末位吸收其内可能出现的分隔符（同
 	// GetTagList；refname/hash/date 等字段按 git 规则不含 TAB）。
+	// Hash 取全量 %(objectname)（40 位），Email 取 %(authoremail:trim)
+	// 去掉尖括号——与 gogit 后端同口径（#257；旧实现短 hash + 带尖括号
+	// Email 造成跨后端字段分裂）。
 	stdout, stderr, err := b.runGit(ctx, repoPath, []string{
 		"branch", "-a",
-		"--format=%(refname)\t%(refname:short)\t%(objectname:short)\t%(HEAD)\t%(upstream:short)\t%(authorname)\t%(authoremail)\t%(authordate:iso-strict)\t%(subject)",
+		"--format=%(refname)\t%(refname:short)\t%(objectname)\t%(HEAD)\t%(upstream:short)\t%(authorname)\t%(authoremail:trim)\t%(authordate:iso-strict)\t%(subject)",
 	}, AuthConfig{})
 	if err != nil {
 		return nil, newGitError("ListBranches", repoPath, stderr, err)

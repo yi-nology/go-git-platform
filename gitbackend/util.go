@@ -1,6 +1,9 @@
 package gitbackend
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // isCommitSHA reports whether s looks like a full 40-character git object SHA.
 // It is shared by both backends.
@@ -35,6 +38,11 @@ func mergeInsecure(auth AuthConfig, insecure bool) AuthConfig {
 // DeletedBranch. NewBranches/UpdatedBranch/DeletedBranch carry short names
 // (after the refs/remotes/<remote>/ or refs/tags/ prefix); FetchedRefs keeps
 // the full refname of every ref the fetch created or moved.
+//
+// Every result slice is sorted lexicographically before returning: before/after
+// are Go maps, so iterating them directly returned rows in a different random
+// order on every call (#260). The sort makes the output deterministic and
+// identical across the native and gogit backends.
 func diffFetchRefs(remote string, before, after map[string]string) *FetchResult {
 	remotePrefix := "refs/remotes/" + remote + "/"
 	tagsPrefix := "refs/tags/"
@@ -69,6 +77,13 @@ func diffFetchRefs(remote string, before, after map[string]string) *FetchResult 
 			result.DeletedBranch = append(result.DeletedBranch, strings.TrimPrefix(ref, remotePrefix))
 		}
 	}
+
+	// Deterministic order (#260): map iteration order is randomized.
+	slices.Sort(result.FetchedRefs)
+	slices.Sort(result.NewBranches)
+	slices.Sort(result.UpdatedBranch)
+	slices.Sort(result.DeletedBranch)
+	slices.Sort(result.NewTags)
 
 	return result
 }
