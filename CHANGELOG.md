@@ -4,6 +4,38 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.1] - 2026-12-25
+
+### Fixed
+
+- **gitbackend 八项跨后端行为分歧修复（#222–#229，PR #290）**：
+  - #222（P0）gogit 混合 ForceWithLease 不再打开全局 Force：PushOptions.Force
+    仅反映 opts.Force，lease 命中的目的 ref 才加 +，未 lease 的兄弟 ref
+    不再被强推覆盖；保留 RequireRemoteRefs 校验。
+  - #223 CreateBranch 空 ref 契约按 HEAD：native 端 ref 为空时省略该参数，
+    与 gogit 一致。
+  - #224 merge 历史下 gogit 提交遍历不再遇首个 merge-base 即 EOF 截断
+    （可达集合差 + preorder 排除集），GetCommitsBetween / AheadBehind /
+    Rebase 与 native 对齐。
+  - #225 SSH 指纹钉扎覆盖 pushurl 与同主机多端口：按 host 去重、读取全部
+    fetch/push URL、保留 HostKeyFingerprint（StrictHostKeyChecking=yes），
+    不再被 accept-new 降级绕过。
+  - #226 gogit Merge Squash 语义对齐 git merge --squash：快进分支也不移动
+    HEAD、仅应用并暂存改动；FFOnly 仅在非祖先时拒绝。
+  - #227 native ListRemoteBranches 只跳过 HEAD 符号行，名称含 HEAD 的分支
+    不再被误删。
+  - #228 gogit Diff（提交 diff 与工作区 diff）支持 DiffOptions.Paths 过滤。
+  - #229 GetTree recursive 跨后端统一：Path 带 dirPath 前缀、Mode 6 位八进制、
+    native 加 -l 解析 Size、Name 统一为 basename。
+- 新增 gitbackend/parity_regress_222_229_test.go（10 个测试函数，9 个跨后端
+  parity + 1 个 SSH 行为测试），并更新 3 条固定旧行为的既有测试。
+
+### Changed
+
+- oekit 依赖地板追平（pkg v0.89.1、concurrency/logx 等，PR #220/#221）。
+- 补齐 provider/transport/credential/gitbackend 导出辅助面冒烟与白盒覆盖。
+- mcp 子模块 require 抬到 SDK v1.20.0 + oekit 三行最新 + gitlab v3.70.1。
+
 ## [v1.20.0] - 2026-12-22
 
 ### Changed
