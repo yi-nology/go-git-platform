@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.2] - 2026-12-25
+
+### Fixed
+
+- **GitHub/GitCode/GitHub App 适配器 15 项缺陷修复（#252–#256、#270–#279，PR #293）**：
+  - #270（P0）GetFileContent 第二跳改走无鉴权 followClient，杜绝跨源凭据泄漏到
+    download_url 宿主。
+  - #271 convertHook 改为读取 config.url 作为回调地址，EnsureWebhook 幂等收敛，
+    不再对已有钩子重复建新钩子。
+  - #272 ListCRs 零值 State 下发 state=all，closed/merged 不再静默丢失。
+  - #273 UpdateBranchProtection 全量回填未建模保护项与 dismissal/bypass 限制。
+  - #274 显式 Contexts 清空回填的 Checks，使 contexts 权威。
+  - #275 push 全零 after 归一为 tag.deleted / branch.deleted。
+  - #276 AddCollaborator read/write→pull/push，空权限省略。
+  - #277 CreateReview 空 CommitID/Event 不落线。
+  - #278 InstallationTokenSource 发起者感知自身 ctx 取消，共享 mint 继续后台运行。
+  - #279 GetCRDiff 文件分页改走 backendutil.AllPages（页预算 + 无进展守卫）。
+  - #252 GitCode CreateReview 降级路径无成功写入时返回原始错误，ctx 取消不触发降级写。
+  - #253 GitCode ListIssues 透传 Sort/Direction 并移除失实 divergence 登记。
+  - #254 GitCode ListCommits 校验后按 UTC RFC3339 下发 Since/Until。
+  - #255 GitCode convertPullRequest 回退读取 pr.User 并更新 golden。
+  - #256 GitCode DeleteNote 改走 pulls 评论删除端点，与 CreateNote 资源族一致。
+- 同步更新 divergence 台账、provider 选项注释、契约/golden 夹具与回归测试。
+
 ## [v1.20.1] - 2026-12-25
 
 ### Fixed
