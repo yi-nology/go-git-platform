@@ -19,6 +19,7 @@ type captureProvider struct {
 
 	mu      sync.Mutex
 	commits provider.ListCommitsOptions
+	crs     provider.ListCROptions
 	cr      provider.UpdateCROptions
 	tm      provider.CreateRepoFromTemplateOptions
 	cur     *model.BranchProtection
@@ -31,6 +32,14 @@ func (c *captureProvider) ListCommits(_ context.Context, _, _ string, opts provi
 	c.commits = opts
 	c.mu.Unlock()
 	return []*model.CommitInfo{{SHA: "abc123"}}, nil
+}
+
+func (c *captureProvider) ListCRs(_ context.Context, opts provider.ListCROptions) ([]*model.ChangeRequest, *int, error) {
+	c.mu.Lock()
+	c.crs = opts
+	c.mu.Unlock()
+	n := 1
+	return []*model.ChangeRequest{{Number: "1", State: model.CRStateOpened}}, &n, nil
 }
 
 func (c *captureProvider) UpdateCR(_ context.Context, _, _, number string, opts provider.UpdateCROptions) (*model.ChangeRequest, error) {
@@ -103,6 +112,62 @@ func TestListCommits_OmittedPageNormalized(t *testing.T) {
 	}
 	if p.commits.PerPage != defaultPerPage {
 		t.Fatalf("ListCommits PerPage = %d, want %d", p.commits.PerPage, defaultPerPage)
+	}
+}
+
+// TestListCRs_StateNormalized pins issue #280: the tool schema documents
+// state="open" but the unified constant is model.CRStateOpened ("opened").
+// The raw token used to reach the backends, so GitLab/工蜂 sent an unknown
+// vocabulary word and GitHub/Gitea/Gitee/GitCode fell through to their
+// default (an unfiltered list, leaking closed/merged CRs into open-only
+// results). Both spellings must reach ListCROptions as CRStateOpened; the
+// other vocabulary words pass through unchanged.
+func TestListCRs_StateNormalized(t *testing.T) {
+	cases := []struct {
+		in   string
+		want model.CRState
+	}{
+		{"open", model.CRStateOpened},
+		{"opened", model.CRStateOpened},
+		{"closed", model.CRStateClosed},
+		{"merged", model.CRStateMerged},
+		{"all", model.CRState("all")},
+	}
+	for _, tc := range cases {
+		p := &captureProvider{}
+		sess := connect(t, p, Options{})
+		res, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "list_crs",
+			Arguments: map[string]any{"owner": "o", "repo": "r", "state": tc.in},
+		})
+		if err != nil {
+			t.Fatalf("state=%q: CallTool: %v", tc.in, err)
+		}
+		if res.IsError {
+			t.Fatalf("state=%q: unexpected tool error: %v", tc.in, res.Content)
+		}
+		p.mu.Lock()
+		got := p.crs.State
+		p.mu.Unlock()
+		if got != tc.want {
+			t.Errorf("ListCROptions.State for %q = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Omitted state must still mean "platform default" (no filter), not an
+	// accidental CRStateOpened.
+	p := &captureProvider{}
+	sess := connect(t, p, Options{})
+	if _, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "list_crs",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}); err != nil {
+		t.Fatalf("omitted state: CallTool: %v", err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.crs.State != "" {
+		t.Errorf("ListCROptions.State with omitted state = %q, want empty (platform default)", p.crs.State)
 	}
 }
 

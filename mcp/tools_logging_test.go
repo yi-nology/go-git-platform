@@ -269,6 +269,67 @@ func TestToolCallLogsOutcomePanic(t *testing.T) {
 	}
 }
 
+// TestToolCallPanicNotificationSanitized pins issue #287: the panic value
+// must not reach clients through the protocol log notification. The tool
+// result stays generic (TestToolPanicBecomesToolError) and the printable
+// panic value remains confined to the server ops log (the Info err kv here);
+// the client-facing notification carries only tool name + outcome.
+func TestToolCallPanicNotificationSanitized(t *testing.T) {
+	capt := &captureLogger{}
+	p := panickingProvider{fakeProvider{caps: provider.CapabilitySet{}}}
+
+	logCh := make(chan *mcp.LoggingMessageParams, 4) //nolint:staticcheck // deprecated (SEP-2577) channel — exercising it is the point
+	clientOpts := &mcp.ClientOptions{
+		LoggingMessageHandler: func(ctx context.Context, req *mcp.LoggingMessageRequest) { //nolint:staticcheck // see above
+			logCh <- req.Params
+		},
+	}
+	sess := connectWithClient(t, p, Options{Logger: capt}, clientOpts)
+
+	params := &mcp.CallToolParams{
+		Name:      "get_repo",
+		Arguments: map[string]any{"owner": "o", "repo": "r"},
+	}
+	params.SetMeta(map[string]any{mcp.MetaKeyLogLevel: "warning"}) //nolint:staticcheck // see above
+
+	res, err := sess.CallTool(context.Background(), params)
+	if err != nil {
+		t.Fatalf("CallTool: %v (panic escaped the handler wrap)", err)
+	}
+	if !res.IsError {
+		t.Fatalf("expected IsError tool result after panic, got success-shaped: %v", res.Content)
+	}
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok && strings.Contains(tc.Text, "boom") {
+			t.Fatalf("panic value leaked into the tool result: %q", tc.Text)
+		}
+	}
+
+	note := waitLogMessage(t, logCh)
+	if note.Level != "error" {
+		t.Errorf("notification level = %q, want error", note.Level)
+	}
+	data, ok := note.Data.(string)
+	if !ok || data == "" {
+		t.Fatalf("notification Data = %#v, want non-empty string", note.Data)
+	}
+	if data != "tool get_repo outcome="+outcomePanic {
+		t.Errorf("notification Data = %q, want %q (sanitized, no panic value)", data, "tool get_repo outcome="+outcomePanic)
+	}
+	if strings.Contains(data, "boom") {
+		t.Errorf("panic value leaked into the protocol log notification: %q", data)
+	}
+
+	// The ops log keeps the printable panic value for operators.
+	events := capt.eventsOf("info")
+	if len(events) != 1 {
+		t.Fatalf("want exactly one Info event per call, got %d: %+v", len(events), capt.all())
+	}
+	if got, _ := events[0].get("err").(string); got != "boom: platform response parser exploded" {
+		t.Errorf("ops log err = %q, want the printable panic value", got)
+	}
+}
+
 // TestMountedToolsetsContainsSelected pins the startup-log helper's positive
 // semantics: a selected toolset appears in MountedToolsets once a server
 // over it was built. (The underlying registry is process-global and

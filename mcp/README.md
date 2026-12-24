@@ -39,6 +39,8 @@ AI agent 可直接调用的工具面。
 - `list_crs` / `list_issues` 支持 `fields` 投影参数(复用
   [model/projection](../model/projection)),大列表只取
   `["number","title","head.ref"]` 这类字段,不再为 50 个 PR 烧掉整段上下文;
+- `list_crs` 的 `state` 接受 `open` / `opened` 两种写法,边界统一归一化为
+  统一词表的 `opened`(issue #280);`closed` / `merged` / `all` 原样下传;
 - 列表工具开放 `per_page` 参数(1–100,默认 30),与 `page` 配合翻页;
   省略 `page` 一律按第 1 页处理(不允许隐式全量行走);
 - `list_issues` 的 `count` 是**本页条数**(provider 契约不是平台总数);
@@ -111,7 +113,9 @@ provider/transport 事件桥(component 归因 `mcp-provider`);stdio 模式下
 日志走 stderr,不污染 JSON-RPC stdout。每次工具调用都会落一行结构化运维
 日志(`mcp tool call`:tool / duration_ms / outcome=ok|error|panic,
 失败附 err 文本;panic 另起一行 Error 附堆栈),outcome≠ok 时还会尽力
-向客户端的 MCP 日志通道(notifications/message)转发一条——该通道自
+向客户端的 MCP 日志通道(notifications/message)转发一条(panic 的转发
+只含 `tool <name> outcome=panic`,不回显 panic 值——可打印值仅进服务端
+运维日志;issue #287)——该通道自
 协议 2026-07-28 起已废弃:新协议会话需请求 `_meta` 带 logLevel、旧协议
 会话需先发 logging/setLevel,未订阅时服务端静默不发送,工具响应不受影响。
 

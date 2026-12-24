@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	oekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	"github.com/yi-nology/go-git-platform/adapter/tencentcode"
 	"github.com/yi-nology/go-git-platform/model"
@@ -339,14 +340,22 @@ type tcBlobOut struct {
 
 // truncateBlob converts one raw []byte payload into its tool-surface string:
 // payloads within the 64KiB budget pass through byte-identical, longer ones
-// are cut at the budget and suffixed with an explicit truncation marker that
-// names both the cap and the original total, so the model can tell a capped
-// read from a complete one (and re-fetch in slices if it needs the rest).
+// are cut at or before the budget and suffixed with an explicit truncation
+// marker that names both the cap and the original total, so the model can
+// tell a capped read from a complete one (and re-fetch in slices if it needs
+// the rest).
+//
+// The cut is rune-aligned: raw byte slicing split a multi-byte CJK/emoji rune
+// straddling the cutoff and emitted invalid UTF-8 in the model-facing content
+// (issue #281). stringx.TruncBytes is the same rune-aligned primitive
+// transport uses for its byte-budget truncation; the cut may land up to
+// three bytes below the cap to stay on a RuneStart boundary.
 func truncateBlob(b []byte) string {
 	if len(b) <= maxToolBlobBytes {
 		return string(b)
 	}
-	return string(b[:maxToolBlobBytes]) +
+	prefix, _ := stringx.TruncBytes(string(b), maxToolBlobBytes)
+	return prefix +
 		fmt.Sprintf("\n\n...[truncated at %d bytes, total %d]", maxToolBlobBytes, len(b))
 }
 
