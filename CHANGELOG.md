@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.4] - 2026-12-25
+
+### Fixed
+
+- **tencentcode/gitee/gitlab/provider/contracttest 跨后端 17 项缺陷修复（#241–#247、#249–#251、#262、#266–#268、#286、#288–#289，PR #302、#304–#307）**：
+  - tencentcode 4 项（PR #302）：#241 GetCodeReviewChangedFiles 兼容解析 zip 文件流（非 JSON）；
+    #242 ListCRs 客户端后过滤 SourceBranch/TargetBranch 并登记 Mapping；#243 GetRepoTree 支持
+    recursive 与全页翻页；#244 convertMR 映射 Assignee→Assignees。
+  - gitee 3 项（PR #304）：#245 AddDeployKey ReadOnly 登记 DivergenceIgnore；#246 convertIssue
+    映射 FinishedAt→ClosedAt；#247 convertProject 映射 Fork/Stars/Language（Archived 登记 Mapping）。
+  - gitlab 3 项（PR #306）：#249 禁用 go-gitlab 内建 retryablehttp 重试；#250 ListRepos(Owner)
+    增加用户命名空间回退并登记 Mapping；#251 分支保护不支持字段请求前返回 ErrNotImplemented
+    并登记 Ignore。
+  - provider 5 项（PR #307）：#262 walkErrorChain 对不可哈希接口字段防御不 panic；#266
+    DeriveOperationSupport 封闭枚举校验先于 OperationCapable 覆盖；#267 Wrap 保留内层
+    rateLimitedMarker 与恢复窗口；#268 修正 NormalizePageOpts 文档（超上限钳到 MaxPerPage）；
+    #289 新增 provider.ParseIssueLabels/NormalizeIssueLabels 统一七后端 ListIssuesOptions.Labels
+    解析并文档化。
+  - contracttest/CI 2 项（PR #305）：#286 CommitStatus 漂移分支补 return 防 nil 解引用 panic；
+    #288 GitHub/GitLab/Gitea ListFailedJobLogs 全量翻页（不再只取第一页）。
+
 ## [v1.20.3] - 2026-12-25
 
 ### Fixed
