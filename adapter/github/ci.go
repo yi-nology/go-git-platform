@@ -17,18 +17,27 @@ import (
 // workflow 文件一条）——按 workflowID 去重只取最新 run（runs 按 created
 // 倒序返回，首见即最新；mapping 分歧已登记）。
 func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha string) ([]model.JobLog, error) {
-	runs, _, err := p.client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &sdkgithub.ListWorkflowRunsOptions{
-		HeadSHA: sha,
-		ListOptions: sdkgithub.ListOptions{
-			PerPage: 100,
-		},
+	// 一个 SHA 的 run 数可超过单页 100 条（多 workflow × 反复重跑），逐页拉全
+	// 再按 workflow 去重，第二页之后的 run 不再丢失（issue #288）。
+	runs, err := backendutil.AllPages(func(page int) ([]*sdkgithub.WorkflowRun, error) {
+		resp, _, err := p.client.Actions.ListRepositoryWorkflowRuns(ctx, owner, repo, &sdkgithub.ListWorkflowRunsOptions{
+			HeadSHA: sha,
+			ListOptions: sdkgithub.ListOptions{
+				Page:    page,
+				PerPage: 100,
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resp.WorkflowRuns, nil
 	})
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "ListFailedJobLogs", err)
 	}
-	seen := make(map[int64]struct{}, len(runs.WorkflowRuns))
+	seen := make(map[int64]struct{}, len(runs))
 	out := make([]model.JobLog, 0, 4)
-	for _, run := range runs.WorkflowRuns {
+	for _, run := range runs {
 		if run == nil {
 			continue
 		}
@@ -49,14 +58,22 @@ func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha strin
 // failedJobsForRun collects the failed jobs of one workflow run, each with
 // the tail of its presigned log.
 func (p *Provider) failedJobsForRun(ctx context.Context, owner, repo string, run *sdkgithub.WorkflowRun) ([]model.JobLog, error) {
-	jobs, _, err := p.client.Actions.ListWorkflowJobs(ctx, owner, repo, run.GetID(), &sdkgithub.ListWorkflowJobsOptions{
-		ListOptions: sdkgithub.ListOptions{PerPage: 100},
+	// 大矩阵 run 的 job 数可超过单页 100 条，逐页拉全，第二页之后的失败
+	// job 不再丢失（issue #288）。
+	jobs, err := backendutil.AllPages(func(page int) ([]*sdkgithub.WorkflowJob, error) {
+		resp, _, err := p.client.Actions.ListWorkflowJobs(ctx, owner, repo, run.GetID(), &sdkgithub.ListWorkflowJobsOptions{
+			ListOptions: sdkgithub.ListOptions{Page: page, PerPage: 100},
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resp.Jobs, nil
 	})
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "ListFailedJobLogs", err)
 	}
 	out := make([]model.JobLog, 0, 2)
-	for _, job := range jobs.Jobs {
+	for _, job := range jobs {
 		// canceled/skipped 是连带或未执行，不产生可归因日志；failure/
 		// timed_out/startup_failure 是真失败（timed_out 跑挂了、startup_
 		// failure 是配置没跑起来，两种都要归因）。

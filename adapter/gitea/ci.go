@@ -15,15 +15,24 @@ import (
 // job log reader 拉尾部。一个 SHA 可有多个 run（每 workflow 一条）——
 // 按 workflowID 去重只取最新 run（首见即最新；mapping 分歧已登记）。
 func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha string) ([]model.JobLog, error) {
-	runs, resp, err := p.client.Actions.ListRepoRuns(ctx, owner, repo, gitea.ListRepoActionsRunsOptions{
-		HeadSHA: sha,
+	// 一个 SHA 的 run 数可超过单页（服务端 MAX_RESPONSE_ITEMS，默认 50 条），
+	// 逐页拉全再按 workflow path 去重（issue #288）。
+	runs, err := backendutil.AllPages(func(page int) ([]*gitea.ActionsWorkflowRun, error) {
+		runsResp, resp, err := p.client.Actions.ListRepoRuns(ctx, owner, repo, gitea.ListRepoActionsRunsOptions{
+			ListOptions: gitea.ListOptions{Page: page, PageSize: listPageSize},
+			HeadSHA:     sha,
+		})
+		if err != nil {
+			return nil, withStatus(err, resp)
+		}
+		return runsResp.WorkflowRuns, nil
 	})
 	if err != nil {
-		return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", withStatus(err, resp))
+		return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", err)
 	}
-	seen := make(map[string]struct{}, len(runs.WorkflowRuns))
+	seen := make(map[string]struct{}, len(runs))
 	out := make([]model.JobLog, 0, 4)
-	for _, run := range runs.WorkflowRuns {
+	for _, run := range runs {
 		if run == nil {
 			continue
 		}
@@ -32,11 +41,21 @@ func (p *Provider) ListFailedJobLogs(ctx context.Context, owner, repo, sha strin
 			continue
 		}
 		seen[wid] = struct{}{}
-		jobs, jobsResp, err := p.client.Actions.ListRepoJobsByRun(ctx, owner, repo, run.ID, gitea.ListRepoActionsJobsOptions{})
+		// 大矩阵 run 的 job 数可超过单页，逐页拉全，第二页之后的失败 job
+		// 不再丢失（issue #288）。
+		jobs, err := backendutil.AllPages(func(page int) ([]*gitea.ActionsWorkflowJob, error) {
+			jobsResp, resp, err := p.client.Actions.ListRepoJobsByRun(ctx, owner, repo, run.ID, gitea.ListRepoActionsJobsOptions{
+				ListOptions: gitea.ListOptions{Page: page, PageSize: listPageSize},
+			})
+			if err != nil {
+				return nil, withStatus(err, resp)
+			}
+			return jobsResp.Jobs, nil
+		})
 		if err != nil {
-			return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", withStatus(err, jobsResp))
+			return nil, provider.Wrap(model.PlatformGitea, "ListFailedJobLogs", err)
 		}
-		for _, job := range jobs.Jobs {
+		for _, job := range jobs {
 			// canceled/skipped 是连带或未执行，不产生可归因日志；failure/
 			// timed_out/startup_failure 是真失败（与 GitHub 后端口径一致）。
 			if !backendutil.IsFailedCIConclusion(job.Conclusion) {
