@@ -362,8 +362,10 @@ func TestAddCollaborator_PermissionMapping(t *testing.T) {
 	}
 }
 
-// TestCreateReview_OmitsEmptyCommitIDAndEvent (#277): omitempty only skips
-// nil pointers, so empty strings must leave the fields off the wire.
+// TestCreateReview_OmitsEmptyCommitIDAndEvent (#277/#317): omitempty only
+// skips nil pointers, so an empty CommitID must leave commit_id off the wire.
+// An empty Event maps to COMMENT (matching the gitea family): GitHub's
+// omitted-event default is PENDING, which creates an unsubmitted review.
 func TestCreateReview_OmitsEmptyCommitIDAndEvent(t *testing.T) {
 	var (
 		mu     sync.Mutex
@@ -388,7 +390,7 @@ func TestCreateReview_OmitsEmptyCommitIDAndEvent(t *testing.T) {
 	_, err := p.CreateReview(context.Background(), "owner", "repo", "1",
 		provider.CreateReviewOptions{Event: "APPROVE", Body: "LGTM"})
 	require.NoError(t, err)
-	// Explicit SHA + empty event: include commit_id, omit event.
+	// Explicit SHA + empty event: include commit_id, map event to COMMENT.
 	_, err = p.CreateReview(context.Background(), "owner", "repo", "1",
 		provider.CreateReviewOptions{CommitID: "abc123", Body: "LGTM"})
 	require.NoError(t, err)
@@ -402,8 +404,7 @@ func TestCreateReview_OmitsEmptyCommitIDAndEvent(t *testing.T) {
 	assert.Equal(t, "LGTM", bodies[0]["body"])
 
 	assert.Equal(t, "abc123", bodies[1]["commit_id"])
-	_, hasEvent := bodies[1]["event"]
-	assert.False(t, hasEvent, "empty Event must be omitted (body=%v)", bodies[1])
+	assert.Equal(t, "COMMENT", bodies[1]["event"], "empty Event must map to COMMENT, not be omitted into a PENDING review (body=%v)", bodies[1])
 }
 
 // TestGetCRDiff_PseudoPaginationStops (#279): a server that ignores the page

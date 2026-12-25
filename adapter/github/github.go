@@ -29,6 +29,7 @@ package github
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	oekiterrors "github.com/oekit/pkg/errors"
 
@@ -50,6 +51,10 @@ type Provider struct {
 	// carries no credentials and must honour SkipTLS so GHES self-signed
 	// deployments do not fail x509 on the second hop.
 	followClient *http.Client
+	// apiBase is the configured API base URL whose scheme+host+port define
+	// the same-origin download exception (issues #317/#319). Nil when the
+	// base URL cannot be parsed, which keeps the exception closed.
+	apiBase *url.URL
 }
 
 // New builds a GitHub Provider from the given config. It registers itself
@@ -61,8 +66,10 @@ func New(cfg provider.Config) (provider.Provider, error) {
 		logger = provider.NewNoopLogger()
 	}
 
-	transportClient := backendutil.NewTransportClient(cfg, backendutil.DefaultBaseURL(cfg.BaseURL, "https://api.github.com"), transport.AuthStyleBearer)
+	baseURL := backendutil.DefaultBaseURL(cfg.BaseURL, "https://api.github.com")
+	transportClient := backendutil.NewTransportClient(cfg, baseURL, transport.AuthStyleBearer)
 	httpClient := backendutil.SDKHTTPClient(transportClient, cfg.SkipTLS)
+	apiBase, _ := url.Parse(baseURL)
 
 	var ghClient *github.Client
 	if cfg.BaseURL == "" {
@@ -90,6 +97,7 @@ func New(cfg provider.Config) (provider.Provider, error) {
 		// but built on the same TLS policy as everything else so SkipTLS
 		// holds on the redirect hop too.
 		followClient: &http.Client{Transport: backendutil.HTTPTransport(cfg.SkipTLS)},
+		apiBase:      apiBase,
 	}, nil
 }
 

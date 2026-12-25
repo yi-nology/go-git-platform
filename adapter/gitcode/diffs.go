@@ -68,10 +68,16 @@ func (p *Provider) CreateNote(ctx context.Context, owner, repo, number, body str
 
 // DeleteNote implements provider.DiffManager. The note itself is addressed
 // by its numeric platform ID; the change-request number is only validated,
-// as GitCode's delete-comment endpoint does not take it. CreateNote creates
-// through the pull-request comment route (POST .../pulls/{n}/comments), so
-// deletion addresses the same resource family (DELETE .../pulls/comments/{id})
-// rather than the issues comment route (issue #256).
+// as GitCode's delete-comment endpoints do not take it.
+//
+// 两族删除(issue #256 回退恢复):CreateNote 写的是 pulls 评论族
+// (POST .../pulls/{n}/comments),因此先删同一资源族
+// (DELETE .../pulls/comments/{id});但 GitCode 历史上还有独立的 issues
+// 评论族(DELETE .../issues/comments/{id}),两族 ID 空间是否分离未实证。
+// pulls 族真 404(gitcode.IsNotFound)说明 note 可能属于 issues 族(如
+// CreateIssueComment 以 PR 号创建的评论),此时回退 issues 族一次;非 404
+// (401/403/5xx 等)不回退,原样归类返回,避免把认证或服务端故障掩盖成
+// 第二请求。两族都 404 时返回可分类的 NotFound(provider.IsNotFound)。
 func (p *Provider) DeleteNote(ctx context.Context, owner, repo, number, noteID string) error {
 	if _, err := backendutil.ParsePRNumber(model.PlatformGitCode, "DeleteNote", number); err != nil {
 		return err
@@ -80,9 +86,15 @@ func (p *Provider) DeleteNote(ctx context.Context, owner, repo, number, noteID s
 	if err != nil {
 		return provider.Wrap(model.PlatformGitCode, "DeleteNote", err)
 	}
-	err = p.client.DeletePullRequestComment(ctx, owner, repo, strconv.FormatInt(id, 10))
-	if err != nil {
-		return provider.Wrap(model.PlatformGitCode, "DeleteNote", err)
+	pullErr := p.client.DeletePullRequestComment(ctx, owner, repo, strconv.FormatInt(id, 10))
+	if pullErr == nil {
+		return nil
+	}
+	if !gitcode.IsNotFound(pullErr) {
+		return provider.Wrap(model.PlatformGitCode, "DeleteNote", pullErr)
+	}
+	if issueErr := p.client.DeleteIssueComment(ctx, owner, repo, id); issueErr != nil {
+		return provider.Wrap(model.PlatformGitCode, "DeleteNote", issueErr)
 	}
 	return nil
 }

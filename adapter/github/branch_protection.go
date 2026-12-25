@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/url"
 	"slices"
 
 	"github.com/google/go-github/v93/github"
@@ -60,7 +63,7 @@ func (p *Provider) CreateBranchProtection(ctx context.Context, owner, repo strin
 	} else if opts.RequiredStatusChecks {
 		req.RequiredStatusChecks = &github.RequiredStatusChecks{Strict: true}
 	}
-	protection, _, err := p.client.Repositories.UpdateBranchProtection(ctx, owner, repo, opts.BranchName, req)
+	protection, err := p.putBranchProtection(ctx, owner, repo, opts.BranchName, req)
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "CreateBranchProtection", err)
 	}
@@ -116,7 +119,7 @@ func (p *Provider) UpdateBranchProtection(ctx context.Context, owner, repo, bran
 	}
 	req := backfillProtectionRequest(current)
 	applyProtectionOverrides(req, current, opts)
-	protection, _, err := p.client.Repositories.UpdateBranchProtection(ctx, owner, repo, branch, req)
+	protection, err := p.putBranchProtection(ctx, owner, repo, branch, req)
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "UpdateBranchProtection", err)
 	}
@@ -187,9 +190,49 @@ func appSlugsOf(apps []*github.App) []string {
 	return out
 }
 
+// restrictionsPresent reports whether at least one of the three entity
+// lists is populated. An all-empty restriction object must be omitted from
+// the PUT body: GitHub requires dismissal_restrictions (and the other
+// restriction objects) to be absent for personal repositories, and an empty
+// object sent there risks 422 (issue #316).
+func restrictionsPresent(users, teams, apps []string) bool {
+	return len(users) > 0 || len(teams) > 0 || len(apps) > 0
+}
+
+// protectionRequestWire shadows ProtectionRequest.Restrictions with an
+// omitempty JSON tag. go-github tags the field `json:"restrictions"` without
+// omitempty, so a nil pointer would still marshal as "restrictions": null;
+// the issue-#316 contract is that an all-empty restrictions object is absent
+// from the wire. Embedded fields keep their original JSON tags/values.
+type protectionRequestWire struct {
+	*github.ProtectionRequest
+	Restrictions *github.BranchRestrictionsRequest `json:"restrictions,omitempty"`
+}
+
+// putBranchProtection issues the create-or-replace protection PUT with the
+// wire body assembled from protectionRequestWire, preserving the SDK's URL
+// shape and preview Accept header. It replaces
+// Repositories.UpdateBranchProtection because the SDK cannot omit an empty
+// top-level restrictions object (issue #316).
+func (p *Provider) putBranchProtection(ctx context.Context, owner, repo, branch string, req *github.ProtectionRequest) (*github.Protection, error) {
+	body := protectionRequestWire{ProtectionRequest: req, Restrictions: req.Restrictions}
+	u := fmt.Sprintf("repos/%v/%v/branches/%v/protection", owner, repo, url.PathEscape(branch))
+	httpReq, err := p.client.NewRequest(ctx, http.MethodPut, u, body)
+	if err != nil {
+		return nil, err
+	}
+	// Same preview media type the SDK's UpdateBranchProtection sends.
+	httpReq.Header.Set("Accept", "application/vnd.github.luke-cage-preview+json")
+	var protection *github.Protection
+	if _, err := p.client.Do(httpReq, &protection); err != nil {
+		return nil, err
+	}
+	return protection, nil
+}
+
 // backfillProtectionRequest builds the full-replacement ProtectionRequest
 // from the current protection, carrying every setting go-github models so an
-// update only overrides what the caller supplied (issues #74/#171/#273).
+// update only overrides what the caller supplied (issues #74/#171/#273/#316).
 func backfillProtectionRequest(current *github.Protection) *github.ProtectionRequest {
 	req := &github.ProtectionRequest{
 		EnforceAdmins: current.EnforceAdmins.GetEnabled(),
@@ -209,20 +252,7 @@ func backfillProtectionRequest(current *github.Protection) *github.ProtectionReq
 			RequiredApprovingReviewCount: cur.RequiredApprovingReviewCount,
 			RequireLastPushApproval:      new(cur.RequireLastPushApproval),
 		}
-		if d := cur.DismissalRestrictions; d != nil {
-			rpr.DismissalRestrictionsRequest = &github.DismissalRestrictionsRequest{
-				Users: strSlicePtr(loginsOf(d.Users)),
-				Teams: strSlicePtr(slugsOf(d.Teams)),
-				Apps:  strSlicePtr(appSlugsOf(d.Apps)),
-			}
-		}
-		if b := cur.BypassPullRequestAllowances; b != nil {
-			rpr.BypassPullRequestAllowancesRequest = &github.BypassPullRequestAllowancesRequest{
-				Users: loginsOf(b.Users),
-				Teams: slugsOf(b.Teams),
-				Apps:  appSlugsOf(b.Apps),
-			}
-		}
+		backfillReviewRestrictions(rpr, cur)
 		req.RequiredPullRequestReviews = rpr
 	}
 	// Carry over the remaining protection toggles modelled by go-github;
@@ -250,13 +280,49 @@ func backfillProtectionRequest(current *github.Protection) *github.ProtectionReq
 		req.AllowDeletions = new(current.AllowDeletions.Enabled)
 	}
 	if current.Restrictions != nil {
-		req.Restrictions = &github.BranchRestrictionsRequest{
-			Users: loginsOf(current.Restrictions.Users),
-			Teams: slugsOf(current.Restrictions.Teams),
-			Apps:  appSlugsOf(current.Restrictions.Apps),
-		}
+		req.Restrictions = branchRestrictionsRequest(current.Restrictions)
 	}
 	return req
+}
+
+// backfillReviewRestrictions carries the PR-review dismissal and bypass
+// restriction objects onto rpr unless all of their lists are empty (issue
+// #316): GitHub requires those objects to be omitted when empty.
+func backfillReviewRestrictions(rpr *github.PullRequestReviewsEnforcementRequest, cur *github.PullRequestReviewsEnforcement) {
+	if d := cur.DismissalRestrictions; d != nil {
+		users, teams, apps := loginsOf(d.Users), slugsOf(d.Teams), appSlugsOf(d.Apps)
+		if restrictionsPresent(users, teams, apps) {
+			rpr.DismissalRestrictionsRequest = &github.DismissalRestrictionsRequest{
+				Users: strSlicePtr(users),
+				Teams: strSlicePtr(teams),
+				Apps:  strSlicePtr(apps),
+			}
+		}
+	}
+	if b := cur.BypassPullRequestAllowances; b != nil {
+		users, teams, apps := loginsOf(b.Users), slugsOf(b.Teams), appSlugsOf(b.Apps)
+		if restrictionsPresent(users, teams, apps) {
+			rpr.BypassPullRequestAllowancesRequest = &github.BypassPullRequestAllowancesRequest{
+				Users: users,
+				Teams: teams,
+				Apps:  apps,
+			}
+		}
+	}
+}
+
+// branchRestrictionsRequest projects the current push/merge restrictions onto
+// the PUT request object, or nil when every list is empty (issue #316).
+func branchRestrictionsRequest(cur *github.BranchRestrictions) *github.BranchRestrictionsRequest {
+	users, teams, apps := loginsOf(cur.Users), slugsOf(cur.Teams), appSlugsOf(cur.Apps)
+	if !restrictionsPresent(users, teams, apps) {
+		return nil
+	}
+	return &github.BranchRestrictionsRequest{
+		Users: users,
+		Teams: teams,
+		Apps:  apps,
+	}
 }
 
 // applyProtectionOverrides 把 opts 的显式非 nil 值覆盖到已按 current

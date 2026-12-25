@@ -151,6 +151,11 @@ type DiscussionOptions struct {
 }
 
 // CreateReviewOptions contains options for creating a review.
+//
+// Event 评审动作（APPROVE / REQUEST_CHANGES / COMMENT）；统一契约：空值
+// 表示发布为 COMMENT（评审不得停留在未提交的 PENDING）。GitHub 缺省 event
+// 会创建未提交的 PENDING 评审（issue #317），故 GitHub 适配器把空值映射为
+// COMMENT，与 gitea 族一致。
 type CreateReviewOptions struct {
 	CommitID string                `json:"commit_id,omitempty"`
 	Event    string                `json:"event,omitempty"`
@@ -338,7 +343,8 @@ type ListIssuesOptions struct {
 	// 支持情况(逐后端登记在各自的 divergence 账本里):
 	//   - GitHub:支持(sort + direction);
 	//   - GitLab:支持(order_by=created_at|updated_at + sort=asc|desc);
-	//   - GitCode:支持(sort + direction,go-gitcode v0.18.0 起);
+	//   - GitCode:文档词表仅 created/updated(go-gitcode v0.18.0 起透传
+	//     sort + direction,其他取值未实证,见 divergence 账本);
 	//   - Gitee / Gitea / Forgejo / 工蜂:当前 SDK 不暴露(或词表无法确证)
 	//     ⇒ 传入被忽略(调用方需自己兜底,见 core 的增量采集)。
 	Sort string `json:"sort,omitempty"`
