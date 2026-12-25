@@ -123,7 +123,12 @@ type PushOptions struct {
 	// Remote is the remote name to push to (e.g. "origin").
 	Remote string
 	// RefSpecs are the refs to push (e.g. "refs/heads/main:refs/heads/main").
-	// Ignored when Mirror is true.
+	// Ignored when Mirror is true. When ForceWithLease is set, the gogit
+	// backend expands wildcard specs (refs/heads/*:refs/heads/*) and specs
+	// with an implicit destination (refs/heads/a) against the local refs so
+	// the leased destinations can be force-updated while every unleased
+	// sibling stays fast-forward-only (native does the same through
+	// --force-with-lease=<ref>:<sha>).
 	RefSpecs []string
 	// Force forces the push (overwrites remote refs).
 	Force bool
@@ -308,7 +313,16 @@ type DiffOptions struct {
 	From string
 	// To is the ending commit SHA.
 	To string
-	// Paths restricts the diff to the given paths (optional).
+	// Paths restricts the diff to the given paths (optional). The subset both
+	// backends evaluate identically is literal repo-relative paths and
+	// directory prefixes (a spec matches the path itself or anything under
+	// it; "." and "./" mean no restriction). The native backend forwards
+	// Paths to `git diff -- <paths>` and so also evaluates full git pathspec
+	// syntax — pathspec magic (a leading ":", e.g. ":(glob)*.go") and glob
+	// metacharacters ("*", "?", "["). The gogit backend cannot evaluate
+	// those: instead of silently returning an empty patch it fails with an
+	// error wrapping ErrPathspecUnsupported. Use the native backend when glob
+	// or magic pathspecs are required.
 	Paths []string
 }
 

@@ -51,6 +51,13 @@ var (
 	// go-git v5 的 PushOptions 没有 dry-run 能力。fail-closed,绝不把
 	// DryRun 请求静默执行成真实推送。
 	ErrDryRunUnsupported = oekiterrors.New("dry-run push is not supported by the gogit backend")
+	// ErrPathspecUnsupported gogit 的 Diff 只能求值字面路径与目录前缀子集:
+	// 含 pathspec magic（前导 ":"）或 glob 元字符（"*"、"?"、"["）的
+	// DiffOptions.Paths 无法在 go-git 的树 diff 上等价求值。native 后端把
+	// Paths 直接交给 `git diff -- <paths>` 按真实 pathspec 匹配;gogit
+	// fail-closed 返回本哨兵（而不是静默空 patch 伪报「无变更」，#313），
+	// 需要 glob/magic pathspec 时请改用 native 后端。
+	ErrPathspecUnsupported = oekiterrors.New("pathspec requires the native git backend (gogit supports literal paths and directory prefixes only)")
 )
 
 // GitError is a structured error from a git operation.

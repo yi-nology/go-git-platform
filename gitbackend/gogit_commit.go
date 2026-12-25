@@ -1,6 +1,7 @@
 package gitbackend
 
 import (
+	"container/heap"
 	"context"
 	"errors"
 	"fmt"
@@ -50,58 +51,291 @@ func (b *GoGitBackend) GetCommitsBetween(ctx context.Context, repoPath, from, to
 	// 范围语义 = 集合差：`git log from..to` 排除的是 **from 可达的全部提交**，
 	// 不是「遍历首次遇到某个 merge-base 就停」。旧实现在首个 merge-base 上
 	// 返回 io.EOF 直接中止 go-git 的 preorder 遍历，merge 历史里排在其后的
-	// 兄弟分支提交全部丢失（#224）。排除集交给 go-git 的迭代器：它跳过这些
-	// 提交且不再沿其父链下探，等价 `^from to`。
-	var exclude map[plumbing.Hash]bool
+	// 兄弟分支提交全部丢失（#224）。但 go-git 的迭代器没有 shallow 感知（浅
+	// 克隆边界会被越过并撞上缺失父对象）且要物化双侧全史（#311），故改走
+	// commitWalk：commonBases 给出共同边界（真 merge-base 的超集），从 to
+	// 的遍历在边界停止，代价只随分叉规模增长；结果按 committer 时间
+	// newest-first 出队（与 `git log` 日期序一致，相同时间戳保持入队序）。
+	walk, err := newCommitWalk(repo)
+	if err != nil {
+		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
+	}
+	var stop map[plumbing.Hash]bool
 	if hasFrom {
-		exclude, err = reachableCommitSet(repo, fromHash)
+		stop, err = walk.commonBases(fromHash, toHash)
 		if err != nil {
 			return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 		}
 	}
-	toCommit, err := repo.CommitObject(toHash)
+	commits, err := walk.reachableCommits(toHash, stop)
 	if err != nil {
 		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
-	commitIter := object.NewCommitPreorderIter(toCommit, exclude, nil)
-	defer commitIter.Close()
-
-	var commits []CommitInfo
-	err = commitIter.ForEach(func(c *object.Commit) error {
-		commits = append(commits, CommitInfo{
+	var result []CommitInfo
+	for _, c := range commits {
+		result = append(result, CommitInfo{
 			Hash:    c.Hash.String(),
 			Message: strings.TrimRight(c.Message, "\n"),
 			Author:  c.Author.Name,
 			Date:    c.Author.When.Format(time.RFC3339),
 		})
-		return nil
-	})
-	if err != nil {
-		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
-	return commits, nil
+	return result, nil
 }
 
-// reachableCommitSet 返回从 start 可达的全部提交（含 start 自身）。它是
-// git 范围/计数语义的基础原语：排除「对侧可达的全部提交」而不是单个
-// merge-base，merge 历史下才不会漏掉并侧提交（#224）。
-func reachableCommitSet(repo *git.Repository, start plumbing.Hash) (map[plumbing.Hash]bool, error) {
-	set := make(map[plumbing.Hash]bool)
-	stack := []plumbing.Hash{start}
-	for len(stack) > 0 {
-		h := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if set[h] {
+// --- Commit walker: shallow-aware, divergence-bounded (#311) ---
+
+// commitWalk traverses a repository's commit graph for one operation. go-git
+// v5's commit iterators (NewCommitPreorderIter) have no shallow awareness: a
+// shallow boundary commit still carries its omitted parent hashes in the
+// commit object, so the iterators descend past the boundary and fail with
+// "object not found". They also materialise the full ancestry of both sides.
+//
+// commitWalk treats the hashes in the repository's shallow file as parentless
+// roots and bounds a two-tip walk to the divergence region: commonBases
+// paints both tips' histories (newest-first by committer time) and returns
+// the common frontier — the commits reachable from both sides — without
+// expanding the shared history behind it; the walk from one tip stops at
+// those frontier commits. Each commit object is loaded at most once and
+// cached for the lifetime of the walk.
+type commitWalk struct {
+	repo    *git.Repository
+	shallow map[plumbing.Hash]bool
+	cache   map[plumbing.Hash]*object.Commit
+}
+
+// newCommitWalk snapshots the shallow boundary for repo. A repository without
+// a shallow file yields an empty boundary; a read error is not swallowed
+// (ignoring it would let the walk cross the boundary into missing objects).
+func newCommitWalk(repo *git.Repository) (*commitWalk, error) {
+	w := &commitWalk{
+		repo:    repo,
+		shallow: make(map[plumbing.Hash]bool),
+		cache:   make(map[plumbing.Hash]*object.Commit),
+	}
+	shallows, err := repo.Storer.Shallow()
+	if err != nil {
+		return nil, oekiterrors.Wrap(err, "read shallow boundary")
+	}
+	for _, h := range shallows {
+		w.shallow[h] = true
+	}
+	return w, nil
+}
+
+// commit loads and caches a commit object. Shallow commits themselves are in
+// the object store; it is their omitted parents that are missing.
+func (w *commitWalk) commit(h plumbing.Hash) (*object.Commit, error) {
+	if c, ok := w.cache[h]; ok {
+		return c, nil
+	}
+	c, err := w.repo.CommitObject(h)
+	if err != nil {
+		return nil, err
+	}
+	w.cache[h] = c
+	return c, nil
+}
+
+// parents returns the commit's parent hashes. A shallow boundary commit is a
+// root: git cuts its parent links (the commit object still carries them), so
+// the walk must not follow them.
+func (w *commitWalk) parents(c *object.Commit) []plumbing.Hash {
+	if w.shallow[c.Hash] {
+		return nil
+	}
+	return c.ParentHashes
+}
+
+const (
+	walkLeft  uint8 = 1 << iota // reachable from the first tip
+	walkRight                   // reachable from the second tip
+	walkStale                   // already reachable from both tips (common frontier)
+)
+
+type walkItem struct {
+	hash plumbing.Hash
+	when time.Time
+	seq  int
+}
+
+// walkHeap orders commits newest-first by committer time. Equal timestamps are
+// ordered by insertion sequence: that mirrors `git log`'s date-ordered walk
+// (a parent is only enqueued once its child is popped, so ties keep children
+// before parents and first parents before later ones) and is deterministic
+// across runs — a plain hash tie-break would break the v1 newest-first
+// ordering contract for commits created in the same second.
+type walkHeap []walkItem
+
+func (h walkHeap) Len() int { return len(h) }
+
+func (h walkHeap) Less(i, j int) bool {
+	if !h[i].when.Equal(h[j].when) {
+		return h[i].when.After(h[j].when)
+	}
+	return h[i].seq < h[j].seq
+}
+
+func (h walkHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+
+func (h *walkHeap) Push(x any) { *h = append(*h, x.(walkItem)) }
+
+func (h *walkHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+// commonBases returns the common frontier of tips a and b: every commit that
+// ends up reachable from both tips during the paint walk. It is a superset
+// of the true merge bases, and it cuts the common region: a walk from a tip
+// that stops at these commits visits exactly the commits unique to that side.
+//
+// Two-sided paint walk (committer-time heap, L/R flags, STALE marking,
+// re-queue on flag change): each popped commit hands its flags to its
+// parents. A commit carrying both flags is reachable from both tips, joins
+// the frontier, and propagates BOTH flags plus STALE to its parents so a
+// common commit reached only through the other side's unique commits (e.g.
+// the parent of a merge into a shared ancestor) still acquires both flags.
+// The walk ends as soon as no queued commit carries a single side flag:
+// stale entries below the frontier — and the shared history behind them —
+// are never expanded, which keeps the cost proportional to the divergence
+// region instead of the repository's total history (#311).
+func (w *commitWalk) commonBases(aHash, bHash plumbing.Hash) (map[plumbing.Hash]bool, error) {
+	flags := make(map[plumbing.Hash]uint8)
+	queued := make(map[plumbing.Hash]bool)
+	bases := make(map[plumbing.Hash]bool)
+	pq := &walkHeap{}
+	heap.Init(pq)
+	seq := 0
+	pending := 0 // queued commits still carrying a single side flag
+
+	// apply merges mask into h's flags and queues h when its flags changed
+	// and it is not already queued (an existing entry reads the updated flags
+	// when popped). pending counts queued entries that are not stale.
+	apply := func(h plumbing.Hash, mask uint8) error {
+		old := flags[h]
+		next := old | mask
+		if next == old {
+			return nil
+		}
+		flags[h] = next
+		if next&(walkLeft|walkRight) == walkLeft|walkRight {
+			bases[h] = true
+		}
+		if queued[h] {
+			if old&walkStale == 0 && next&walkStale != 0 {
+				pending--
+			}
+			return nil
+		}
+		c, err := w.commit(h)
+		if err != nil {
+			return err
+		}
+		queued[h] = true
+		if next&walkStale == 0 {
+			pending++
+		}
+		seq++
+		heap.Push(pq, walkItem{hash: h, when: c.Committer.When, seq: seq})
+		return nil
+	}
+	if err := apply(aHash, walkLeft); err != nil {
+		return nil, err
+	}
+	if err := apply(bHash, walkRight); err != nil {
+		return nil, err
+	}
+
+	for pq.Len() > 0 {
+		if pending == 0 {
+			break // only stale entries remain: the frontier is complete
+		}
+		item := heap.Pop(pq).(walkItem)
+		h := item.hash
+		if !queued[h] {
 			continue
 		}
-		set[h] = true
-		commit, err := repo.CommitObject(h)
+		queued[h] = false
+		f := flags[h]
+		if f&walkStale == 0 {
+			pending--
+		}
+		c, err := w.commit(h)
 		if err != nil {
 			return nil, err
 		}
-		stack = append(stack, commit.ParentHashes...)
+		if f&walkLeft != 0 && f&walkRight != 0 {
+			// Reachable from both tips: propagate both sides + STALE so the
+			// boundary ancestors acquire both flags too (and join bases),
+			// while descending no further than pending commits need.
+			if pending != 0 {
+				for _, p := range w.parents(c) {
+					if err := apply(p, walkLeft|walkRight|walkStale); err != nil {
+						return nil, err
+					}
+				}
+			}
+			continue
+		}
+		side := f & (walkLeft | walkRight)
+		for _, p := range w.parents(c) {
+			if err := apply(p, side); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return set, nil
+	return bases, nil
+}
+
+// reachableCommits returns the commits reachable from tip that are neither in
+// stop nor an ancestor of a stop commit, newest-first by committer time with
+// insertion order as the tie-break (the `git log` newest-first contract).
+// A nil stop walks the whole history reachable from tip, bounded by the
+// shallow boundary. Parents are only enqueued after their child is emitted,
+// so a commit is never emitted before its descendants even when timestamps are
+// equal or skewed — reversing the result yields a valid oldest-first replay
+// order.
+func (w *commitWalk) reachableCommits(tip plumbing.Hash, stop map[plumbing.Hash]bool) ([]*object.Commit, error) {
+	if stop[tip] {
+		return nil, nil
+	}
+	tipCommit, err := w.commit(tip)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[plumbing.Hash]bool{tip: true}
+	pq := &walkHeap{}
+	heap.Init(pq)
+	seq := 0
+	seq++
+	heap.Push(pq, walkItem{hash: tip, when: tipCommit.Committer.When, seq: seq})
+
+	var out []*object.Commit
+	for pq.Len() > 0 {
+		item := heap.Pop(pq).(walkItem)
+		c, cerr := w.commit(item.hash)
+		if cerr != nil {
+			return nil, cerr
+		}
+		out = append(out, c)
+		for _, p := range w.parents(c) {
+			if seen[p] || stop[p] {
+				continue
+			}
+			seen[p] = true
+			pc, perr := w.commit(p)
+			if perr != nil {
+				return nil, perr
+			}
+			seq++
+			heap.Push(pq, walkItem{hash: p, when: pc.Committer.When, seq: seq})
+		}
+	}
+	return out, nil
 }
 
 // rebaseReplayCommits 返回 rebase 要回放的提交（oldest-first）。git rebase

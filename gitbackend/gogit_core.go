@@ -179,11 +179,29 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		refSpecs = []string{"refs/heads/" + branch + ":refs/heads/" + branch}
 	}
 
+	// Snapshot local refs before lease expansion: wildcard / destination-less
+	// refspecs are expanded against them below and the report attributes
+	// SHAs from the same snapshot.
+	localRefs, lerr := localHashRefs(repo)
+	if lerr != nil {
+		return nil, newGitError("Push", opts.RepoPath, "", lerr)
+	}
+
 	// ForceWithLease is per-ref: only the leased refspecs may overwrite the
 	// remote non-fast-forward. Setting go-git's global Force (which prefixes
 	// every refspec with "+") also force-pushed sibling refs that carry no
 	// lease — silently destroying remote commits. Lease coverage is expressed
 	// as a "+" on the matching refspecs instead (#222).
+	//
+	// A wildcard refspec (refs/heads/*:refs/heads/*) or one with an implicit
+	// destination (refs/heads/a) cannot be matched against a single leased
+	// destination as-is, which used to leave the leased ref fast-forward-only
+	// while native force-updated it (#312). Expand those specs against the
+	// local refs first, so applyLeaseForce sees explicit per-ref specs and
+	// only the leased destinations get "+".
+	if len(opts.ForceWithLease) > 0 {
+		refSpecs = expandLeaseRefSpecs(refSpecs, localRefs)
+	}
 	refSpecs = applyLeaseForce(refSpecs, opts.ForceWithLease)
 	rs := make([]config.RefSpec, 0, len(refSpecs))
 	for _, s := range refSpecs {
@@ -223,10 +241,6 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		listErr = rerr
 	}
 
-	localRefs, lerr := localHashRefs(repo)
-	if lerr != nil {
-		return nil, newGitError("Push", opts.RepoPath, "", lerr)
-	}
 	headHash := plumbing.ZeroHash
 	if head, herr := repo.Head(); herr == nil && head != nil {
 		headHash = head.Hash()
@@ -548,12 +562,110 @@ func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth Auth
 	return nil
 }
 
+// expandLeaseRefSpecs rewrites refspecs that lease coverage cannot address
+// one destination at a time into explicit per-ref specs before
+// applyLeaseForce:
+//   - wildcard specs (refs/heads/*:refs/heads/*) expand against the local
+//     refs snapshot into <src>:<dst> pairs (the wildcard capture is
+//     substituted into dst);
+//   - a spec with an empty destination (refs/heads/a or refs/heads/a:) is
+//     completed to src:dst, resolving short names against the local snapshot
+//     (src:src, git's push DWIM).
+//
+// A leading "+" is preserved on every expanded spec. A spec that matches no
+// local ref, a deletion (:dst) or a malformed wildcard is kept unchanged so
+// go-git reports its own error / no-op. Without this expansion a lease on
+// refs/heads/b under a wildcard push left b fast-forward-only and native
+// force-updated it (#312).
+func expandLeaseRefSpecs(refSpecs []string, localRefs map[string]plumbing.Hash) []string {
+	names := make([]string, 0, len(localRefs))
+	for name := range localRefs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	out := make([]string, 0, len(refSpecs))
+	for _, raw := range refSpecs {
+		force := strings.HasPrefix(raw, "+")
+		body := strings.TrimPrefix(raw, "+")
+		src, dst, hasColon := strings.Cut(body, ":")
+		if src == "" {
+			// Deletion (`:dst`) or an empty spec: there is no source ref to
+			// lease-force; keep the original form.
+			out = append(out, raw)
+			continue
+		}
+		if !hasColon || dst == "" {
+			// Implicit destination: git defaults it to the source name. A
+			// wildcard source keeps its pattern as the destination (each match
+			// maps to itself below); a literal source is resolved against the
+			// local snapshot so go-git (which matches refs by full name) and
+			// lease coverage see the same destination.
+			if !strings.Contains(src, "*") {
+				full, ok := resolveLocalRefName(src, localRefs)
+				if !ok {
+					out = append(out, raw)
+					continue
+				}
+				spec := full + ":" + full
+				if force {
+					spec = "+" + spec
+				}
+				out = append(out, spec)
+				continue
+			}
+			dst = src
+		}
+		if !strings.Contains(src, "*") && !strings.Contains(dst, "*") {
+			out = append(out, raw)
+			continue
+		}
+		if strings.Count(src, "*") != 1 || strings.Count(dst, "*") != 1 {
+			out = append(out, raw)
+			continue
+		}
+		rs := config.RefSpec(src + ":" + dst)
+		matched := false
+		for _, name := range names {
+			if !rs.Match(plumbing.ReferenceName(name)) {
+				continue
+			}
+			matched = true
+			spec := name + ":" + string(rs.Dst(plumbing.ReferenceName(name)))
+			if force {
+				spec = "+" + spec
+			}
+			out = append(out, spec)
+		}
+		if !matched {
+			out = append(out, raw)
+		}
+	}
+	return out
+}
+
+// resolveLocalRefName resolves a refspec source against the local snapshot:
+// an exact full ref wins, otherwise the refs/heads/ and refs/tags/ DWIM
+// namespaces are tried (matching git push's short-name resolution).
+func resolveLocalRefName(src string, localRefs map[string]plumbing.Hash) (string, bool) {
+	if _, ok := localRefs[src]; ok {
+		return src, true
+	}
+	for _, cand := range []string{"refs/heads/" + src, "refs/tags/" + src} {
+		if _, ok := localRefs[cand]; ok {
+			return cand, true
+		}
+	}
+	return "", false
+}
+
 // applyLeaseForce prefixes "+" on refspecs whose destination is explicitly
 // covered by a ForceWithLease entry (same force semantics as native per-ref
 // --force-with-lease=<ref>:<sha>). Refspecs for unleased destinations keep
-// their fast-forward rule, and wildcard refspecs are never force-prefixed:
-// a lease on one ref must not grant force over every sibling it matches
-// (fail-safe: the wildcard push stays fast-forward-only, #222).
+// their fast-forward rule. Wildcard/empty-destination specs are expanded into
+// explicit per-ref specs by expandLeaseRefSpecs before this runs, so a lease
+// on one ref never grants force over every sibling the wildcard matches
+// (#222, #312).
 func applyLeaseForce(refSpecs []string, lease map[string]string) []string {
 	if len(lease) == 0 {
 		return refSpecs
@@ -571,9 +683,11 @@ func applyLeaseForce(refSpecs []string, lease map[string]string) []string {
 }
 
 // leaseCoversRefSpec reports whether spec's destination ref is a key of lease.
-// Deletions (:dst) and wildcard specs are never lease-forced. Short
-// destinations are matched against the refs/heads/ and refs/tags/ namespaces
-// (lease keys are always full refs/ names).
+// Deletions (:dst) and wildcard specs are never lease-forced here (wildcards
+// are expanded by expandLeaseRefSpecs first when a lease is set, so this
+// guard only protects direct callers). Short destinations are matched against
+// the refs/heads/ and refs/tags/ namespaces (lease keys are always full
+// refs/ names).
 func leaseCoversRefSpec(spec string, lease map[string]string) bool {
 	if spec == "" || strings.Contains(spec, "*") {
 		return false
