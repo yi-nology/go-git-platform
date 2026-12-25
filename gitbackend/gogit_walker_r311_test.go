@@ -420,3 +420,64 @@ func TestWalker_LongMainShortFork_Correctness(t *testing.T) {
 	assert.Equal(t, "2000", gitOutput(t, dir, "rev-list", "--count", "fork..main"),
 		"大范围条数与 git oracle 不符")
 }
+
+// TestGoGit_AheadBehind_MergeUpstreamIntoBranch_NewestCommonAncestor #311：
+// feature 分支合并主线的常见形态——topic 从更老的公共提交开出、主线前进、
+// topic 把主线 merge 进来。merge-base(topic, main) 是**主线 tip**（公共提交
+// 的最新极），但 topic 侧的范围路径会经 merge 的第一父（w2→w1）绕过它抵达
+// 更老的公共祖先（B1、B0）。paint walk 只给公共提交的直接父标 STALE 时，
+// 单侧 paint 继续下沉到 B1/B0，这些公共祖先既不在停住集也不在 STALE 集合，
+// 被 ahead/behind 误计为 topic 独有（实测 5/0，git 为 3/0）。
+// 修法（对齐 git revision.c 的 paint_down_to_common）：公共提交的标志补
+// STALE 后沿父链传播，队列只剩 STALE 条目时（all_stale）早退。
+func TestGoGit_AheadBehind_MergeUpstreamIntoBranch_NewestCommonAncestor(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	gitOutput(t, dir, "init", "--initial-branch=main")
+	gitOutput(t, dir, "config", "user.email", "test@test.com")
+	gitOutput(t, dir, "config", "user.name", "Test")
+	t0 := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+
+	// 更老的共享底：B0 → B1。
+	commitFileAt(t, dir, "b0.txt", "b0", "B0", t0)
+	commitFileAt(t, dir, "b1.txt", "b1", "B1", t0.Add(time.Second))
+	// topic 从 B1 开出：w1 → w2。
+	gitOutput(t, dir, "checkout", "-q", "-b", "topic")
+	commitFileAt(t, dir, "w1.txt", "w1", "w1", t0.Add(2*time.Second))
+	commitFileAt(t, dir, "w2.txt", "w2", "w2", t0.Add(3*time.Second))
+	// 主线前进：C1 → C2。
+	gitOutput(t, dir, "checkout", "-q", "main")
+	commitFileAt(t, dir, "c1.txt", "c1", "C1", t0.Add(4*time.Second))
+	mainTip := commitFileAt(t, dir, "c2.txt", "c2", "C2", t0.Add(5*time.Second))
+	// topic 把主线 merge 进来 → T。
+	gitOutput(t, dir, "checkout", "-q", "topic")
+	mergeAt(t, dir, "main", "T", t0.Add(6*time.Second))
+	topicTip := headHash(t, dir)
+
+	// oracle：topic 独有 T、w2、w1（3）；main 独有 0。
+	require.Equal(t, "3\t0", gitOutput(t, dir, "rev-list", "--left-right", "--count", topicTip+"..."+mainTip),
+		"夹具的 git oracle 与本测试假设不符")
+
+	repo, err := git.PlainOpen(dir)
+	require.NoError(t, err)
+	ahead, behind, err := aheadBehindOf(repo, plumbing.NewHash(topicTip), plumbing.NewHash(mainTip))
+	require.NoError(t, err)
+	assert.Equal(t, 3, ahead, "topic 侧独有提交数（T, w2, w1）——共享祖先 B1/B0 不得计入")
+	assert.Equal(t, 0, behind, "main 侧独有提交数")
+
+	// 对称方向（main...topic 的 left/right 与上面互反）。
+	ahead2, behind2, err := aheadBehindOf(repo, plumbing.NewHash(mainTip), plumbing.NewHash(topicTip))
+	require.NoError(t, err)
+	assert.Equal(t, 0, ahead2)
+	assert.Equal(t, 3, behind2)
+
+	// 范围遍历与 native 逐项一致（main..topic = T, w2, w1）。
+	native := newTestNativeBackend(t)
+	gogit := newTestGoGitBackend(t)
+	want, err := native.GetCommitsBetween(ctx, dir, mainTip, topicTip)
+	require.NoError(t, err)
+	got, err := gogit.GetCommitsBetween(ctx, dir, mainTip, topicTip)
+	require.NoError(t, err)
+	assert.Equal(t, hashesOf(want), hashesOf(got), "main..topic 与 git log 分裂")
+	assert.Len(t, got, 3)
+}

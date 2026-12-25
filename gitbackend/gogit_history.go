@@ -19,7 +19,8 @@ import (
 //     与 git 对 shallow 文件的语义一致（`git rev-list --left-right --count`
 //     在浅克隆上同样把边界提交当根）；
 //   - 公共前沿：双侧 paint walk 求「停住集」（committer 时间最大堆、L/R/
-//     STALE 标志、标志变化重新入堆），成本与分叉规模同阶；
+//     STALE 标志、标志变化重新入堆；STALE 沿父链传播成切面，队列只剩 STALE
+//     时早退——与 git 的 paint_down_to_common 同构），成本与分叉规模同阶；
 //   - 范围发射：git log 的日期有序队列语义（同秒平局 = 插入序 = 父序），
 //     顺序与 `git log`（native 后端）逐项一致。
 
@@ -111,27 +112,27 @@ func (q *dateQueue) add(h plumbing.Hash, when time.Time) {
 func (q *dateQueue) take() walkEntry { return heap.Pop(q).(walkEntry) }
 
 // commonFrontier 计算 aTip / bTip 双侧的「停住集」：paint walk 期间被发现
-// 为公共（双侧可达）的每个提交，以及被标记 STALE 的父提交。
+// 为公共（双侧可达）的每个提交，以及 STALE 切面上的公共祖先。
 //
-// 算法（#311 控制器裁定）：
-//  1. 弹出 c；若 STALE(c) → 丢弃，不展开。
-//  2. 若 c 同时带 L|R（首次发现为公共提交）→ 记入停住集；c 的每个父提交
-//     标记 STALE；不展开 c。
-//  3. 否则（只带单侧标志 f）→ 对每个父提交 p：若 flags(p)&f != f → 标志
-//     置入并重新入堆（p 即使处理过，标志变化就重入——时钟偏斜/同秒提交
-//     下保持正确性的关键）。
-//  4. 堆清空为止（剩余条目只可能是 STALE 或 L|R——两者都不再产生新条目，
-//     「堆中只剩这两类时停止」等价于 drain）。
+// 算法与 git 的 paint_down_to_common（revision.c）同构（#311 控制器裁定）：
+//  1. 队列里只剩 STALE 条目时早退（all_stale）：STALE 已沿祖先传播形成完整
+//     切面，不再下沉——这是有界成本的来源。
+//  2. 弹出 c，按当前标志合成传播位 prop = flags(c) & (L|R|STALE)。
+//  3. 只带单侧标志 → 沿父链传播 prop；父提交缺任一传播位就重新入堆（时钟
+//     偏斜/同秒提交下保持正确性的关键）。
+//  4. 带双侧标志 = 首次发现的公共提交 → 记入停住集，并给 prop 补上 STALE
+//     后沿父链传播（git: flags |= STALE 再走父链）。STALE 切面封住「单侧
+//     paint 绕过 merge-base 走到更老祖先」的旁路：topic 从更老公共提交开出、
+//     再 merge 主线时 merge-base 是主线 tip，但 topic 侧路径会抵达主线 tip
+//     的祖先——只给直接父标 STALE 会让它们被误计为独有（实测 ahead 5≠3）。
+//  5. STALE 条目（side == 0）只继续传播 STALE，不记录、不作为 merge-base
+//     候选。
 //
-// 正确性依据：停住集 ⊆ 公共区域（STALE 只标在公共提交的父上，公共提交的
-// 父必然双侧可达），且包含全部真 merge-base（真 merge-base 是双侧可达的
-// 极大公共祖先——它不会是另一个公共提交的父，故永远不会被 STALE 丢弃，
-// 其 L/R 标志沿双侧传播必然相遇并被记入）；冗余停点（真 merge-base 的
-// 祖先）都在公共区域内部，对「遇停住集即不访问、不下探」的范围遍历而言
-// 只会提前停在公共区域内，不影响结果集恰为 reachable(tip) \ reachable(other)。
-// 结果发射侧把 STALE 提交一并停住：STALE 提交属于公共区域，停住它是
-// 安全的，且封住「公共提交经旁路交叉边绕过已记录停点被访问」的泄漏
-// （见 criss-cross 变体拓扑的差分验证）。
+// 正确性依据：停住集 ⊇ 全部真 merge-base（真 merge-base 双侧可达，其 L/R
+// 标志沿双侧传播必然相遇并被记录），STALE 切面覆盖公共区域的边界；「从 tip
+// 出发、不访问也不穿过停住集的 DFS」访问的集合恰为 reachable(tip) \
+// reachable(other)。末尾把 STALE 标志的提交并入停住集：范围遍历经旁路抵达
+// 切面上的公共祖先时同样停住，不会计为独有提交。
 func (w *commitWalker) commonFrontier(aTip, bTip plumbing.Hash) (map[plumbing.Hash]bool, error) {
 	aCommit, err := w.commit(aTip)
 	if err != nil {
@@ -155,29 +156,53 @@ func (w *commitWalker) commonFrontier(aTip, bTip plumbing.Hash) (map[plumbing.Ha
 		q.add(bTip, bCommit.Committer.When)
 	}
 
+	// allStale 实现 git paint_down_to_common 的早退：队列里只剩 STALE 条目时，
+	// 切面已完整（STALE 沿祖先传播），不再下沉——这是有界成本的来源。
+	allStale := func() bool {
+		for _, e := range q.entries {
+			if flags[e.hash]&walkFlagStale == 0 {
+				return false
+			}
+		}
+		return true
+	}
 	for q.Len() > 0 {
+		if allStale() {
+			break
+		}
 		e := q.take()
 		f := flags[e.hash]
-		if f&walkFlagStale != 0 {
-			continue // 规则 1：STALE 条目丢弃，不展开
-		}
 		c, err := w.commit(e.hash)
 		if err != nil {
 			return nil, err
 		}
-		if side := f & (walkFlagL | walkFlagR); side != walkFlagL && side != walkFlagR {
-			// 规则 2：双侧标志 = 首次发现的公共提交。
-			stop[e.hash] = true
+		side := f & (walkFlagL | walkFlagR)
+		prop := f & (walkFlagL | walkFlagR | walkFlagStale)
+		if side == walkFlagL || side == walkFlagR {
+			// 规则 3：单侧标志沿父链传播，标志变化即重新入堆。
 			for _, p := range w.parentHashes(c) {
-				flags[p] |= walkFlagStale
+				if flags[p]&prop != prop {
+					flags[p] |= prop
+					pc, err := w.commit(p)
+					if err != nil {
+						return nil, err
+					}
+					q.add(p, pc.Committer.When)
+				}
 			}
 			continue
 		}
-		// 规则 3：单侧标志沿父链传播，标志变化即重新入堆。
-		side := f & (walkFlagL | walkFlagR)
+		if side != 0 {
+			// 规则 4：双侧标志 = 首次发现的公共提交——记录，并把 STALE 一并
+			// 传给父提交（git: flags |= STALE 后再走父链传播），切面封住单侧
+			// paint 绕过 merge-base 抵达更老祖先的旁路。
+			stop[e.hash] = true
+			prop |= walkFlagStale
+		}
+		// 规则 5：公共提交或 STALE 提交——只传播，不记录。
 		for _, p := range w.parentHashes(c) {
-			if flags[p]&side != side {
-				flags[p] |= side
+			if flags[p]&prop != prop {
+				flags[p] |= prop
 				pc, err := w.commit(p)
 				if err != nil {
 					return nil, err
@@ -186,12 +211,11 @@ func (w *commitWalker) commonFrontier(aTip, bTip plumbing.Hash) (map[plumbing.Ha
 			}
 		}
 	}
-	// 停住集必须包含 STALE 前沿：公共提交的父提交同样在公共区域（祖先
-	// 闭包），而范围遍历可能经旁路抵达它们——例如 topic 从更老的公共提交
-	// 开出、再 merge 主线：merge-base 是主线 tip（已记录），但 topic 侧
-	// 路径会绕到 merge-base 的祖先，若只停住已记录的公共提交，这些祖先会
-	// 被误计为独有提交。STALE 只标在已记录公共提交的父上，故并入即封住
-	// 该旁路（不展开它们，成本仍与分叉规模同阶）。
+	// 停住集必须包含 STALE 切面：STALE 沿祖先传播覆盖公共区域的边界，而范围
+	// 遍历可能经旁路抵达切面上的公共祖先（topic 从更老公共提交开出、再 merge
+	// 主线：merge-base 是主线 tip 且已记录，但 topic 侧路径绕到其祖先）。若只
+	// 停住已记录的公共提交，这些祖先会被误计为独有提交；并入切面即封住该
+	// 旁路（切面提交已入过队/已解码，不再新增探测成本）。
 	for h, f := range flags {
 		if f&walkFlagStale != 0 {
 			stop[h] = true
