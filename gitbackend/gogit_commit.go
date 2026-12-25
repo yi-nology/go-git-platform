@@ -28,80 +28,11 @@ func (b *GoGitBackend) GetCommitsBetween(ctx context.Context, repoPath, from, to
 		return nil, err
 	}
 
-	// 空 from 与 native 对齐（`git log to`）：to 可达的全量历史，无边界。
-	// 旧行为 gogit 侧对空 from 直接 cannot-resolve 报错——同一调用随
-	// git.backend 配置而变，属后端分歧（探针实证 2026-11-18）。
-	var (
-		fromHash plumbing.Hash
-		hasFrom  bool
-	)
-	if from != "" {
-		fromHash, err = resolveRev(repo, from)
-		if err != nil {
-			return nil, newGitError("GetCommitsBetween", repoPath, "", err)
-		}
-		hasFrom = true
-	}
-	toHash, err := resolveRev(repo, to)
-	if err != nil {
-		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
-	}
-
-	// 范围语义 = 集合差：`git log from..to` 排除的是 **from 可达的全部提交**，
-	// 不是「遍历首次遇到某个 merge-base 就停」。旧实现在首个 merge-base 上
-	// 返回 io.EOF 直接中止 go-git 的 preorder 遍历，merge 历史里排在其后的
-	// 兄弟分支提交全部丢失（#224）。排除集交给 go-git 的迭代器：它跳过这些
-	// 提交且不再沿其父链下探，等价 `^from to`。
-	var exclude map[plumbing.Hash]bool
-	if hasFrom {
-		exclude, err = reachableCommitSet(repo, fromHash)
-		if err != nil {
-			return nil, newGitError("GetCommitsBetween", repoPath, "", err)
-		}
-	}
-	toCommit, err := repo.CommitObject(toHash)
-	if err != nil {
-		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
-	}
-	commitIter := object.NewCommitPreorderIter(toCommit, exclude, nil)
-	defer commitIter.Close()
-
-	var commits []CommitInfo
-	err = commitIter.ForEach(func(c *object.Commit) error {
-		commits = append(commits, CommitInfo{
-			Hash:    c.Hash.String(),
-			Message: strings.TrimRight(c.Message, "\n"),
-			Author:  c.Author.Name,
-			Date:    c.Author.When.Format(time.RFC3339),
-		})
-		return nil
-	})
+	commits, err := commitsInRange(repo, from, to)
 	if err != nil {
 		return nil, newGitError("GetCommitsBetween", repoPath, "", err)
 	}
 	return commits, nil
-}
-
-// reachableCommitSet 返回从 start 可达的全部提交（含 start 自身）。它是
-// git 范围/计数语义的基础原语：排除「对侧可达的全部提交」而不是单个
-// merge-base，merge 历史下才不会漏掉并侧提交（#224）。
-func reachableCommitSet(repo *git.Repository, start plumbing.Hash) (map[plumbing.Hash]bool, error) {
-	set := make(map[plumbing.Hash]bool)
-	stack := []plumbing.Hash{start}
-	for len(stack) > 0 {
-		h := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if set[h] {
-			continue
-		}
-		set[h] = true
-		commit, err := repo.CommitObject(h)
-		if err != nil {
-			return nil, err
-		}
-		stack = append(stack, commit.ParentHashes...)
-	}
-	return set, nil
 }
 
 // rebaseReplayCommits 返回 rebase 要回放的提交（oldest-first）。git rebase
