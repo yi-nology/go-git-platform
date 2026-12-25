@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 // --- Branch operations ---
@@ -323,45 +322,26 @@ func (b *GoGitBackend) GetBranchSyncInfo(ctx context.Context, repoPath, branch, 
 // 旧实现在首个 merge-base 上返回 io.EOF 中止遍历：merge 历史里排在它之后的
 // 并侧提交被漏计（少算 ahead/behind，漂移检测可能误判已同步，#224）；无共同
 // 祖先时也由同一集合差自然覆盖（对侧可达集与己侧不相交）。
+//
+// go-git 的迭代器没有 shallow 感知且要物化双侧全史，故改走 commitWalk
+// （#311）：repo 的 shallow 边界提交视作根，两棵树的遍历都以共同边界为
+// 停止点，代价只随分叉规模（而非仓库总史）增长。
 func aheadBehindOf(repo *git.Repository, aHash, bHash plumbing.Hash) (int, int, error) {
-	aCommit, err := repo.CommitObject(aHash)
+	walk, err := newCommitWalk(repo)
 	if err != nil {
 		return 0, 0, err
 	}
-	bCommit, err := repo.CommitObject(bHash)
+	bases, err := walk.commonBases(aHash, bHash)
 	if err != nil {
 		return 0, 0, err
 	}
-
-	bReachable, err := reachableCommitSet(repo, bHash)
+	aOnly, err := walk.reachableCommits(aHash, bases)
 	if err != nil {
 		return 0, 0, err
 	}
-	ahead, err := countCommitsExcluding(aCommit, bReachable)
+	bOnly, err := walk.reachableCommits(bHash, bases)
 	if err != nil {
 		return 0, 0, err
 	}
-
-	aReachable, err := reachableCommitSet(repo, aHash)
-	if err != nil {
-		return 0, 0, err
-	}
-	behind, err := countCommitsExcluding(bCommit, aReachable)
-	if err != nil {
-		return 0, 0, err
-	}
-	return ahead, behind, nil
-}
-
-// countCommitsExcluding 统计从 start 可达且不在 exclude 中的提交数。go-git 的
-// preorder 迭代器跳过 exclude 里的提交且不再沿其父链下探，等价
-// `rev-list start ^exclude`。
-func countCommitsExcluding(start *object.Commit, exclude map[plumbing.Hash]bool) (int, error) {
-	count := 0
-	iter := object.NewCommitPreorderIter(start, exclude, nil)
-	err := iter.ForEach(func(*object.Commit) error {
-		count++
-		return nil
-	})
-	return count, err
+	return len(aOnly), len(bOnly), nil
 }
