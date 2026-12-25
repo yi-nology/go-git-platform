@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **gitbackend gogit 遍历/Diff/推送三处修法遗留修复（#311、#312、#313）**：
+  - #311 gogit 提交遍历器（gogit_commit.go/gogit_branch.go）换成 shallow-aware、divergence-bounded
+    的 `commitWalk`：浅克隆边界（repo shallow 列表）视作根；双侧 paint 走 committer 时间堆（L/R 标记 +
+    STALE）求共同边界，从 tip 的遍历在边界停止并按日期序 newest-first 出队（等时间戳保持发现序，与
+    `git log` 一致）。GetCommitsBetween / aheadBehindOf / GetBranchSyncInfo / GetStatus / Rebase 回放受益。
+  - #312 gogit Push 在 ForceWithLease 生效前按本地 refs 展开通配/空目的 refspec
+    （`expandLeaseRefSpecs`），被 lease 的目标 ref 获得 `+` 条件强推、未 lease 兄弟 ref 保持快进-only。
+  - #313 gogit Diff 对含 pathspec magic（前导 `:`）或 glob 元字符（`*`/`?`/`[`）的
+    DiffOptions.Paths 返回包装新增哨兵 `ErrPathspecUnsupported` 的错误（不再静默空 patch）；
+    DiffOptions.Paths 文档注明双后端共同支持的子集（字面路径/目录前缀）。
+  - **API 面变更**：新增导出哨兵 `gitbackend.ErrPathspecUnsupported`（金样 docs/api-surface-v1.txt 已重生成）。
+
 ## [v1.20.5] - 2026-12-25
 
 ### Fixed

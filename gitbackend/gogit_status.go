@@ -114,6 +114,12 @@ func (b *GoGitBackend) Diff(ctx context.Context, repoPath string, opts DiffOptio
 	if err != nil {
 		return "", err
 	}
+	// gogit 的树 diff 只能求值字面路径/目录前缀；magic 或 glob pathspec 若
+	// 静默按字面匹配会返回空 patch（伪报「无变更」，#313）。含这类 spec 时
+	// 显式 fail-closed，指向 native 后端。
+	if err := validateDiffPaths(opts.Paths); err != nil {
+		return "", newGitError("Diff", repoPath, "", err)
+	}
 
 	// 契约口径：空 From/To = 工作区 vs HEAD（staged + unstaged 都可见）。
 	// 旧实现返回 go-git 的**状态清单文本**（status.String()），既不是 patch
@@ -251,11 +257,30 @@ func worktreeDiffAgainstHead(repo *git.Repository, repoPath string, diffPaths []
 	return out.String(), nil
 }
 
+// validateDiffPaths rejects Paths entries the gogit backend cannot evaluate:
+// pathspec magic (a leading ":") and glob metacharacters ("*", "?", "[").
+// The native backend forwards Paths to `git diff -- <paths>` and matches
+// them as real pathspecs (e.g. "*.go" matches nested files), so returning an
+// empty patch with a nil error here would be a false "no changes" answer
+// (#313). Callers get a classifiable error wrapping ErrPathspecUnsupported.
+func validateDiffPaths(paths []string) error {
+	for _, raw := range paths {
+		spec := strings.TrimSpace(raw)
+		if strings.HasPrefix(spec, ":") || strings.ContainsAny(spec, "*?[") {
+			return oekiterrors.Wrap(ErrPathspecUnsupported,
+				"gogit Diff supports literal paths and directory prefixes only; pathspec magic or globs require the native git backend",
+				"pathspec", raw)
+		}
+	}
+	return nil
+}
+
 // pathMatchesAnySpec reports whether path is covered by any entry of specs —
 // the plain-path subset of git pathspec matching the native backend's
 // `git diff -- <paths>` provides: a spec matches the path itself or a
 // directory containing it. An empty specs list matches everything; `.` and
-// `./` are treated as "no restriction".
+// `./` are treated as "no restriction". Pathspec magic and globs are not
+// evaluated here: validateDiffPaths rejects them before any matching runs.
 func pathMatchesAnySpec(path string, specs []string) bool {
 	if len(specs) == 0 {
 		return true
