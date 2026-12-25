@@ -50,7 +50,7 @@ type listBranchesOut struct {
 type listCRsIn struct {
 	Owner   string `json:"owner"`
 	Repo    string `json:"repo"`
-	State   string `json:"state,omitempty" jsonschema:"open|opened|closed|merged|all; open = opened; empty = platform default"`
+	State   string `json:"state,omitempty" jsonschema:"open|opened|closed|merged|all; open = opened; empty = no filter (all states)"`
 	Page    int    `json:"page,omitempty"`
 	PerPage int    `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	// Fields trims every CR to the selected projection paths (e.g.

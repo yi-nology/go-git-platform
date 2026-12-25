@@ -41,6 +41,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   的 SDK 修复：transport #282–#285/#314/#315、GitHub/GitCode 适配 #252–#256/#270–#279/#316–#319、
   runtime/provider #262–#269、ListCRs total/State 契约 #248/#295；并带上此前已在 main 未发 mcp 版本的
   mcp 自身修复 #280/#281/#287 与 oekit pkg v0.90.0/concurrency v0.55.0/logx v0.19.0；无新工具）。
+  - **MCP 可见的行为变化**：`list_crs` / `list_issues` 不传 `state` 时返回全部状态——SDK 的「空 = 不过滤」
+    契约（#240、#272、#295），此前 GitHub/Gitee/Gitea/Forgejo/GitCode 实际只返回 open；只要打开的请显式
+    传 `state=open`/`opened`，两个工具的参数提示同步改为 `empty = no filter (all states)`。
+    `ensure_branch_protection` 对后端忽略的请求字段报错而非报成功（#251、#263）；`get_failed_ci_logs`
+    全页翻页（#288）；tencentcode `get_repo_tree` 支持 recursive 与全页（#243）；`get_file` 不再把
+    凭据转发到跨源下载宿主（#270、#317）。
 
 ## [v1.20.5] - 2026-12-25
 

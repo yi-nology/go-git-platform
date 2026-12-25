@@ -154,8 +154,8 @@ func TestListCRs_StateNormalized(t *testing.T) {
 		}
 	}
 
-	// Omitted state must still mean "platform default" (no filter), not an
-	// accidental CRStateOpened.
+	// Omitted state must stay empty at the tool boundary — the SDK contract
+	// is "empty = no filter (all states)" — not an accidental CRStateOpened.
 	p := &captureProvider{}
 	sess := connect(t, p, Options{})
 	if _, err := sess.CallTool(context.Background(), &mcp.CallToolParams{
@@ -167,7 +167,7 @@ func TestListCRs_StateNormalized(t *testing.T) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.crs.State != "" {
-		t.Errorf("ListCROptions.State with omitted state = %q, want empty (platform default)", p.crs.State)
+		t.Errorf("ListCROptions.State with omitted state = %q, want empty (no filter)", p.crs.State)
 	}
 }
 
