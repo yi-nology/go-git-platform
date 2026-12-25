@@ -135,12 +135,16 @@ type Request struct {
 	//   - io.Reader:     streamed as-is
 	//   - any other:     JSON-encoded
 	//
-	// With retries enabled (RetryConfig.MaxAttempts > 1) a streaming
-	// io.Reader is replayed by rewinding it when it also implements
-	// io.ReadSeeker; otherwise it is buffered up to the configured body-size
-	// cap (DefaultMaxBodySize when no explicit cap is set) and an oversized
-	// stream fails fast with an explicit error instead of being read into
-	// memory unbounded (issue #284).
+	// When a retry configuration is attached, the body is prepared for
+	// replay (and for net/http 307/308 redirect following): a body that also
+	// implements io.ReadSeeker is rewound via GetBody without buffering, and
+	// any other io.Reader is buffered once up to the configured body-size cap
+	// (DefaultMaxBodySize when no explicit cap is set). A non-seekable stream
+	// larger than the cap still streams as-is, but retries are disabled for
+	// that request (a single attempt) and no GetBody is available; to make a
+	// large upload retryable/redirect-followable, raise the cap with
+	// WithMaxBodySize or pass a rewindable body (io.ReadSeeker, or an
+	// *http.Request with its own GetBody on the RoundTripper path) (#284, #314).
 	Body any
 	// Result is the target for JSON decoding of the response body. When nil
 	// (and StatusCode is not 204), the raw body is still available via
@@ -238,6 +242,11 @@ func WithETag(cache *ETagCache) ClientOption {
 //	 0 — no limit (explicit opt-out; read with care, it removes the OOM guard)
 //	-1 — the default limit (DefaultMaxBodySize)
 //	>0 — the explicit limit in bytes
+//
+// The same limit also bounds the retry replay buffer for non-seekable
+// request bodies: a larger streaming upload is sent once with retries
+// disabled for that request unless the body is rewindable (io.ReadSeeker /
+// GetBody) or this limit is raised to fit it (issue #314).
 //
 // This prevents OOM from malicious or misconfigured servers on the Do path;
 // the raw RoundTripper path hands the live response to the caller uncapped.
@@ -416,9 +425,10 @@ func (c *Client) buildRequest(ctx context.Context, req *Request) (*http.Request,
 		// sanitize it here before it becomes error text (issue #283).
 		return nil, oekiterrors.Wrap(sanitizeURLError(err), "transport: build request")
 	}
-	if c.retry != nil && c.retry.MaxAttempts > 1 && httpReq.GetBody == nil {
+	if c.retry != nil && httpReq.GetBody == nil {
 		// Wire GetBody for streaming seekable request bodies so retries can
-		// rewind them without buffering (issue #284).
+		// rewind them without buffering (issue #284), and so single-attempt
+		// configs keep following 307/308 for a body (issue #314).
 		if rs, ok := bodyReader.(io.ReadSeeker); ok {
 			if err := installSeekReplay(httpReq, rs); err != nil {
 				return nil, oekiterrors.Wrap(err, "transport: seek request body")
@@ -914,17 +924,22 @@ type retryingRoundTripper struct {
 }
 
 // RoundTrip implements http.RoundTripper and re-issues the request on
-// transient failures. A replayable request body is rewound (io.ReadSeeker /
-// GetBody) or buffered under the maxBodySize cap; MaxAttempts <= 1 skips
-// replay preparation entirely so streaming bodies are not read ahead.
+// transient failures. Whenever a retry config is active the request body is
+// made replayable: io.ReadSeeker bodies are rewound via GetBody, other
+// streams are buffered under the maxBodySize cap (so single-attempt configs
+// keep 307/308 redirect following for the body, issue #314). A non-seekable
+// stream over the cap is streamed as-is with retries disabled for that
+// request (one attempt) and a logged warning.
 func (rt *retryingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if rt.cfg == nil || rt.cfg.MaxAttempts <= 0 {
 		return rt.inner.RoundTrip(req)
 	}
-	if rt.cfg.MaxAttempts > 1 {
-		if err := ensureReplayable(req, rt.maxBodySize); err != nil {
-			return nil, err
-		}
+	replayable, err := ensureReplayable(req, rt.maxBodySize)
+	if err != nil {
+		return nil, err
+	}
+	if !replayable && rt.cfg.MaxAttempts > 1 {
+		warnReplayDisabled(rt.logger, req, rt.maxBodySize)
 	}
 	resp, _, err := rt.cfg.retryLoop(req.Context(), req, rt.logger,
 		func() (*http.Response, error) { return rt.inner.RoundTrip(req) },

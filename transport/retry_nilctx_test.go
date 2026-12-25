@@ -86,6 +86,103 @@ func TestRetryDo_NilContextDoesNotPanic(t *testing.T) {
 	})
 }
 
+// TestRetryConfigDo_NilContextKeepsRequestContext pins issue #315: a nil ctx
+// means "use the request's own context" (req.Context() is never nil), so
+// request-level cancellation and deadlines keep bounding the exchange instead
+// of being silently overwritten with context.Background().
+func TestRetryConfigDo_NilContextKeepsRequestContext(t *testing.T) {
+	// Deliberately nil: the request's own context is the behavior under test.
+	var nilCtx context.Context
+
+	t.Run("retry path honors request context cancellation", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Wait for the request context to be canceled. The 300ms fallback
+			// keeps a regression (context overwritten) failing the assertions
+			// instead of hanging the test suite.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				_, _ = w.Write([]byte("late"))
+			}
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		timer := time.AfterFunc(20*time.Millisecond, cancel)
+		defer timer.Stop()
+		defer cancel()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc := &RetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+		start := time.Now()
+		_, _, err = rc.Do(nilCtx, srv.Client(), req, NoopLogger(), 1<<20)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Do(nil ctx) err = %v, want errors.Is(err, context.Canceled)", err)
+		}
+		if elapsed >= 300*time.Millisecond {
+			t.Errorf("Do took %v; request context cancellation was not honored", elapsed)
+		}
+	})
+
+	t.Run("no-retry fast path honors request context deadline", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				_, _ = w.Write([]byte("late"))
+			}
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc := &RetryConfig{MaxAttempts: 0}
+		start := time.Now()
+		_, _, err = rc.Do(nilCtx, srv.Client(), req, NoopLogger(), 1<<20)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Do(nil ctx) err = %v, want errors.Is(err, context.DeadlineExceeded)", err)
+		}
+		if elapsed >= 300*time.Millisecond {
+			t.Errorf("Do took %v; request context deadline was not honored", elapsed)
+		}
+	})
+
+	t.Run("non-nil ctx still overrides the request context", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				_, _ = w.Write([]byte("late"))
+			}
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		timer := time.AfterFunc(20*time.Millisecond, cancel)
+		defer timer.Stop()
+		defer cancel()
+
+		req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc := &RetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+		_, _, err = rc.Do(ctx, srv.Client(), req, NoopLogger(), 1<<20)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Do(ctx) err = %v, want errors.Is(err, context.Canceled)", err)
+		}
+	})
+}
+
 // TestRetryLoop_NilContextNormalized pins the lower-level guard too: retryLoop
 // itself must tolerate a nil ctx.
 func TestRetryLoop_NilContextNormalized(t *testing.T) {

@@ -34,17 +34,16 @@ type seekReplayBody struct{ *bytes.Reader }
 
 func (s *seekReplayBody) Close() error { return nil }
 
-// TestRetryDo_MaxAttemptsOneSkipsReplayBuffering pins issue #284's single
-// attempt rule: with MaxAttempts <= 1 no retry is possible, so ensureReplayable
-// must not read a streaming body into memory before the first attempt.
-func TestRetryDo_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
+// TestRetryDo_MaxAttemptsOnePreparesReplayBody pins issue #314: a retry
+// config with MaxAttempts == 1 still prepares replayable bodies so net/http
+// keeps following 307/308 for a request body (the #284 skip made GetBody nil
+// and surfaced the redirect to the caller).
+func TestRetryDo_MaxAttemptsOnePreparesReplayBody(t *testing.T) {
 	const payload = "stream-payload"
 	stream := &countingReadCloser{r: strings.NewReader(payload)}
 	var sawGetBody bool
-	var readsBeforeAttempt int64
 	fake := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		sawGetBody = req.GetBody != nil
-		readsBeforeAttempt = stream.read.Load()
 		raw, err := io.ReadAll(req.Body)
 		if err != nil {
 			return nil, err
@@ -59,7 +58,7 @@ func TestRetryDo_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
 			Request:    req,
 		}, nil
 	})
-	req, err := http.NewRequest(http.MethodPost, "http://example.test/upload", stream)
+	req, err := http.NewRequest(http.MethodPut, "http://example.test/upload", stream)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,24 +74,19 @@ func TestRetryDo_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
 	if string(body) != "ok" {
 		t.Errorf("buffered body = %q, want ok", body)
 	}
-	if sawGetBody {
-		t.Error("ensureReplayable installed GetBody on a single-attempt request")
-	}
-	if readsBeforeAttempt != 0 {
-		t.Errorf("stream was pre-read %d bytes before the first attempt", readsBeforeAttempt)
+	if !sawGetBody {
+		t.Error("single-attempt config must still install GetBody for a body within the replay cap")
 	}
 }
 
-// TestRetryingRoundTripper_MaxAttemptsOneSkipsReplayBuffering is the
-// RoundTripper-path counterpart of the single-attempt rule.
-func TestRetryingRoundTripper_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
+// TestRetryingRoundTripper_MaxAttemptsOnePreparesReplayBody is the
+// RoundTripper-path counterpart of the #314 single-attempt rule.
+func TestRetryingRoundTripper_MaxAttemptsOnePreparesReplayBody(t *testing.T) {
 	const payload = "stream-payload"
 	stream := &countingReadCloser{r: strings.NewReader(payload)}
 	var sawGetBody bool
-	var readsBeforeAttempt int64
 	inner := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		sawGetBody = req.GetBody != nil
-		readsBeforeAttempt = stream.read.Load()
 		raw, err := io.ReadAll(req.Body)
 		if err != nil {
 			return nil, err
@@ -113,7 +107,7 @@ func TestRetryingRoundTripper_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
 		logger:      NoopLogger(),
 		maxBodySize: 1 << 20,
 	}
-	req, err := http.NewRequest(http.MethodPost, "http://example.test/upload", stream)
+	req, err := http.NewRequest(http.MethodPut, "http://example.test/upload", stream)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,19 +119,19 @@ func TestRetryingRoundTripper_MaxAttemptsOneSkipsReplayBuffering(t *testing.T) {
 		t.Fatalf("RoundTrip() err = %v", err)
 	}
 	defer resp.Body.Close()
-	if sawGetBody {
-		t.Error("ensureReplayable installed GetBody on a single-attempt request")
-	}
-	if readsBeforeAttempt != 0 {
-		t.Errorf("stream was pre-read %d bytes before the first attempt", readsBeforeAttempt)
+	if !sawGetBody {
+		t.Error("single-attempt config must still install GetBody for a body within the replay cap")
 	}
 }
 
-// TestEnsureReplayable_StreamingBodyCap pins the bounded buffering: a
-// non-replayable stream larger than the cap fails explicitly after reading at
-// most cap+1 bytes instead of materializing the entire stream (issue #284).
-func TestEnsureReplayable_StreamingBodyCap(t *testing.T) {
-	stream := &countingReadCloser{r: strings.NewReader(strings.Repeat("x", 64))}
+// TestEnsureReplayable_OverCapStreamStaysStreamable pins the #314 contract:
+// a non-seekable stream larger than the cap is neither failed nor buffered
+// beyond cap+1; the consumed prefix is handed back so the full stream still
+// reaches the wire, GetBody stays nil and replayable is false (issue #284's
+// bound stays: at most cap+1 bytes are read ahead).
+func TestEnsureReplayable_OverCapStreamStaysStreamable(t *testing.T) {
+	payload := strings.Repeat("x", 64)
+	stream := &countingReadCloser{r: strings.NewReader(payload)}
 	req, err := http.NewRequest(http.MethodPut, "http://example.test/x", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -145,46 +139,147 @@ func TestEnsureReplayable_StreamingBodyCap(t *testing.T) {
 	req.Body = stream
 	req.GetBody = nil
 
-	err = ensureReplayable(req, 16)
-	if err == nil || !strings.Contains(err.Error(), "replay buffer") {
-		t.Fatalf("ensureReplayable() err = %v, want explicit replay-buffer cap error", err)
+	replayable, err := ensureReplayable(req, 16)
+	if err != nil {
+		t.Fatalf("ensureReplayable() err = %v, want nil (over-cap stream must not fail)", err)
+	}
+	if replayable {
+		t.Fatal("replayable = true, want false for an over-cap non-seekable stream")
+	}
+	if req.GetBody != nil {
+		t.Fatal("GetBody must stay nil for an over-cap non-seekable stream")
 	}
 	if got := stream.read.Load(); got > 17 {
-		t.Errorf("read %d bytes, want at most cap+1 (17)", got)
+		t.Errorf("read %d bytes ahead, want at most cap+1 (17)", got)
+	}
+	raw, readErr := io.ReadAll(req.Body)
+	if readErr != nil {
+		t.Fatalf("read streamed body: %v", readErr)
+	}
+	if string(raw) != payload {
+		t.Fatalf("streamed body length = %d, want full original payload (%d bytes)", len(raw), len(payload))
+	}
+	if closeErr := req.Body.Close(); closeErr != nil {
+		t.Fatalf("Close() = %v, want nil", closeErr)
 	}
 }
 
-// TestRetryDo_ReplayBufferCapReturnsExplicitError exercises the cap through
-// RetryConfig.Do: it must fail before any network attempt is made.
-func TestRetryDo_ReplayBufferCapReturnsExplicitError(t *testing.T) {
-	stream := &countingReadCloser{r: strings.NewReader(strings.Repeat("x", 64))}
-	req, err := http.NewRequest(http.MethodPut, "http://example.invalid/upload", stream)
+// TestRetryDo_OverCapStreamingBodyStreamsOnceWithWarning exercises the #314
+// over-cap path through RetryConfig.Do: the upload streams in full, the retry
+// budget is collapsed to a single attempt, the received 5xx is returned and
+// exactly one warning is logged.
+func TestRetryDo_OverCapStreamingBodyStreamsOnceWithWarning(t *testing.T) {
+	payload := strings.Repeat("x", 64)
+	stream := &countingReadCloser{r: strings.NewReader(payload)}
+	var requests atomic.Int32
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		n, _ := io.Copy(io.Discard, r.Body)
+		received.Add(n)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("busy"))
+	}))
+	defer srv.Close()
+
+	var warnings atomic.Int32
+	var warnMsg atomic.Value
+	logger := LoggerFunc{WarnFunc: func(msg string, _ ...any) {
+		warnings.Add(1)
+		warnMsg.Store(msg)
+	}}
+
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/upload", stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := &RetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
-	_, _, err = rc.Do(context.Background(), http.DefaultClient, req, NoopLogger(), 16)
-	if err == nil || !strings.Contains(err.Error(), "replay buffer") {
-		t.Fatalf("Do() err = %v, want replay-buffer cap error", err)
+	if req.GetBody != nil {
+		t.Fatal("setup: arbitrary io.Reader should start with nil GetBody")
 	}
-	if got := stream.read.Load(); got > 17 {
-		t.Errorf("read %d bytes, want at most cap+1 (17)", got)
+	rc := &RetryConfig{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+	resp, body, err := rc.Do(context.Background(), srv.Client(), req, logger, 16)
+	if err != nil {
+		t.Fatalf("Do() err = %v, want the received 500 response instead of a hard failure", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("StatusCode = %d, want 500", resp.StatusCode)
+	}
+	if string(body) != "busy" {
+		t.Errorf("buffered body = %q, want busy", body)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("server requests = %d, want exactly 1 (over-cap body runs single-attempt)", got)
+	}
+	if got := received.Load(); got != int64(len(payload)) {
+		t.Errorf("server received %d bytes, want %d (stream must not be truncated)", got, len(payload))
+	}
+	if req.GetBody != nil {
+		t.Error("GetBody must stay nil for an over-cap non-seekable stream")
+	}
+	if got := warnings.Load(); got != 1 {
+		t.Errorf("warnings = %d, want 1", got)
+	}
+	if msg, _ := warnMsg.Load().(string); !strings.Contains(msg, "replay buffer") {
+		t.Errorf("warning = %q, want it to mention the replay buffer", msg)
 	}
 }
 
-// TestRetryingRoundTripper_StreamingBodyCapError exercises the same cap on the
-// RoundTripper path and pins that the inner transport is never invoked.
-func TestRetryingRoundTripper_StreamingBodyCapError(t *testing.T) {
-	stream := &countingReadCloser{r: strings.NewReader(strings.Repeat("x", 64))}
-	innerCalled := false
-	inner := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		innerCalled = true
-		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+// TestRetryDo_OverCapStreamingBodyNotRetriedOnNetworkError pins the no-replay
+// guard on network errors too: a drained over-cap stream must get exactly one
+// attempt even for an idempotent method.
+func TestRetryDo_OverCapStreamingBodyNotRetriedOnNetworkError(t *testing.T) {
+	payload := strings.Repeat("y", 64)
+	stream := &countingReadCloser{r: strings.NewReader(payload)}
+	var calls atomic.Int32
+	var received atomic.Int64
+	fake := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		n, _ := io.Copy(io.Discard, req.Body)
+		received.Add(n)
+		return nil, io.ErrUnexpectedEOF
 	})
+	req, err := http.NewRequest(http.MethodPut, "http://example.test/upload", stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := &RetryConfig{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond}
+	_, _, err = rc.Do(context.Background(), &http.Client{Transport: fake}, req, NoopLogger(), 16)
+	if err == nil || !strings.Contains(err.Error(), io.ErrUnexpectedEOF.Error()) {
+		t.Fatalf("Do() err = %v, want io.ErrUnexpectedEOF surfaced", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("attempts = %d, want exactly 1 (non-replayable body must not be retried)", got)
+	}
+	if got := received.Load(); got != int64(len(payload)) {
+		t.Errorf("received %d bytes, want %d", got, len(payload))
+	}
+}
+
+// TestRetryingRoundTripper_OverCapStreamingBodyStreamsOnce is the
+// RoundTripper-path counterpart: the stream is sent once, the inner transport
+// is invoked exactly once even on a retryable 5xx, and one warning is logged.
+func TestRetryingRoundTripper_OverCapStreamingBodyStreamsOnce(t *testing.T) {
+	payload := strings.Repeat("x", 64)
+	stream := &countingReadCloser{r: strings.NewReader(payload)}
+	var calls atomic.Int32
+	var received atomic.Int64
+	inner := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		n, _ := io.Copy(io.Discard, req.Body)
+		received.Add(n)
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("busy")),
+			Request:    req,
+		}, nil
+	})
+	var warnings atomic.Int32
 	rt := &retryingRoundTripper{
 		inner:       inner,
-		cfg:         &RetryConfig{MaxAttempts: 2, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond},
-		logger:      NoopLogger(),
+		cfg:         &RetryConfig{MaxAttempts: 3, BaseDelay: time.Millisecond, MaxDelay: time.Millisecond},
+		logger:      LoggerFunc{WarnFunc: func(string, ...any) { warnings.Add(1) }},
 		maxBodySize: 16,
 	}
 	req, err := http.NewRequest(http.MethodPut, "http://example.test/upload", nil)
@@ -193,12 +288,236 @@ func TestRetryingRoundTripper_StreamingBodyCapError(t *testing.T) {
 	}
 	req.Body = stream
 	req.GetBody = nil
-	_, err = rt.RoundTrip(req)
-	if err == nil || !strings.Contains(err.Error(), "replay buffer") {
-		t.Fatalf("RoundTrip() err = %v, want replay-buffer cap error", err)
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip() err = %v", err)
 	}
-	if innerCalled {
-		t.Error("inner transport was called despite the oversize streaming body")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Errorf("StatusCode = %d, want 500", resp.StatusCode)
+	}
+	raw, readErr := io.ReadAll(resp.Body)
+	if readErr != nil {
+		t.Fatalf("read response body: %v", readErr)
+	}
+	if string(raw) != "busy" {
+		t.Errorf("response body = %q, want busy", raw)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("inner calls = %d, want exactly 1", got)
+	}
+	if got := received.Load(); got != int64(len(payload)) {
+		t.Errorf("inner received %d bytes, want %d", got, len(payload))
+	}
+	if req.GetBody != nil {
+		t.Error("GetBody must stay nil for an over-cap non-seekable stream")
+	}
+	if got := warnings.Load(); got != 1 {
+		t.Errorf("warnings = %d, want 1", got)
+	}
+}
+
+// lazyStreamBody yields n bytes without materializing the payload; used to
+// prove a >DefaultMaxBodySize non-seekable upload still goes through.
+type lazyStreamBody struct {
+	remaining int64
+}
+
+func (b *lazyStreamBody) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if int64(n) > b.remaining {
+		n = int(b.remaining)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'x'
+	}
+	b.remaining -= int64(n)
+	return n, nil
+}
+
+func (b *lazyStreamBody) Close() error { return nil }
+
+// TestRetryDo_OverDefaultCapStreamUploadSucceeds pins the v1.20.0 regression
+// from issue #314: with the default retry config (MaxAttempts 3) a streaming
+// upload larger than DefaultMaxBodySize (10 MiB) is streamed as-is instead of
+// failing with a replay-buffer error.
+func TestRetryDo_OverDefaultCapStreamUploadSucceeds(t *testing.T) {
+	const size = DefaultMaxBodySize + 1
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		received.Store(n)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/upload", &lazyStreamBody{remaining: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.GetBody != nil {
+		t.Fatal("setup: lazyStreamBody should start with nil GetBody")
+	}
+	rc := DefaultRetryConfig()
+	resp, body, err := rc.Do(context.Background(), srv.Client(), req, NoopLogger(), 0)
+	if err != nil {
+		t.Fatalf("Do() err = %v, want nil (a >10MiB stream must stream as-is)", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("StatusCode = %d, want 200", resp.StatusCode)
+	}
+	if string(body) != "ok" {
+		t.Errorf("buffered body = %q, want ok", body)
+	}
+	if got := received.Load(); got != size {
+		t.Errorf("server received %d bytes, want %d", got, size)
+	}
+	if req.GetBody != nil {
+		t.Error("GetBody must stay nil for an over-cap non-seekable stream")
+	}
+}
+
+// TestRetryDo_MaxAttemptsOneFollowsRedirectWithBody pins the other half of
+// issue #314: a single-attempt retry config still follows 307/308 for a
+// request body because ensureReplayable installs GetBody.
+func TestRetryDo_MaxAttemptsOneFollowsRedirectWithBody(t *testing.T) {
+	const payload = "redirect-body-payload"
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		for _, tc := range []struct {
+			name string
+			body func() io.ReadCloser
+		}{
+			{"seekable", func() io.ReadCloser {
+				return &seekReplayBody{Reader: bytes.NewReader([]byte(payload))}
+			}},
+			{"buffered within cap", func() io.ReadCloser {
+				return &countingReadCloser{r: strings.NewReader(payload)}
+			}},
+		} {
+			t.Run(http.StatusText(status)+"/"+tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				var finals []string
+				mux := http.NewServeMux()
+				mux.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, "/final", status)
+				})
+				mux.HandleFunc("/final", func(w http.ResponseWriter, r *http.Request) {
+					raw, _ := io.ReadAll(r.Body)
+					mu.Lock()
+					finals = append(finals, string(raw))
+					mu.Unlock()
+					_, _ = w.Write([]byte("done"))
+				})
+				srv := httptest.NewServer(mux)
+				defer srv.Close()
+
+				req, err := http.NewRequest(http.MethodPut, srv.URL+"/upload", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Body = tc.body()
+				req.GetBody = nil
+
+				rc := &RetryConfig{MaxAttempts: 1}
+				resp, body, err := rc.Do(context.Background(), srv.Client(), req, NoopLogger(), 1<<20)
+				if err != nil {
+					t.Fatalf("Do() err = %v", err)
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					t.Fatalf("StatusCode = %d, want 200 (redirect was not followed)", resp.StatusCode)
+				}
+				if string(body) != "done" {
+					t.Errorf("body = %q, want done", body)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(finals) != 1 || finals[0] != payload {
+					t.Fatalf("redirect target bodies = %q, want %q", finals, payload)
+				}
+			})
+		}
+	}
+}
+
+// TestRetryingRoundTripper_MaxAttemptsOneFollowsRedirectWithBody covers the
+// same #314 redirect guarantee on the RoundTripper path used by SDK clients.
+func TestRetryingRoundTripper_MaxAttemptsOneFollowsRedirectWithBody(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			const payload = "roundtripper-redirect-body"
+			var mu sync.Mutex
+			var finals []string
+			mux := http.NewServeMux()
+			mux.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, "/final", status)
+			})
+			mux.HandleFunc("/final", func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				finals = append(finals, string(raw))
+				mu.Unlock()
+				_, _ = w.Write([]byte("done"))
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+
+			c := NewClient(srv.URL, nil,
+				WithRetry(&RetryConfig{MaxAttempts: 1}),
+				WithMaxBodySize(1<<20),
+			)
+			httpCli := &http.Client{Transport: c.NewRetryingRoundTripper()}
+			req, err := http.NewRequest(http.MethodPut, srv.URL+"/upload",
+				&countingReadCloser{r: strings.NewReader(payload)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if req.GetBody != nil {
+				t.Fatal("setup: arbitrary io.Reader should start with nil GetBody")
+			}
+			resp, err := httpCli.Do(req)
+			if err != nil {
+				t.Fatalf("httpClient.Do() err = %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("StatusCode = %d, want 200 (redirect was not followed)", resp.StatusCode)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(finals) != 1 || finals[0] != payload {
+				t.Fatalf("redirect target bodies = %q, want %q", finals, payload)
+			}
+		})
+	}
+}
+
+// TestRetryDo_MaxAttemptsOneOverCapRedirectNotFollowed pins the documented
+// trade-off: a non-seekable over-cap body has no GetBody, so a 307/308
+// redirect response is surfaced (the upload itself still succeeds).
+func TestRetryDo_MaxAttemptsOneOverCapRedirectNotFollowed(t *testing.T) {
+	const payload = "over-cap-redirect-body"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodPut, srv.URL+"/upload", &countingReadCloser{r: strings.NewReader(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := &RetryConfig{MaxAttempts: 1}
+	resp, _, err := rc.Do(context.Background(), srv.Client(), req, NoopLogger(), 8)
+	if err != nil {
+		t.Fatalf("Do() err = %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("StatusCode = %d, want 307 (no GetBody for an over-cap stream)", resp.StatusCode)
 	}
 }
 
@@ -214,8 +533,12 @@ func TestEnsureReplayable_ReadSeekerReplaysWithoutBuffering(t *testing.T) {
 	req.Body = &seekReplayBody{Reader: bytes.NewReader([]byte(payload))}
 	req.GetBody = nil
 
-	if err := ensureReplayable(req, 4); err != nil {
+	replayable, err := ensureReplayable(req, 4)
+	if err != nil {
 		t.Fatalf("ensureReplayable() on ReadSeeker err = %v, want nil (must not buffer)", err)
+	}
+	if !replayable {
+		t.Fatal("ensureReplayable() replayable = false, want true for a ReadSeeker")
 	}
 	if req.GetBody == nil {
 		t.Fatal("GetBody was not installed for the ReadSeeker body")
