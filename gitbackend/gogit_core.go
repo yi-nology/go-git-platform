@@ -184,7 +184,17 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 	// every refspec with "+") also force-pushed sibling refs that carry no
 	// lease — silently destroying remote commits. Lease coverage is expressed
 	// as a "+" on the matching refspecs instead (#222).
-	refSpecs = applyLeaseForce(refSpecs, opts.ForceWithLease)
+	//
+	// Wildcard refspecs and empty destinations are first expanded into
+	// explicit per-ref specs (#312): go-git applies the fast-forward rule per
+	// refspec, and a wildcard spec never carries the "+" that the lease needs
+	// on its destination ref — a leased non-fast-forward ref aborted the whole
+	// push client-side while native conditionally force-updates it.
+	localRefs, lerr := localHashRefs(repo)
+	if lerr != nil {
+		return nil, newGitError("Push", opts.RepoPath, "", lerr)
+	}
+	refSpecs = applyLeaseForce(expandLeaseRefSpecs(refSpecs, opts.ForceWithLease, localRefs), opts.ForceWithLease)
 	rs := make([]config.RefSpec, 0, len(refSpecs))
 	for _, s := range refSpecs {
 		rs = append(rs, config.RefSpec(s))
@@ -223,10 +233,6 @@ func (b *GoGitBackend) Push(ctx context.Context, opts PushOptions) (*PushResult,
 		listErr = rerr
 	}
 
-	localRefs, lerr := localHashRefs(repo)
-	if lerr != nil {
-		return nil, newGitError("Push", opts.RepoPath, "", lerr)
-	}
 	headHash := plumbing.ZeroHash
 	if head, herr := repo.Head(); herr == nil && head != nil {
 		headHash = head.Hash()
@@ -546,6 +552,81 @@ func (b *GoGitBackend) TestConnection(ctx context.Context, url string, auth Auth
 		return newGitError("TestConnection", "", "", err)
 	}
 	return nil
+}
+
+// expandLeaseRefSpecs rewrites wildcard refspecs and empty destinations into
+// explicit per-ref refspecs when a ForceWithLease expectation is present
+// (#312). Lease forcing is expressed as a per-spec "+" (applyLeaseForce), and
+// a wildcard spec can never carry it without granting force to every sibling
+// it matches; expanding it first lets only the leased destinations be
+// force-prefixed while the rest keep the fast-forward rule. Local refs are
+// enumerated in sorted order for a deterministic push/report shape.
+//
+// `src:` is normalized to `src:src` (the same-name destination git refspecs
+// use); a wildcard source that matches no local ref keeps its original form
+// (the push then behaves exactly as before this expansion).
+func expandLeaseRefSpecs(refSpecs []string, lease map[string]string, localRefs map[string]plumbing.Hash) []string {
+	if len(lease) == 0 || len(refSpecs) == 0 {
+		return refSpecs
+	}
+	names := make([]string, 0, len(localRefs))
+	for name := range localRefs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	out := make([]string, 0, len(refSpecs))
+	seen := make(map[string]bool, len(refSpecs))
+	add := func(spec string) {
+		if !seen[spec] {
+			seen[spec] = true
+			out = append(out, spec)
+		}
+	}
+	for _, raw := range refSpecs {
+		forced := strings.HasPrefix(raw, "+")
+		spec := strings.TrimPrefix(raw, "+")
+		src, dst, hasColon := strings.Cut(spec, ":")
+		if !hasColon {
+			dst = src
+		} else if dst == "" {
+			// `src:` — 空目的按同名目的处理（src:src）。
+			dst = src
+			spec = src + ":" + dst
+		}
+		star := strings.Index(src, "*")
+		// git refspec 规则：至多一个通配符，且 src/dst 的通配形态必须匹配。
+		isWildcard := src != "" && star >= 0 &&
+			!strings.Contains(src[star+1:], "*") && strings.Contains(dst, "*")
+		if !isWildcard {
+			// 显式 spec（短名/DWIM 交给 go-git；空 dst 已归一）。
+			if forced {
+				add("+" + spec)
+			} else {
+				add(spec)
+			}
+			continue
+		}
+		prefix, suffix := src[:star], src[star+1:]
+		matched := 0
+		for _, name := range names {
+			if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) ||
+				len(name) < len(prefix)+len(suffix) {
+				continue
+			}
+			mid := name[len(prefix) : len(name)-len(suffix)]
+			target := name + ":" + strings.Replace(dst, "*", mid, 1)
+			if forced {
+				target = "+" + target
+			}
+			add(target)
+			matched++
+		}
+		if matched == 0 {
+			add(raw)
+		}
+	}
+	return out
 }
 
 // applyLeaseForce prefixes "+" on refspecs whose destination is explicitly
