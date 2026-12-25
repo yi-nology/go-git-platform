@@ -17,7 +17,7 @@ import (
 type listIssuesIn struct {
 	Owner   string   `json:"owner"`
 	Repo    string   `json:"repo"`
-	State   string   `json:"state,omitempty" jsonschema:"open|closed|all; empty = platform default"`
+	State   string   `json:"state,omitempty" jsonschema:"open|closed|all; empty = no filter (all states)"`
 	Page    int      `json:"page,omitempty"`
 	PerPage int      `json:"per_page,omitempty" jsonschema:"items per page (1-100); default 30"`
 	Fields  []string `json:"fields,omitempty" jsonschema:"projection paths (e.g. [\"number\",\"title\"]) to trim each issue"`

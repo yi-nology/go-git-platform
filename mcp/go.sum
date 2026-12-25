@@ -98,8 +98,8 @@ github.com/segmentio/encoding v0.5.4 h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfv
 github.com/segmentio/encoding v0.5.4/go.mod h1:HS1ZKa3kSN32ZHVZ7ZLPLXWvOVIiZtyJnO1gPH1sKt0=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/yi-nology/go-git-platform v1.20.0 h1:kqq8ILkeyTA4V06TCHBCDflAIfdxVcCj8Jn9U8iiPLk=
-github.com/yi-nology/go-git-platform v1.20.0/go.mod h1:as8TejDInGsjnONuzw0jXE9h6lUaRooyT0sppd01zj4=
+github.com/yi-nology/go-git-platform v1.20.6 h1:m3EDqYoznnzvAQtUJpIciomilxF6WiebrRo/IX4tu5I=
+github.com/yi-nology/go-git-platform v1.20.6/go.mod h1:k2aXCbYXt0m4omif1uPeucwi7se5A4eaUsi2h5LJHiU=
 github.com/yi-nology/go-gitcode v0.18.0 h1:86tWK79L+lGOoyf1AoKhYouqXeb26SPvcKI3T1gfPBs=
 github.com/yi-nology/go-gitcode v0.18.0/go.mod h1:7WUskajsH/fvcIA9wqoQVLeOL+E7pL/8SbBOhDgxFkc=
 github.com/yi-nology/go-gongfeng v0.7.4 h1:of/LrwxJn/ABdRTy+Hl75urZMDYCvG/2rrM+bSWhu54=
