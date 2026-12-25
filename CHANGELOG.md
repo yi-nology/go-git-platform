@@ -4,11 +4,11 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.20.6] - 2026-12-25
 
 ### Fixed
 
-- **gitbackend gogit 遍历/Diff/推送三处修法遗留修复（#311、#312、#313）**：
+- **gitbackend gogit 遍历/Diff/推送三处修法遗留修复（#311、#312、#313，PR #323）**：
   - #311 gogit 提交遍历器（gogit_commit.go/gogit_branch.go）换成 shallow-aware、divergence-bounded
     的 `commitWalk`：浅克隆边界（repo shallow 列表）视作根；双侧 paint 走 committer 时间堆（L/R 标记 +
     STALE）求共同边界，从 tip 的遍历在边界停止并按日期序 newest-first 出队（等时间戳保持发现序，与
@@ -19,6 +19,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     DiffOptions.Paths 返回包装新增哨兵 `ErrPathspecUnsupported` 的错误（不再静默空 patch）；
     DiffOptions.Paths 文档注明双后端共同支持的子集（字面路径/目录前缀）。
   - **API 面变更**：新增导出哨兵 `gitbackend.ErrPathspecUnsupported`（金样 docs/api-surface-v1.txt 已重生成）。
+- **transport 重试/上下文两处回归修复（#314、#315，PR #320）**：
+  - #314 不可寻址流式请求体超 replay 上限不再硬失败：`ensureReplayable` 返回 `(bool, error)`，超限时经
+    `prefixedReadCloser`/`MultiReader` 接回原流原样发送、GetBody 留 nil、强制 attempts=1 并仅一次告警；
+    `MaxAttempts > 0`（含 ==1）也运行 ensureReplayable 并安装 GetBody，使 307/308 可跟随；
+    Request.Body / WithMaxBodySize 文档补充。
+  - #315 `RetryConfig.Do(nil ctx)` 改取 `req.Context()`，仅 `ctx != nil` 才 `req.WithContext(ctx)`，
+    不再用 `context.Background()` 覆盖请求 context，同时保留 #282 的防 panic 行为。
+- **github/gitcode 适配四处残留修复（#316–#319，PR #321）**：
+  - #316 `adapter/github` 分支保护在全空 dismissal_restrictions/bypass_pull_request_allowances/restrictions
+    时省略对应字段（新增 `protectionRequestWire` + `putBranchProtection` 保证 restrictions 键缺席）。
+  - #317 `GetFileContent` 按 `sameAPIOrigin`（scheme+host+port）同源走认证副本 client（Timeout=0）、
+    跨源无鉴权；`CreateReview` 空 Event 默认 `COMMENT`。
+  - #318 GitCode `DeleteNote` 先删 pulls 族，仅真 404 回退 issues 族一次，双 404 返回 NotFound、非 404 不回退；
+    `IssueManager.ListIssues` 的 `opts.Sort` 非 created/updated（如 comments）登记 divergence ledger。
+  - #319 `GetArchive` 复用 `downloadClientFor`；`DownloadReleaseAsset` 每跳判断 origin，跨源剥离敏感头。
 
 ## [v1.20.5] - 2026-12-25
 
