@@ -218,26 +218,33 @@ func (rc *RetryConfig) Backoff(attempt int, resp *http.Response) time.Duration {
 	return time.Duration(float64(delay) * jitter)
 }
 
-// ensureReplayable makes req's body replayable across retry attempts:
+// ensureReplayable makes req's body replayable across retry attempts and
+// 307/308 redirects, returning whether the body ended up replayable:
 //   - a body that already has GetBody is left untouched;
 //   - an io.ReadSeeker body is rewound via GetBody without ever being
 //     materialized in memory (streaming contract preserved);
 //   - any other streaming body is buffered once, bounded by maxBytes
-//     (falling back to DefaultMaxBodySize when maxBytes <= 0); exceeding the
-//     cap returns an explicit error instead of reading an unbounded stream
-//     into memory (issue #284).
+//     (falling back to DefaultMaxBodySize when maxBytes <= 0); within the
+//     cap GetBody is installed so retries and redirects can replay it
+//     (issue #284 keeps the buffer bound and the ReadSeeker path unbuffered);
+//   - a non-seekable stream larger than maxBytes is neither failed nor
+//     buffered further: the already-read cap+1 prefix is prepended back so
+//     the request streams as-is, GetBody stays nil and false is returned.
+//     Callers log one warning and the retry loop grants that request a
+//     single attempt (a drained stream would otherwise replay as an empty
+//     body, issue #314).
 //
 // Requests without a body are left untouched. Both retry adapters
-// (RetryConfig.Do and retryingRoundTripper) run this before the first attempt
-// only when MaxAttempts > 1 — with a single attempt no replay is possible, so
-// streaming bodies must not be read ahead.
-func ensureReplayable(req *http.Request, maxBytes int64) error {
+// (RetryConfig.Do and retryingRoundTripper) run this whenever a retry config
+// with positive MaxAttempts is active — including MaxAttempts == 1, because
+// net/http needs GetBody to follow 307/308 for a request body.
+func ensureReplayable(req *http.Request, maxBytes int64) (bool, error) {
 	if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
-		return nil
+		return true, nil
 	}
 	if rs, ok := req.Body.(io.ReadSeeker); ok {
 		if err := installSeekReplay(req, rs); err == nil {
-			return nil
+			return true, nil
 		}
 	}
 	if maxBytes <= 0 {
@@ -249,21 +256,69 @@ func ensureReplayable(req *http.Request, maxBytes int64) error {
 	}
 	raw, err := io.ReadAll(io.LimitReader(req.Body, limit))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if int64(len(raw)) > maxBytes {
-		_ = req.Body.Close()
-		return oekiterrors.Newf(
-			"transport: request body exceeds %d-byte replay buffer; provide an io.ReadSeeker or GetBody to stream with retries",
-			maxBytes,
-		)
+		// Over the replay cap: keep the upload streamable instead of failing
+		// it. Re-attach the consumed prefix ahead of the untouched remainder,
+		// leave GetBody nil, and let the caller disable retries for it (#314).
+		req.Body = &prefixedReadCloser{
+			Reader: io.MultiReader(bytes.NewReader(raw), req.Body),
+			closer: req.Body,
+		}
+		return false, nil
 	}
 	_ = req.Body.Close()
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 	req.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(raw)), nil
 	}
-	return nil
+	return true, nil
+}
+
+// prefixedReadCloser streams an already-consumed prefix ahead of the
+// underlying body and forwards Close to it. Used by ensureReplayable when a
+// non-seekable stream exceeds the replay buffer: the speculative cap+1 read
+// is handed back so the original stream continues without loss or extra
+// buffering.
+type prefixedReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+// Close closes the underlying body.
+func (p *prefixedReadCloser) Close() error {
+	if p.closer == nil {
+		return nil
+	}
+	return p.closer.Close()
+}
+
+// requestBodyReplayable reports whether req's body can be re-sent: a request
+// without a body is trivially replayable, and a request with a body needs
+// GetBody (installed by ensureReplayable, http.NewRequest, or the caller).
+func requestBodyReplayable(req *http.Request) bool {
+	if req == nil || req.Body == nil || req.Body == http.NoBody {
+		return true
+	}
+	return req.GetBody != nil
+}
+
+// warnReplayDisabled emits the single warning for a request whose body
+// exceeded the replay buffer and therefore runs with retries disabled.
+func warnReplayDisabled(logger Logger, req *http.Request, maxBodySize int64) {
+	if logger == nil || req == nil {
+		return
+	}
+	limit := maxBodySize
+	if limit <= 0 {
+		limit = DefaultMaxBodySize
+	}
+	logger.Warn("transport retry: request body exceeds replay buffer; sending once without retries",
+		"method", req.Method,
+		"url", requestURLForLog(req),
+		"limit", limit,
+	)
 }
 
 // installSeekReplay wires req.GetBody to rewind rs to its current offset so a
@@ -379,21 +434,36 @@ func (rc *RetryConfig) retryLoop(
 	attempt func() (*http.Response, error),
 	classify func(*http.Response) (*http.Response, []byte, bool, error),
 ) (*http.Response, []byte, error) {
-	// Nil ctx is normalized at entry (issue #282): the retry path calls
-	// ctx.Err() after exhaustion, and upstream retry.DoValue tolerates nil via
-	// contextx — the adapter must not dereference a nil interface before that.
+	// Nil ctx means "use the request's own context" (issue #315; the #282
+	// nil-interface guard stays): the retry path calls ctx.Err() after
+	// exhaustion, so a nil ctx must never be dereferenced.
 	if ctx == nil {
-		ctx = context.Background()
+		if req != nil {
+			ctx = req.Context()
+		} else {
+			ctx = context.Background()
+		}
 	}
 	// 外部调用方（导出的 RetryConfig.Do）可能传 nil Logger——仓内全传
 	// NoopLogger，但导出边界与兄弟面（Client.log/Hooks）一致做 nil 安全。
 	if logger == nil {
 		logger = NoopLogger()
 	}
+	// A request whose body is not replayable gets exactly one attempt: a
+	// retry would re-send the drained stream as an empty body (issue #314).
+	// Both retry adapters prepare replayable bodies before entering the loop;
+	// a non-seekable stream over the replay cap stays non-replayable by
+	// design. Its first outcome is final, so no retry warning is logged.
+	attempts := rc.MaxAttempts
+	singleAttemptOnly := false
+	if !requestBodyReplayable(req) {
+		attempts = 1
+		singleAttemptOnly = rc.MaxAttempts > 1
+	}
 	var lastResp *http.Response
 
 	res, err := retry.DoValue(ctx, retry.Config{
-		Attempts:    rc.MaxAttempts,
+		Attempts:    attempts,
 		Delay:       rc.baseDelay(),
 		Exponential: true,
 		MaxDelay:    rc.resolvedMaxDelay(),
@@ -424,6 +494,10 @@ func (rc *RetryConfig) retryLoop(
 			// the raw URL (query included). Redact before logging or
 			// returning: query tokens must never reach logs or error text.
 			aerr = sanitizeURLError(aerr)
+			if singleAttemptOnly {
+				// No-replay body: the network error is final.
+				return nil, &retryMarker{netErr: aerr, stop: true, reason: "no-replay body"}
+			}
 			logger.Warn("transport retry: network error",
 				"method", req.Method,
 				"url", requestURLForLog(req),
@@ -445,6 +519,14 @@ func (rc *RetryConfig) retryLoop(
 			return nil, &retryMarker{stop: true, resp: resp, cause: cerr, reason: "classify failed"}
 		}
 		lastResp = out
+		if retryable && singleAttemptOnly {
+			// No-replay body: a retryable status is the final response —
+			// re-attach the buffered body like the exhaustion path does.
+			if body != nil {
+				out.Body = io.NopCloser(bytes.NewReader(body))
+			}
+			return &attemptResult{resp: out, body: body}, nil
+		}
 		if retryable {
 			logger.Warn("transport retry: retryable status",
 				"method", req.Method,
@@ -526,15 +608,17 @@ func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Re
 	if req == nil {
 		return nil, nil, oekiterrors.Newf("transport: nil request")
 	}
-	// Nil ctx is normalized to context.Background() at entry (issue #282):
-	// the no-retry path deliberately tolerated nil, while the retry path used
-	// to panic in ctx.Err() after a failure.
+	// Nil ctx means "use the request's own context" (issue #315; req.Context()
+	// is never nil, and #282 still guards the nil interface). Do not overwrite
+	// the request's own context in that case: request-level cancellation and
+	// deadlines must stay in force.
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = req.Context()
+	} else {
+		// A non-nil ctx bounds the HTTP exchange itself (attempts then carry
+		// it via WithContext), not merely the backoff sleeps between attempts.
+		req = req.WithContext(ctx)
 	}
-	// The ctx bounds the HTTP exchange itself (attempts use req.Context()),
-	// not merely the backoff sleeps between attempts.
-	req = req.WithContext(ctx)
 	if rc == nil || rc.MaxAttempts <= 0 {
 		resp, err := client.Do(req)
 		if err != nil {
@@ -550,12 +634,17 @@ func (rc *RetryConfig) Do(ctx context.Context, client *http.Client, req *http.Re
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		return resp, body, nil
 	}
-	// With a single attempt there is nothing to replay: skip ensureReplayable
-	// so streaming request bodies are not read ahead (issue #284).
-	if rc.MaxAttempts > 1 {
-		if err := ensureReplayable(req, maxBodySize); err != nil {
-			return nil, nil, err
-		}
+	// Prepare the body whenever a retry config is active — including
+	// MaxAttempts == 1, where GetBody is still what lets the underlying
+	// http.Client follow 307/308 for a request body (issue #314). A
+	// non-seekable stream over the replay cap stays streamable with GetBody
+	// nil; retryLoop then grants it a single attempt.
+	replayable, err := ensureReplayable(req, maxBodySize)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !replayable && rc.MaxAttempts > 1 {
+		warnReplayDisabled(logger, req, maxBodySize)
 	}
 	return rc.retryLoop(ctx, req, logger,
 		func() (*http.Response, error) { return client.Do(req) },
