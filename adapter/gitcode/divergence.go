@@ -17,6 +17,8 @@ var divergences = []provider.Divergence{
 		Reason: "GitCode's label API has no description field."},
 	{Capability: "LabelManager", Method: "UpdateLabel", Field: "opts.Description", Kind: provider.DivergenceIgnore,
 		Reason: "GitCode's label API has no description field."},
+	{Capability: "IssueManager", Method: "ListIssues", Field: "opts.Sort (values other than created/updated, e.g. comments)", Kind: provider.DivergenceMapping,
+		Reason: "GitCode documents only created/updated for the issue-list sort; the adapter forwards opts.Sort verbatim, so other unified values (e.g. comments) sit outside the documented vocabulary and their live behaviour (ignored vs rejected) is unverified."},
 	{Capability: "ReleaseManager", Method: "GetArchive", Kind: provider.DivergenceStub,
 		Reason: "GitCode serves no archive endpoint — /archive, /archive/{ref.ext}, /archive/status all 404 live (probe round 2026-11-03); the method fails with ErrNotImplemented and touches no wire."},
 	{Capability: "NotificationManager", Method: "ListNotifications", Kind: provider.DivergenceStub,

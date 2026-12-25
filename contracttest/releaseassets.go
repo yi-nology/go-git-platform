@@ -190,10 +190,12 @@ func testAssetDirect(t *testing.T, h ReleaseAssetsHarness) {
 	}
 }
 
-// testAssetRedirect pins the 302 form: the API hop answers a redirect, the
-// p.followClient hop fetches the target WITHOUT API credentials (the whole
-// reason the impl uses a separate client — issue #136's contract), and the
-// bytes still land verbatim in w.
+// testAssetRedirect pins the 302 form: the API hop answers a redirect and
+// the second hop fetches the target. The single-stub target is same-host,
+// i.e. same-origin with the configured API base, so since issue #319 it is
+// the GitHub Enterprise private-repo shape and must carry the API
+// credentials (the cross-origin token-less path is pinned by the GitHub
+// adapter's cross-host redirect tests). The bytes still land verbatim in w.
 func testAssetRedirect(t *testing.T, h ReleaseAssetsHarness) {
 	t.Helper()
 	rec := &releaseAssetsWire{}
@@ -208,7 +210,7 @@ func testAssetRedirect(t *testing.T, h ReleaseAssetsHarness) {
 	}
 	hops := rec.snapshot()
 	if len(hops) != 2 {
-		t.Fatalf("expected 2 hops (API → followClient), got %d", len(hops))
+		t.Fatalf("expected 2 hops (API → follow client), got %d", len(hops))
 	}
 	api := hops[0]
 	if api.method != http.MethodGet || !strings.HasSuffix(api.path, "/repos/owner/repo/releases/assets/99") {
@@ -222,10 +224,12 @@ func testAssetRedirect(t *testing.T, h ReleaseAssetsHarness) {
 	}
 	follow := hops[1]
 	if follow.path != assetSignedPath {
-		t.Errorf("hop 2 path = %s, want %s (followClient must fetch the redirect target)", follow.path, assetSignedPath)
+		t.Errorf("hop 2 path = %s, want %s (follow client must fetch the redirect target)", follow.path, assetSignedPath)
 	}
-	if follow.auth != "" {
-		t.Errorf("hop 2 Authorization = %q, want empty — the followClient hop must not carry API credentials", follow.auth)
+	// Same-origin hop (issue #319): the GHE host serves the asset itself and
+	// private repos require the API token there.
+	if follow.auth == "" {
+		t.Error("hop 2 Authorization is empty, want the API credential on a same-origin hop (issue #319)")
 	}
 }
 

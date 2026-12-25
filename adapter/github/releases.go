@@ -134,9 +134,11 @@ func (p *Provider) resolveReleaseID(ctx context.Context, op, owner, repo, tag st
 //  2. 状态码门 —— 非 2xx 的错误页(codeload 限流/抖动时的 HTML)不得
 //     当归档字节返回,经 provider.New 归类(404→ErrNotFound、429→
 //     ErrRateLimited……),调用方分类重试/报错;
-//  3. 下载走 followClient(无 30s Timeout)——p.client.Client() 挂着
-//     transport.DefaultTimeout,大归档必然被截断;signed URL 本就不该
-//     见 API token(followClient 无 auth 包装,同一 TLS 策略)。
+//  3. 下载按 origin 分流(issue #319):与 API base 同源的目标(GHE
+//     私有仓的归档落在 GHE 主机自身,需要认证)走带鉴权的 SDK client 副本
+//     并清除整体超时(Timeout=0,大归档不得被截断);跨源目标(codeload
+//     等签名 URL)走无鉴权的 followClient(无 auth 包装,同一 TLS 策略)。
+//     https→http 降级按跨源处理,凭据永不上明文链路。
 func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format string) ([]byte, error) {
 	// 统一格式词表（issue #238）：canonical 只有 zip / tar.gz，别名 zipball /
 	// tarball 折叠；GitHub 的 wire 词表恰是 zipball/tarball——直接把 canonical
@@ -158,7 +160,7 @@ func (p *Provider) GetArchive(ctx context.Context, owner, repo, ref, format stri
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "GetArchive", err)
 	}
-	resp, err := p.followClient.Do(req)
+	resp, err := p.downloadClientFor(url.String()).Do(req)
 	if err != nil {
 		return nil, provider.Wrap(model.PlatformGitHub, "GetArchive", err)
 	}

@@ -14,11 +14,14 @@ import (
 // GetFileContent implements provider.FileManager.
 //
 // GetContents 是两跳(contents 元数据 + download_url 取字节):小文件内联
-// base64,大文件/二进制只给 download_url。第二跳必须走无鉴权的
-// followClient——download_url 是 API 选定的宿主(raw.githubusercontent.com
-// 或任意 CDN),go-github 的 DownloadContents 会用带鉴权的 SDK client 发
-// 一次全新 GET,而 transport 的 CrossHostRedirect 只拦重定向链,独立请求
-// 会被重新施加 Authorization ⇒ 仓库令牌泄漏到下载宿主(issue #270)。
+// base64,大文件/二进制只给 download_url。第二跳按 origin 分流(issue
+// #317):与 API base 同源的 download_url(GitHub Enterprise 私有仓由 GHE
+// 主机自身提供 /<owner>/<repo>/raw/...,需要 API token)走带鉴权的 SDK
+// client 副本且清除整体超时;跨源目标(raw.githubusercontent.com 或任意
+// CDN)仍走无鉴权的 followClient——download_url 是 API 选定的宿主,独立
+// 请求若带鉴权,transport 的 CrossHostRedirect 只拦重定向链,仓库令牌会
+// 泄漏到下载宿主(issue #270)。scheme 不同的 https→http 降级按跨源处理,
+// 永不携带凭据。
 //
 // 第二跳的非 2xx 错误页不得当归档内容返回(issue #71):错误体只截前 4KB
 // 进错误信息,经 provider.New 归类(404→ErrNotFound、429→ErrRateLimited……)。
@@ -44,7 +47,7 @@ func (p *Provider) GetFileContent(ctx context.Context, owner, repo, path, ref st
 	if err != nil {
 		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
 	}
-	resp, err := p.followClient.Do(req)
+	resp, err := p.downloadClientFor(downloadURL).Do(req)
 	if err != nil {
 		return "", provider.Wrap(model.PlatformGitHub, "GetFileContent", err)
 	}

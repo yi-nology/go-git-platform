@@ -67,9 +67,15 @@ func (p *Provider) CreateReview(ctx context.Context, owner, repo, number string,
 	if opts.CommitID != "" {
 		reviewRequest.CommitID = new(opts.CommitID)
 	}
-	if opts.Event != "" {
-		reviewRequest.Event = new(opts.Event)
+	// GitHub's default for an omitted event is PENDING — a review that is
+	// created but never submitted. Map the empty value to COMMENT, matching
+	// the gitea family, so the same empty-Event request has the same visible
+	// outcome on every backend (issue #317).
+	event := opts.Event
+	if event == "" {
+		event = "COMMENT"
 	}
+	reviewRequest.Event = new(event)
 	for _, c := range opts.Comments {
 		rc := &github.DraftReviewComment{
 			Path: new(c.Path),
