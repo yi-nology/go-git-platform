@@ -632,6 +632,35 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   前缀修复（本仓仅 Delegating/WithService/ParseLogLevel/NewStdLogger/
   NewSlogLogger，零触达）。mcp 同步 oekit 三行（pkg v0.87.0/concurrency
   v0.54.0/logx v0.18.0）+ SDK require v1.20.0（mcp/v1.20.3）。
+- **pkg v0.88–v0.90 / concurrency v0.55 / logx v0.19 增量审计存档（2026-12-25，
+  随并行会话三波地板抬升补做的先行审计；本条即结论存档）**。三波提交
+  （bd079bb pkg v0.89.0/conc v0.55.0/logx v0.19.0 带 BREAKING 扫描结论，
+  cac3a2d pkg v0.89.1、b4236f7 pkg v0.90.0 后两波提交体为空）直接 bump、未按
+  「先行审计再动工」归档，本轮补齐；上游当前最新即三行现值，无需再升：
+  - **pkg v0.90.0** `cache.MGetExOrMGet`（批量能力探测，对位 GetExOrGet）——
+    ttlcache 只做单 key getOrBuild，无批量探测点，不收编。
+  - **v0.89.2** 纯 docs（InvalidationGuard 组合层口径）；**v0.89.1** procx
+    树终止装配内部收编（armTreeTermination/sweepGroup/armWaitDelay）——
+    gitbackend 只用 `procx.InheritAllExcept`，零 API 变化，被动受益。
+  - **v0.89.0** envx.Float、httpjson.ReadBounded/DecodeJSON（对已有
+    *http.Response 的有界读体解码——本仓响应体以流交给平台 SDK/调用方、
+    不自解码 JSON）、sse.WithMaxLineBytes、pii.SurfaceAudit（PII 策略与
+    日志面审计——本仓无 PII 策略面，脱敏归 logx 消费侧）：均无消费点。
+  - **v0.88.1** procx Kill 返回值显式处理（被动）；**v0.88.0** tarx/kv/
+    httpjson（每次重试前 ClearRetryAfter）/procx 修复（被动）+
+    **BREAKING(cache)**：SingleFlightCache 转发 InvalidationGuard（不支持
+    返回 ErrInvalidationGuardUnsupported——ttlcache 不调用守卫方法，零触达）、
+    LocalCache Clear 引入 clearEpoch 世代令牌（ttlcache.cleanup 经
+    SFC.Sweep、inner 仅留 Clear/Size；本仓自建全局世代 + flight 守卫不变）+
+    **BREAKING(resumable)**（不消费）。
+  - **concurrency v0.55.0** BREAKING(gopool) `Go/CtxGo(nil)` 返回 ErrNilTask
+    （本仓不消费 gopool，batch 引擎走 syncx.FanInLimitCtx）；fix(batch)
+    PeriodicalExecutor（不消费 concurrency/batch）。
+  - **logx v0.19.0** BREAKING(filter) AttrKeyMasker 不支持时 fail-loud、嵌套
+    WithFilter 不再绕过脱敏；WithGroup("") no-op；SetDefault/WithFilter/
+    SlogHandler/NewBridgeCore typed-nil 守卫——本仓仅消费 Delegating/
+    WithService/ParseLogLevel/NewStdLogger/NewSlogLogger 桥，零触达，被动
+    受益（脱敏 fail-loud 是安全向修复）。
 
 ## 规则二：公共契约红线
 
