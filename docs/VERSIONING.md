@@ -27,7 +27,7 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
 
 - `mcp/` 是**独立 go module**（`github.com/yi-nology/go-git-platform/mcp`），
   独立版本线用 **`mcp/vX.Y.Z` 标签**（首个独立发布 `mcp/v1.4.0`；当前
-  `mcp/v1.20.3`）。标签 push 触发 `MCP Release` workflow。
+  `mcp/v1.20.4`）。标签 push 触发 `MCP Release` workflow。
 - `mcp/go.mod` 对父模块的 require **人工维护**：MCP 需要新 SDK 能力/修复时
   抬到目标已发布版本并 `GOWORK=off go mod tidy`。MCP 版本线与父仓**不要求
   同号**：MCP Release 校验 require 可解析，并在 Release notes 记录实际 SDK
@@ -53,7 +53,10 @@ push 触发 Release workflow（完整 CI 门禁 + 沙箱 E2E → tag-on-main 校
   `mcp/v1.14.0 → SDK v1.13.3`（深收编轮，require 不抬）、
   `mcp/v1.14.2 → SDK v1.14.2`（依赖刷新轮随行，require 随 SDK 抬齐）、
   `mcp/v1.20.2 → SDK v1.19.0`（依赖刷新/收编轮，require 随 SDK 抬齐）、
-  `mcp/v1.20.3 → SDK v1.20.0`（oekit 三行 + gitlab v3.70.1 随行）。
+  `mcp/v1.20.3 → SDK v1.20.0`（oekit 三行 + gitlab v3.70.1 随行）、
+  `mcp/v1.20.4 → SDK v1.20.6`（require 抬升轮：继承 v1.20.1–v1.20.6 修复，随行
+  mcp 自身修复 #280/#281/#287 与 oekit pkg v0.90.0/concurrency v0.55.0/logx
+  v0.19.0）。
   MCP-only 修复可
   保持原 SDK require，只递增
   MCP 标签；矩阵同步更新 [COMPATIBILITY.md](COMPATIBILITY.md) §3。

@@ -107,6 +107,12 @@ branches / diffs / commits / files / releases）+ 24 个可选能力接口（经
   `mcp/v1.20.3 → SDK v1.20.0`（oekit pkg v0.87.0/concurrency v0.54.0/
   logx v0.18.0 + gitlab v3.70.1 随行；HmacValidator 弱哈希拒绝/sha384
   映射——无新工具）、
+  `mcp/v1.20.4 → SDK v1.20.6`（require 抬升轮：继承 SDK v1.20.1–v1.20.6 的
+  修复——transport 重试/上下文/脱敏（#282–#285、#314、#315）、GitHub/GitCode
+  适配（#252–#256、#270–#279、#316–#319）、runtime/provider（#262–#269）
+  与 ListCRs total/State 契约（#248、#295）；随行 mcp 自身修复
+  #280/#281/#287 与 oekit pkg v0.90.0/concurrency v0.55.0/logx v0.19.0
+  ——无新工具）、
   `mcp/v1.19.0 → SDK v1.16.0`（notes 工具轮：MR/Issue note 6 工具，
   require 抬 v1.16.0——notes 面 SDK 侧载体）、
   `mcp/v1.18.0 → SDK v1.15.2`（读族与评审缺口轮：repo tree/blob/raw
