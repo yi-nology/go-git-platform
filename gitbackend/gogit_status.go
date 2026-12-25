@@ -2,6 +2,7 @@ package gitbackend
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -113,6 +114,12 @@ func (b *GoGitBackend) Diff(ctx context.Context, repoPath string, opts DiffOptio
 	repo, err := openRepo("Diff", repoPath)
 	if err != nil {
 		return "", err
+	}
+	// pathMatchesAnySpec 只实现 git pathspec 的字面路径/目录前缀子集：glob 与
+	// magic spec 会静默匹配不到任何文件、返回空 patch + nil error，而 native
+	// 把它们当真实 pathspec 求值（#313）——无法求值的 spec 一律 fail-loud。
+	if err := validateDiffPathspecs(opts.Paths); err != nil {
+		return "", newGitError("Diff", repoPath, "", err)
 	}
 
 	// 契约口径：空 From/To = 工作区 vs HEAD（staged + unstaged 都可见）。
@@ -251,11 +258,35 @@ func worktreeDiffAgainstHead(repo *git.Repository, repoPath string, diffPaths []
 	return out.String(), nil
 }
 
+// validateDiffPathspecs rejects specs the gogit backend cannot evaluate: glob
+// metacharacters (* ? [) and pathspec magic (":" prefix). pathMatchesAnySpec
+// only understands literal paths and directory prefixes; for anything else it
+// would match nothing, so Diff would return an empty patch with a nil error
+// while native's `git diff -- <spec>` applies real pathspec semantics (#313).
+// The error wraps errors.ErrUnsupported (classifiable via errors.Is) and its
+// text points at the native backend, which supports the full pathspec
+// language.
+func validateDiffPathspecs(specs []string) error {
+	for _, raw := range specs {
+		spec := strings.TrimSpace(raw)
+		if spec == "" {
+			continue
+		}
+		if strings.HasPrefix(spec, ":") || strings.ContainsAny(spec, "*?[") {
+			return oekiterrors.Wrap(errors.ErrUnsupported,
+				"glob and magic pathspecs are not supported by the gogit backend; use the native git backend for Diff with such paths",
+				"pathspec", raw)
+		}
+	}
+	return nil
+}
+
 // pathMatchesAnySpec reports whether path is covered by any entry of specs —
 // the plain-path subset of git pathspec matching the native backend's
 // `git diff -- <paths>` provides: a spec matches the path itself or a
 // directory containing it. An empty specs list matches everything; `.` and
-// `./` are treated as "no restriction".
+// `./` are treated as "no restriction". Diff validates the specs first
+// (validateDiffPathspecs): glob/magic forms never reach this matcher.
 func pathMatchesAnySpec(path string, specs []string) bool {
 	if len(specs) == 0 {
 		return true

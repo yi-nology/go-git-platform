@@ -308,7 +308,16 @@ type DiffOptions struct {
 	From string
 	// To is the ending commit SHA.
 	To string
-	// Paths restricts the diff to the given paths (optional).
+	// Paths restricts the diff to the given paths (optional). Supported subset
+	// on both backends: literal paths and directory prefixes (a spec matches
+	// the path itself or any path under it); an empty list or "." means no
+	// restriction. The native backend passes the specs to `git diff -- <paths>`
+	// and therefore evaluates the full git pathspec language (globs such as
+	// "*.go", pathspec magic such as ":(glob)"). The gogit backend implements
+	// only the literal/directory-prefix subset: a spec containing glob
+	// metacharacters (* ? [) or pathspec magic (a ":" prefix) returns an error
+	// wrapping errors.ErrUnsupported instead of silently matching nothing —
+	// use the native backend for such specs.
 	Paths []string
 }
 
