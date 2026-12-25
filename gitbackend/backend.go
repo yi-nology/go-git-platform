@@ -123,7 +123,12 @@ type PushOptions struct {
 	// Remote is the remote name to push to (e.g. "origin").
 	Remote string
 	// RefSpecs are the refs to push (e.g. "refs/heads/main:refs/heads/main").
-	// Ignored when Mirror is true.
+	// Ignored when Mirror is true. When ForceWithLease is set, the gogit
+	// backend expands wildcard specs (refs/heads/*:refs/heads/*) and specs
+	// with an implicit destination (refs/heads/a) against the local refs so
+	// the leased destinations can be force-updated while every unleased
+	// sibling stays fast-forward-only (native does the same through
+	// --force-with-lease=<ref>:<sha>).
 	RefSpecs []string
 	// Force forces the push (overwrites remote refs).
 	Force bool
