@@ -6,6 +6,9 @@ coverage.html
 *.test
 *.out
 /gensurface
+# MCP Release writes release binaries to ./dist inside the repo tree; untracked
+# output makes every go build after the first target stamp the module "+dirty".
+/dist/
 
 # OS files
 .DS_Store
