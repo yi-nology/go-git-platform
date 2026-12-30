@@ -661,6 +661,46 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
     SlogHandler/NewBridgeCore typed-nil 守卫——本仓仅消费 Delegating/
     WithService/ParseLogLevel/NewStdLogger/NewSlogLogger 桥，零触达，被动
     受益（脱敏 fail-loud 是安全向修复）。
+- **pkg v0.91–v0.94.1 / concurrency v0.55.1–v0.55.7 / logx v0.19.1–v0.20.1
+  增量审计与三行同升（2026-12-30，先行审计再动工；本条即结论存档）**。
+  升级落点 pkg v0.90.0→v0.94.1、concurrency v0.55.0→v0.55.7、logx
+  v0.19.0→v0.20.1（双模块三行同步；mcp 的 SDK require 不动）。**BREAKING
+  核查全绿**：三模块各 7 个版本零 BREAKING（逐版 CHANGELOG 扫描）。**收编
+  一处（本仓自有面）**：`transport/client.go` 的 `redactRawQuery` 凭据键
+  归一——剥离面经 `httpx.StripSensitiveQueryParamsWith` 自 concurrency
+  v0.55.5（#576）起按键「百分号解码 + 去 `_`/`-` + 大小写折叠」比对，掩码
+  面仍是精确键匹配 ⇒ `AccessToken`/`access-token`/`privateToken` 这类写法
+  跨 host 重定向会被剥掉、却原样进日志与错误串（两份判定面漂移，本会话
+  上游审计 #576 的连带项）；现 `sensitiveQueryParamSet` 改归一键查找
+  （ParseQuery 已解码，无需再 unescape），`token_id`/`auth_mode` 这类仅含
+  凭据词的键不命中。**被动受益**：pkg#915（cache GetOrLoad/LocalCache.load
+  入口 ctx.Err()——已取消调用方不触发回源，ttlcache 经委托生效）、#920
+  （pathx NUL 拒绝）、v0.91.0 stringx/container/convert/shellx 边界修复
+  （TruncBytes/SplitCSVNonEmpty/FirstLine、SafeMap、HostOnly、Quote 消费面
+  测试全绿）；concurrency#559/#563（loop 固定间隔 Backoff O(1) 短路 / Run
+  nil fn fail-fast——runtime/janitor 的 loop.Run）、#588（retry/httpx 与
+  KeyedLimiterOf 登记入口反射拦 typed-nil——transport/retry.go 的
+  RetryableWithHeaders 消费面）、#576（StripSensitiveQueryParams 驼峰/kebab
+  归一——本仓 strip 面经委托生效，新增钉子）；logx#351/#352/#359
+  （EscapeControl：std/hlog 后端 msg/属性值转义 CR/LF、C1 与 U+2028/U+2029
+  ——NewLogxLogger 桥线）、#346/#339–#341/#326–#331/#327/#335（渲染面
+  printf/降级/kv 尾键修复）。**定性不引入（无消费点，勿再评估）**：tarx
+  Extract 资源上限（#948，gitbackend 零 tar 依赖）；procx RunDetailed/
+  WaitOrKill 负值与收尸上界（#917/#929/#937，本仓只用 InheritAllExcept）；
+  envx 重复键纪律（#950，envx 既定不引入）；cli Table/Report 控制字符归一
+  （#952/#965，无 CLI 分发面）；timex/cron 非正 duration（#954/#933，仓内
+  零 cron 消费）；httpjson no-store/Vary/错误脱敏（#946/#951/#953/#964——
+  本仓只收 CanonicalETagKey/ParseRetryAfter 纯函数，不走 Do 路径）；
+  pagination WalkOptions.OnNoProgress（#916，pageiter 自有域）；pii/
+  urlguard/locallock/jsonrepair/resumable/procfs（无消费点）；concurrency
+  timewheel/ratelimit/breaker/budget/gopool/batch（#541–#546/#551/#556/
+  #557/#560–#563/#569/#574/#584，均不消费——本仓限流器是 timex.SleepContext
+  形态）；logx hlog 子模块（hlog/v0.3.1–0.3.2，本仓零 hlog）。**#972/#973
+  （本会话新提，仍 open）**：FormatRFC5424 MSG 行分隔归一、五处 io.Reader
+  守卫 typed-nil——本仓不消费 FormatRFC5424 与 sse/resumable 入口，修复
+  落地后随下轮被动受益。验证全绿：make check 四步（vet / lint 0 issues /
+  race 测试 / 四域覆盖率地板 97.1%·89.3%·83.5%·92.5%——本机高负载下 lint 与
+  gitbackend 测试放宽超时重跑）、check-mcp、双 govulncheck、API 金样零漂移。
 
 ## 规则二：公共契约红线
 
