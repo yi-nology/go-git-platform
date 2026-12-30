@@ -46,6 +46,59 @@ func TestRedactPath_DuplicateAndCaseKeys(t *testing.T) {
 	}
 }
 
+// TestRedactURL_SpellVariantKeys pins the redaction of credential keys in
+// non-snake_case spellings. Before key normalization the lookup was an exact
+// (case-folded) match, so `AccessToken` / `access-token` reached the log
+// verbatim while the strip side (httpx.StripSensitiveQueryParamsWith,
+// concurrency#576) already treated them as credentials.
+func TestRedactURL_SpellVariantKeys(t *testing.T) {
+	cases := []string{
+		"https://gitee.com/api/v5/repos/o/r?AccessToken=SECRET",
+		"https://gitee.com/api/v5/repos/o/r?access-token=SECRET",
+		"https://gitlab.com/api/v4/projects?PRIVATE-TOKEN=SECRET",
+		"https://api.example.com/v1?apiKey=SECRET&api-key=SECRET2&Api-Key=SECRET3",
+		"https://api.example.com/v1?privateToken=SECRET",
+		"https://api.example.com/v1?Signature=SECRET&Auth=SECRET2",
+		"https://api.example.com/v1?access%2Dtoken=SECRET",
+	}
+	for _, raw := range cases {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+		got := redactURL(*u)
+		for _, secret := range []string{"SECRET", "SECRET2", "SECRET3"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("credential leaked in redacted form: raw=%q got=%q", raw, got)
+				break
+			}
+		}
+		if gp := redactPath(u.RequestURI()); strings.Contains(gp, "SECRET") {
+			t.Errorf("credential leaked in redacted path: raw=%q got=%q", raw, gp)
+		}
+	}
+}
+
+// TestRedactURL_SimilarButNotCredentialKeysUnchanged keeps normalization from
+// over-reaching: keys that merely contain a credential word or share a prefix
+// are not credentials and must stay byte-identical.
+func TestRedactURL_SimilarButNotCredentialKeysUnchanged(t *testing.T) {
+	cases := []string{
+		"https://api.github.com/repos/o/r/issues?token_type=bearer&key_id=42",
+		"https://api.example.com/v1?auth_mode=oauth&signature_method=HMAC",
+		"https://api.example.com/v1?tokens=a,b&monkey=1&keyword=x",
+	}
+	for _, raw := range cases {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse %q: %v", raw, err)
+		}
+		if got := redactURL(*u); got != raw {
+			t.Errorf("non-credential query changed: raw=%q got=%q", raw, got)
+		}
+	}
+}
+
 // TestRedactURL_CredentialFreeQueryByteIdentical keeps the no-reencode
 // guarantee for ordinary queries.
 func TestRedactURL_CredentialFreeQueryByteIdentical(t *testing.T) {

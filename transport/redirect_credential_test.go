@@ -249,6 +249,21 @@ func TestStripSensitiveQueryParams_StripsPasswordSecret(t *testing.T) {
 	assert.Equal(t, "2", q.Get("page"), "非凭据参数必须保留")
 }
 
+// TestStripSensitiveQueryParams_SpellVariantKeys 驼峰 / kebab / 大小写写法与
+// snake_case 同属凭据键(concurrency#576 起由 httpx.StripSensitiveQueryParamsWith
+// 归一:去 '_'/'-' + 大小写折叠,本仓词表是其超集 ⇒ 经委托线被动受益)。
+func TestStripSensitiveQueryParams_SpellVariantKeys(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet,
+		"https://example.com/x?AccessToken=SECRET&private-token=SECRET&ApiKey=SECRET&page=2", nil)
+	require.NoError(t, err)
+
+	StripSensitiveQueryParams(req)
+
+	assert.NotContains(t, req.URL.RawQuery, "SECRET", "凭据的驼峰/kebab 写法必须被剥掉(实际 query=%q)", req.URL.RawQuery)
+	q := req.URL.Query()
+	assert.Equal(t, "2", q.Get("page"), "非凭据参数必须保留")
+}
+
 // TestSameHostRedirect_KeepsQueryToken 同 host 重定向**要**继续带 query 凭据。
 //
 // 否则会把正常 API 的 302(改路径、http→https)也打断。

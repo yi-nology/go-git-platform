@@ -642,6 +642,11 @@ func StripSensitiveHeaders(req *http.Request) {
 // 包在 http.Client 的 Transport 外层——平台 302 到 CDN/对象存储时令牌随
 // query 发给第三方主机（头部剥离帮不上，Go 也不剥 query）；日志侧同理，
 // 凭据不得明文进 redact。
+//
+// 匹配口径:两侧都按键归一后比对——去 '_'/'-' 再大小写折叠
+// (access_token / AccessToken / access-token 同属凭据),与上游
+// httpx.StripSensitiveQueryParamsWith 自 concurrency#576 起的口径一致;
+// 掩码侧多掩是安全方向(token_id / auth_mode 这类仅含凭据词的键不命中)。
 var sensitiveQueryParams = []string{
 	"access_token", "private_token", "token", "api_key", "apikey",
 	"auth", "authorization", "jwt", "session", "signature", "sig",
@@ -1059,20 +1064,35 @@ func redactPath(p string) string {
 	return base + "?" + rq
 }
 
-// sensitiveQueryParamSet is the case-insensitive lookup form of
-// sensitiveQueryParams.
+// sensitiveQueryParamSet is the normalized lookup form of sensitiveQueryParams:
+// keys are folded by normalizeSensitiveQueryKey, so one entry covers the
+// snake_case / kebab-case / CamelCase spellings of a credential key.
 var sensitiveQueryParamSet = func() map[string]bool {
 	m := make(map[string]bool, len(sensitiveQueryParams))
 	for _, k := range sensitiveQueryParams {
-		m[strings.ToLower(k)] = true
+		m[normalizeSensitiveQueryKey(k)] = true
 	}
 	return m
 }()
 
-// redactRawQuery masks every credential-bearing query parameter (matched
-// case-insensitively) and reports whether the query changed. A ParseQuery
-// error fails closed: a raw ';' or invalid percent-escape makes the affected
-// pair disappear, and returning the original query would leak the secret.
+// queryKeyNormalizer drops '_' and '-' so that access_token / AccessToken /
+// access-token collapse onto the same form (accesstoken). The strip side
+// inherits this rule from httpx.StripSensitiveQueryParamsWith
+// (concurrency#576); redactPath/redactURL must match it, otherwise a
+// credential spelling the strip side removes still reaches the log verbatim.
+var queryKeyNormalizer = strings.NewReplacer("_", "", "-", "")
+
+// normalizeSensitiveQueryKey folds a query key for credential lookup: drop
+// '_'/'-' separators, then case-fold. Redaction errs toward masking more.
+func normalizeSensitiveQueryKey(k string) string {
+	return strings.ToLower(queryKeyNormalizer.Replace(k))
+}
+
+// redactRawQuery masks every credential-bearing query parameter (matched by
+// normalizeSensitiveQueryKey, the strip side's rule) and reports whether the
+// query changed. A ParseQuery error fails closed: a raw ';' or invalid
+// percent-escape makes the affected pair disappear, and returning the original
+// query would leak the secret.
 //
 // Values are masked regardless of emptiness and every duplicate is masked:
 // q.Get only sees the first value, so `?token=&token=SECRET` used to slip the
@@ -1087,7 +1107,7 @@ func redactRawQuery(raw string) (string, bool) {
 	}
 	changed := false
 	for k, vs := range q {
-		if !sensitiveQueryParamSet[strings.ToLower(k)] {
+		if !sensitiveQueryParamSet[normalizeSensitiveQueryKey(k)] {
 			continue
 		}
 		for i := range vs {
