@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.7] - 2026-12-30
+
+### Security
+
+- **transport 日志/错误面的凭据 query 键归一（对齐 concurrency#576）**：`redactURL`/`redactPath` 此前按
+  精确键（仅大小写折叠）掩码，`AccessToken`、`access-token`、`privateToken`、`Api-Key` 这类驼峰/kebab
+  写法的凭据会原样进日志与错误串——而剥离面 `StripSensitiveQueryParams` 经上游
+  `httpx.StripSensitiveQueryParamsWith` 自 concurrency v0.55.5 起已把这类写法当凭据剥掉，两面判定漂移。
+  现 `redactRawQuery` 与剥离面同口径（去 `_`/`-` 再大小写折叠）：snake_case / kebab-case / CamelCase
+  与百分号编码的键写法一并掩码；仅含凭据词的键（`token_id`、`auth_mode`、`signature_method`）与
+  无凭据 query 逐字节不变。
+
+### Changed
+
+- **oekit 三行追到最新（先行审计，零 BREAKING）**：pkg v0.90.0→v0.94.1、concurrency v0.55.0→v0.55.7、
+  logx v0.19.0→v0.20.1（根模块与 `mcp/go.mod` 三行同步；mcp 的 SDK require 不动）。被动受益：
+  - concurrency#576（`StripSensitiveQueryParams` 驼峰/kebab 键归一——本仓剥离面经委托生效，新增钉子）、
+    #588（retry/httpx 登记入口反射拦 typed-nil）、#559/#563（loop 固定间隔 Backoff O(1)、nil fn fail-fast）。
+  - pkg#915（cache 回源入口检查 ctx.Err()，ttlcache 经委托生效）、#920（pathx NUL 拒绝）与 v0.91.0 起
+    stringx/container/convert/shellx 的边界修复。
+  - logx#351/#352/#359（`EscapeControl`：std/hlog 后端对 CR/LF、C1 与 U+2028/U+2029 的日志拆行转义，
+    `NewLogxLogger` 桥线受益）及 #326–#331/#327/#335–#341/#346 渲染面修复。
+  - 审计存档见 AGENTS.md 规则一「pkg v0.91–v0.94.1」条目。
+
 ## [v1.20.6] - 2026-12-25
 
 ### Fixed
