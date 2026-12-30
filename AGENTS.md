@@ -696,11 +696,22 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   timewheel/ratelimit/breaker/budget/gopool/batch（#541–#546/#551/#556/
   #557/#560–#563/#569/#574/#584，均不消费——本仓限流器是 timex.SleepContext
   形态）；logx hlog 子模块（hlog/v0.3.1–0.3.2，本仓零 hlog）。**#972/#973
-  （本会话新提，仍 open）**：FormatRFC5424 MSG 行分隔归一、五处 io.Reader
+  （本会话新提，当日已由 pkg v0.94.2 修复，见下条）**：FormatRFC5424 MSG 行分隔
+  归一、五处 io.Reader
   守卫 typed-nil——本仓不消费 FormatRFC5424 与 sse/resumable 入口，修复
   落地后随下轮被动受益。验证全绿：make check 四步（vet / lint 0 issues /
   race 测试 / 四域覆盖率地板 97.1%·89.3%·83.5%·92.5%——本机高负载下 lint 与
   gitbackend 测试放宽超时重跑）、check-mcp、双 govulncheck、API 金样零漂移。
+- **pkg v0.94.2–v0.94.3 增量审计（2026-12-30 傍晚，随上游修复回流的 patch 线；
+  先行审计再动工；本条即结论存档）**。升级落点 pkg v0.94.1→v0.94.3（双模块
+  require 各一行；concurrency v0.55.7 / logx v0.20.1 不动）。两版零 BREAKING：
+  v0.94.2 修上一条存档里「仍 open」的 #972（`webhook.FormatRFC5424` MSG 行分隔
+  归一覆盖 Cc 全集与 U+2028/U+2029）/ #973（sse/encoding/resumable 五处
+  io.Reader 入口 typed-nil 守卫）——本仓不消费 FormatRFC5424 与 sse/resumable
+  入口，无连带面；v0.94.3 修 #978（`shellx.Analyze` 把前导 KEY=VAL 赋值归入新增
+  的 `Assigns`/`CommandWords`，`Words`/`Texts()` 与 `Split` 语义不变）——本仓只
+  消费 `shellx.Quote`，additive 无消费点。定性：纯被动受益的 patch 线，无收编
+  动作。验证：make check 四步 + check-mcp + 双 govulncheck + API 金样零漂移。
 
 ## 规则二：公共契约红线
 

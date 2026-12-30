@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.8] - 2026-12-30
+
+### Changed
+
+- **oekit/pkg 追到 v0.94.3（先行审计，零 BREAKING；根模块与 `mcp/go.mod` 同步，concurrency / logx 不动）**。
+  被动受益：pkg#972（`webhook.FormatRFC5424` MSG 行分隔归一覆盖 Cc 全集与 U+2028/U+2029）、#973
+  （sse / encoding / resumable 入口 typed-nil 守卫）、#978（`shellx.Analyze` 前导 KEY=VAL 赋值归入新增的
+  `Assigns` / `CommandWords`，`Texts()` 与 `Split` 语义不变）。本仓不消费 FormatRFC5424 与 sse/resumable
+  入口，shellx 只用 `Quote`——零行为变化。审计存档见 AGENTS.md 规则一「pkg v0.94.2–v0.94.3」条目。
+
 ## [v1.20.7] - 2026-12-30
 
 ### Security
