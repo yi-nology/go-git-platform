@@ -106,8 +106,8 @@ github.com/yi-nology/go-gongfeng v0.7.4 h1:of/LrwxJn/ABdRTy+Hl75urZMDYCvG/2rrM+b
 github.com/yi-nology/go-gongfeng v0.7.4/go.mod h1:GFjXZZ6F8Gsj5yIbfNfOuLDp0u2Nyrgli0ZITeWm4f8=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
-gitlab.com/gitlab-org/api/client-go/v3 v3.70.1 h1:Rs4G5KDuK0s8FketWIAS2xJLgIwvPelUTkdHlyzjpVs=
-gitlab.com/gitlab-org/api/client-go/v3 v3.70.1/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
+gitlab.com/gitlab-org/api/client-go/v3 v3.75.0 h1:24mu5xnnRymzkOavtRn6+rWM9nmV7HIyjYRvUtgXHaU=
+gitlab.com/gitlab-org/api/client-go/v3 v3.75.0/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
 golang.org/x/crypto v0.0.0-20190308221718-c2843e01d9a2/go.mod h1:djNgcEr1/C05ACkg1iLfiJU5Ep61QUkGW8qpdssI0+w=
