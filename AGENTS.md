@@ -712,6 +712,24 @@ go.mod 依赖白名单不变，**仓内任何模块禁止引入 OTel**；观测�
   的 `Assigns`/`CommandWords`，`Words`/`Texts()` 与 `Split` 语义不变）——本仓只
   消费 `shellx.Quote`，additive 无消费点。定性：纯被动受益的 patch 线，无收编
   动作。验证：make check 四步 + check-mcp + 双 govulncheck + API 金样零漂移。
+- **pkg v0.94.4–v0.95.1 / concurrency v0.55.8–v0.55.9 / logx v0.20.2 增量审计
+  （2027-01-02，随上游修复回流的 minor 线；先行审计再动工；本条即结论存档）**。
+  升级落点：pkg v0.94.3→v0.95.1（双模块 require 各一行）、concurrency
+  v0.55.7→v0.55.9、logx v0.20.1→v0.20.2（三行同升）。三版零 BREAKING（逐版
+  CHANGELOG 扫描实证）：v0.94.4 修 #983（timex DST 回拨歧义小时）/ #984
+  （`shellx.Analyze` 识别 `NAME+=VALUE` 前导赋值，闭合 deny 前缀绕过）/ #985
+  （pagination WalkEach yield 深拷贝快照）——本仓 shellx 只用 `Quote`，pagination
+  走自有 pageiter（上游 WalkEach 语义不同域），timex boundary 无消费点；v0.95.0
+  新增 `redact` 子包（Experimental：凭证全量打码 `***REDACTED***`，收编 6 个
+  服务仓的 sanitizeBody 漂移口径）与 cli `Dispatch` / `ParseFlagsWithHelp`——本仓
+  无 CLI 分发面、无 redact 消费点（日志脱敏归 logx 消费侧）；v0.95.1 无独立条目。
+  concurrency v0.55.8 修 #595（`retry.Wait` nil ctx 归一 `context.Background()`）
+  ——本仓 transport retry 走 `DoValue` 引擎，不直调 `Wait`；v0.55.9 纯 logx 地板
+  同步。logx v0.20.2 修 #365（trace_id 纳入 emitf 控制字符转义面）——经
+  NewLogxLogger 桥被动受益。定性：纯被动受益的 patch+minor 线，零收编动作。
+  验证：make check 四步 + check-mcp + 双 govulncheck + API 金样零漂移。
+  上游同日（2026-12-30）关闭第十三波全部 7 单（guardx#396–#399 / tools#369–#371）
+  并发版 guardx v0.34.15 / tools v0.22.11，主控 29 条探针全绿复验通过。
 
 ## 规则二：公共契约红线
 
