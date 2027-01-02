@@ -1,7 +1,7 @@
 codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3 v3.0.0 h1:s2fK+FBwvcYsmKDjNhmoe7B8q9zsgs0UrSlYe9r4XjM=
 codeberg.org/mvdkleijn/forgejo-sdk/forgejo/v3 v3.0.0/go.mod h1:Is2jTpS1dizeXm4skQv/ES3QVqnzcNhn2GzZXpiw9f8=
-gitea.dev/sdk v1.6.0 h1:v9+j6V4UqccCTcbP+rQEZo/tUoBt8lm4cPxQbXOXi54=
-gitea.dev/sdk v1.6.0/go.mod h1:nED40XQE75d2IC+L/HQZYUCuSpi5kw8ojuXtYjuu5ik=
+gitea.dev/sdk v1.7.0 h1:lr28l4oZ1F9txj9tU3mmhnuUPmYSNxEs6dlI7BZKLME=
+gitea.dev/sdk v1.7.0/go.mod h1:IVrCXbfQRJkmt0SI9mt/6wgVgJJ5Ez5SvBMvaaLF7ME=
 github.com/42wim/httpsig v1.3.0 h1:HK2bieeZ99X9IvOoc1ST6yrhLek0f4MqlEGES2JCP3g=
 github.com/42wim/httpsig v1.3.0/go.mod h1:lgC3Yrvp4lxi1odEF1ge3kQBu/VM+SRcZQu5YwiR3dU=
 github.com/davidmz/go-pageant v1.1.0 h1:2uacHz78tESw7JFFF4hn/GWO8rcXiJm202cHFHN710A=
