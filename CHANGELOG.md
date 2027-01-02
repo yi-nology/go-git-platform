@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file. The format 
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.20.9] - 2027-01-02
+
+### Changed
+
+- **oekit 三行同升（先行审计，零 BREAKING；根模块与 `mcp/go.mod` 同步）**。
+  被动受益：pkg v0.94.3→v0.95.1（#983 timex DST 回拨歧义小时、#984 `shellx.Analyze`
+  识别 `NAME+=VALUE` 前导赋值闭合 deny 前缀绕过、#985 pagination WalkEach 深拷贝
+  快照；v0.95.0 新增 `redact` 子包与 cli Dispatch——本仓无消费点）；concurrency
+  v0.55.7→v0.55.9（#595 `retry.Wait` nil ctx 归一——本仓走 `DoValue` 引擎不直调
+  `Wait`；v0.55.9 纯 logx 地板同步）；logx v0.20.1→v0.20.2（#365 trace_id 纳入
+  emitf 控制字符转义面——经 NewLogxLogger 桥被动受益）。本仓消费面零行为变化。
+  审计存档见 AGENTS.md 规则一「pkg v0.94.4–v0.95.1 / concurrency v0.55.8–v0.55.9 /
+  logx v0.20.2」条目。上游同日关闭第十三波全部 7 单（guardx#396–#399 /
+  tools#369–#371）并发版 guardx v0.34.15 / tools v0.22.11，主控 29 条探针全绿复验。
+
 ## [v1.20.8] - 2026-12-30
 
 ### Changed
